@@ -20,10 +20,11 @@ import { REPORTS_STRINGS } from './reportsStrings'
 // or filtered here is added that way. Drawn only while open, so every opening starts fresh from the tiles the host
 // passes, which may carry answers it already has; the answers that arrive here go back to it (onTilesChange).
 //
-// Props: authentication, autoQLConfig, dataFormatting, dashboards ([{ id, name, tiles, type }], null while they
-// load), report (the one the blocks go into, so adding keeps it under the service's size limit), mode ('start': every
-// tile ticked as it loads, until the ticks are touched; 'add': none are), initialDashboardId (shown first; else the
-// first dashboard), onClose, onAdd(blocks, dashboard), onTilesChange(dashboardId, tiles).
+// Props: authentication, autoQLConfig, dataFormatting, getAuthenticationForProject (a tile on another project is asked
+// with that project's authentication, as on its dashboard page), dashboards ([{ id, name, tiles, type }], null while
+// they load), report (the one the blocks go into, so adding keeps it under the service's size limit), mode ('start':
+// every tile ticked as it loads, until the ticks are touched; 'add': none are), initialDashboardId (shown first; else
+// the first dashboard), onClose, onAdd(blocks, dashboard), onTilesChange(dashboardId, tiles).
 
 const S = REPORTS_STRINGS
 const T = S.tilePicker
@@ -267,7 +268,7 @@ export class DashboardTilesDialog extends React.Component {
   }
 
   renderDashboard(dashboard, tiles) {
-    const { authentication, autoQLConfig, dataFormatting, dashboards } = this.props
+    const { authentication, autoQLConfig, dataFormatting, getAuthenticationForProject, dashboards } = this.props
     if (!Array.isArray(dashboards)) {
       return (
         <div className={`${RS}-message`}>
@@ -293,6 +294,7 @@ export class DashboardTilesDialog extends React.Component {
           authentication={authentication}
           autoQLConfig={autoQLConfig}
           dataFormatting={dataFormatting}
+          getAuthenticationForProject={getAuthenticationForProject}
           dashboardId={String(dashboard.id)}
           title={dashboard.name ?? ''}
           tiles={tiles}

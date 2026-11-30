@@ -24,7 +24,8 @@ import { REPORTS_STRINGS } from './reportsStrings'
 // dropped, and its request stopped, when the dialog closes.
 //
 // Props: authentication, autoQLConfig, dataFormatting, dashboards (undefined where the host has none, so there's no
-// dashboard to start from; null while they load), onClose, onStart, onTilesChange (passed on to the tiles),
+// dashboard to start from; null while they load), onClose, onStart, onTilesChange and getAuthenticationForProject
+// (passed on to the tiles),
 // enableTemplates, onStartFromTemplate({ templateId, id, sessionFilterLocks? }), onStartEachFromTemplate (a report for
 // each household picked, RW-353), stoppedBatch (a template's batch to pick up, RW-387), batchLimit (the most one may
 // make, RW-371), previewProps, onManageTemplates,
@@ -302,6 +303,7 @@ export class NewReportDialog extends React.Component {
           authentication={authentication}
           autoQLConfig={autoQLConfig}
           dataFormatting={dataFormatting}
+          getAuthenticationForProject={this.props.getAuthenticationForProject}
           dashboards={dashboards}
           initialDashboardId={dashboard.id}
           mode='start'

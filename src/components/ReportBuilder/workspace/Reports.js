@@ -362,6 +362,9 @@ export class ReportsWithoutTheme extends React.Component {
     // over (false), to ask before leaving while one runs: stopBatch() and isBatchRunning() go with it.
     batchLimit: PropTypes.number,
     onBatchRunningChange: PropTypes.func,
+    // A tile's own project's authentication (multi-project dashboards), for each report's ReportBuilder and for the
+    // dashboard tiles pickers: a tile on another project is asked with that project's token, as on its dashboard.
+    getAuthenticationForProject: PropTypes.func,
     // Passed on to each report's ReportBuilder.
     branding: PropTypes.object,
     enableBranding: PropTypes.bool,
@@ -370,7 +373,6 @@ export class ReportsWithoutTheme extends React.Component {
     enableAnalysis: PropTypes.bool,
     enableRunReport: PropTypes.bool,
     fontStylesheetUrl: PropTypes.string,
-    getAuthenticationForProject: PropTypes.func,
     onRunComplete: PropTypes.func,
     onErrorCallback: PropTypes.func,
     className: PropTypes.string,
@@ -2454,6 +2456,7 @@ export class ReportsWithoutTheme extends React.Component {
             onClose={this.closeNewReport}
             onStart={this.startReport}
             onTilesChange={onDashboardTilesChange}
+            getAuthenticationForProject={this.props.getAuthenticationForProject}
             enableTemplates={this.props.enableTemplates}
             enableFilterLocks={this.props.enableFilterLocks}
             loadFilterLockSuggestions={this.props.loadFilterLockSuggestions}
@@ -2504,6 +2507,7 @@ export class ReportsWithoutTheme extends React.Component {
             onClose={() => this.closeTilePicker(null)}
             onAdd={(blocks) => this.closeTilePicker(blocks)}
             onTilesChange={onDashboardTilesChange}
+            getAuthenticationForProject={this.props.getAuthenticationForProject}
           />
         ) : null}
       </div>

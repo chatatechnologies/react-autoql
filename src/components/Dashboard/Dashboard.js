@@ -259,6 +259,15 @@ class DashboardWithoutTheme extends React.Component {
     return !deepEqual(this.props, nextProps) || !deepEqual(this.state, nextState)
   }
 
+  // Tiles are handed these in place of the host's own functions (multi-project dashboards). deepEqual compares
+  // function props by their source text, so a newer getter from the host, such as one holding a token that has just
+  // arrived, looks unchanged: this dashboard skips the render, and its tiles would keep calling the old getter until
+  // their wait for the token runs out. React updates this.props even when it skips a render, so these always reach the
+  // host's latest functions, without re-rendering anything.
+  getAuthenticationForProject = (projectId) => this.props.getAuthenticationForProject?.(projectId)
+
+  onTileAuthExpired = (projectId) => this.props.onTileAuthExpired?.(projectId)
+
   componentDidUpdate = (prevProps, prevState) => {
     // Dashboard identity changed - clear previous dashboard's tile state so it can't leak into this one.
     if (this.props.dashboardId !== prevProps.dashboardId) {
@@ -1536,8 +1545,10 @@ class DashboardWithoutTheme extends React.Component {
             onQuotaExceeded={this.props.onQuotaExceeded}
             showResetQueryOption={this.props.enableResetQuery}
             projectSelectList={this.props.projectSelectList}
-            getAuthenticationForProject={this.props.getAuthenticationForProject}
-            onTileAuthExpired={this.props.onTileAuthExpired}
+            getAuthenticationForProject={
+              this.props.getAuthenticationForProject ? this.getAuthenticationForProject : undefined
+            }
+            onTileAuthExpired={this.props.onTileAuthExpired ? this.onTileAuthExpired : undefined}
             showProjectIndicator={this.props.showProjectIndicator}
             isProjectDashboard={this.props.isProjectDashboard}
             onExecutionStatusChange={(isExecuting) => this.onTileExecutionStatusChange(tile.key, isExecuting)}

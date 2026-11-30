@@ -409,6 +409,12 @@ describe('DashboardTilesDialog', () => {
     })
   })
 
+  it('hands the dashboard the host’s per-project authentication, so a tile on another project is asked with its own', () => {
+    const getAuthenticationForProject = jest.fn()
+    open({ getAuthenticationForProject })
+    expect(stub.mounted[0].props.getAuthenticationForProject).toBe(getAuthenticationForProject)
+  })
+
   it('waits for the dashboards, and says when there are none or a dashboard has no tiles', () => {
     const { rerender } = render(dialog({ dashboards: null }))
     expect(screen.getByText('Loading dashboards…')).toBeInTheDocument()
