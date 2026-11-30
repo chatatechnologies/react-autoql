@@ -15,7 +15,8 @@ import {
 } from '../run/reportsApi'
 import { captureQuestion } from '../run/captureRun'
 import { lookUpFilterLock } from '../run/filterLockLookup'
-import { batchFolderOf, madeLately } from '../workspace/documents'
+import { batchFolderOf, madeForBatch, picksUp } from '../workspace/documents'
+import { loadStoppedBatch, saveStoppedBatch } from '../workspace/tabs'
 
 // A report started from a template (enableTemplates): made from it, then shown read-only while AutoQL fills in its data,
 // read again as blocks fill, and said how it went. The waits are short here, so the fill can be followed in real time.
@@ -1078,6 +1079,8 @@ describe('a report for each household from a template (RW-353)', () => {
     expect(listed(R2)).toMatchObject({ title: 'Monthly review — Nguyen Family', folderId, dataStatus: 'DONE' })
     // The home page stays as it was: no tab opened for any of them.
     expect(screen.queryByTestId('builder')).toBeNull()
+    // Run to its end, it's not one to pick up (RW-387).
+    expect(loadStoppedBatch('test.', 'p1', 'tp1')).toBeNull()
   })
 
   it('follows the fills AutoQL runs, and names each report once it’s filled', async () => {
@@ -1473,6 +1476,48 @@ describe('a report for each household from a template (RW-353)', () => {
     await waitFor(() => expect(listed(R1)).toMatchObject({ title: 'Monthly review — Brown Family' }))
   })
 
+  it('keeps the name a user gives a batch report while it’s made, and the batch leaves it named so (RW-386)', async () => {
+    createReportFromTemplate.mockImplementation(async (start) => made(start, { dataStatus: 'PENDING' }))
+    fetchReportDataStatus.mockResolvedValue({ dataStatus: 'DONE', version: 3, dataUpdatedAt: 'now', dataErrors: [] })
+    // The batch reads it first, to name it, and that read is slow; opened meanwhile, it's read at once.
+    let release
+    const slow = new Promise((resolve) => {
+      release = resolve
+    })
+    let reads = 0
+    fetchReport.mockImplementation(async () => {
+      reads += 1
+      if (reads === 1) {
+        await slow
+      }
+      return made(
+        { id: R1, sessionFilterLocks: [BROWN] },
+        { version: 3, dataStatus: 'DONE', blocks: [dataBlock('d1', answered)] },
+      )
+    })
+    const tabNamed = (name) => within(screen.getByTestId('reports-tabs')).queryByRole('button', { name })
+    // Edits wait to be saved, so the batch's naming is what saves them.
+    setup({ enableFilterLocks: true, saveDelay: 60000 })
+    await startEach([{ id: R1, lock: BROWN }])
+    await waitFor(() => expect(reads).toBe(1))
+
+    await act(async () => homeProps.current.openReport(R1))
+    await waitFor(() => expect(mockBuilder.props?.report?.title).toBe('Quarterly review'))
+    // Its title still the template's, its tab has the batch's name.
+    expect(tabNamed('Monthly review — Brown Family')).toBeTruthy()
+    // Renamed, and then back to the template's own title: what the user typed shows, not the batch's name.
+    act(() => mockBuilder.props.onChange({ ...mockBuilder.props.report, title: 'Brown — mine' }))
+    expect(tabNamed('Brown — mine')).toBeTruthy()
+    act(() => mockBuilder.props.onChange({ ...mockBuilder.props.report, title: 'Quarterly review' }))
+    expect(tabNamed('Quarterly review')).toBeTruthy()
+    act(() => mockBuilder.props.onChange({ ...mockBuilder.props.report, title: 'Brown — final' }))
+
+    // The batch's read comes back: it saves the report through the open saver, with the user's name.
+    await act(async () => release())
+    await waitFor(() => expect(lastSaveOf(R1)?.report.title).toBe('Brown — final'))
+    expect(saveReport.mock.calls.map(([call]) => call.report.title)).not.toContain('Monthly review — Brown Family')
+  })
+
   it('lists one whose name couldn’t be saved under the template’s title again, as it’s stored (RW-386)', async () => {
     createReportFromTemplate.mockImplementation(async (start) => made(start, { dataStatus: 'PENDING' }))
     fetchReportDataStatus.mockResolvedValue({ dataStatus: 'DONE', version: 3, dataUpdatedAt: 'now', dataErrors: [] })
@@ -1577,9 +1622,11 @@ describe('a report for each household from a template (RW-353)', () => {
       })
       await act(async () => waits.forEach((go) => go()))
       await finalNotice(
-        /^Stopped\. 3 of 5 reports are in “Monthly review — .+”\. Starting the same ones again in that folder today makes only the rest\.$/,
+        /^Stopped\. 3 of 5 reports are in “Monthly review — .+”\. Starting the same ones again picks up where it stopped\.$/,
       )
       expect(createReportFromTemplate).toHaveBeenCalledTimes(3)
+      // Kept to be picked up in its folder (RW-387).
+      expect(loadStoppedBatch('test.', 'p1', 'tp1')).toMatchObject({ folderName: expect.stringMatching(FOLDER) })
     })
 
     it('skips the households that have a report in the batch’s folder from the template made earlier today, named or not yet', async () => {
@@ -1628,6 +1675,30 @@ describe('a report for each household from a template (RW-353)', () => {
         expect.objectContaining({ id: R3, sessionFilterLocks: [ADEYEMI] }),
       )
       expect(fetchReport).toHaveBeenCalledTimes(1)
+    })
+
+    it('picks a stopped batch up in its folder: what it made since it first started isn’t made again, whatever the day (RW-387)', async () => {
+      const firstStarted = new Date(Date.now() - 31 * 60 * 60 * 1000).toISOString()
+      const madeThen = new Date(Date.now() - 30 * 60 * 60 * 1000).toISOString()
+      saveStoppedBatch('test.', 'p1', 'tp1', { folderName: 'Monthly review — then', startedAt: firstStarted })
+      createReportFolder.mockImplementation(async ({ id, name }) => ({ id, name, reportCount: 1, created: true }))
+      fetchReports.mockImplementation(async ({ folderId } = {}) => ({
+        reports: folderId
+          ? [{ ...stored({ id: 'brown-then' }), title: 'Monthly review — Brown Family', folderId, createdAt: madeThen }]
+          : [],
+        totalPages: 1,
+      }))
+      createReportFromTemplate.mockImplementation(async (start) => made(start))
+      setup({ enableFilterLocks: true })
+      await startEach(STARTS, { folderName: 'Monthly review — then' })
+
+      await finalNotice(
+        /^Your report is in “Monthly review — then”\. 1 was made before it stopped, so it wasn’t made again\.$/,
+      )
+      expect(createReportFromTemplate).toHaveBeenCalledTimes(1)
+      expect(createReportFromTemplate).toHaveBeenCalledWith(expect.objectContaining({ sessionFilterLocks: [NGUYEN] }))
+      // Run to its end now, it's not one to pick up any more.
+      expect(loadStoppedBatch('test.', 'p1', 'tp1')).toBeNull()
     })
 
     it('makes nothing when every household has its report there already, and says so', async () => {
@@ -1742,18 +1813,30 @@ describe('a report for each household from a template (RW-353)', () => {
   })
 })
 
-describe('madeLately: what a batch picked up again counts as made already (RW-387)', () => {
-  it('counts one made the same day, or within 12 hours before, across midnight too', () => {
-    expect(madeLately('2026-11-27T09:00:00', '2026-11-27T22:00:00')).toBe(true)
-    expect(madeLately('2026-11-27T23:58:00', '2026-11-28T00:05:00')).toBe(true)
-    expect(madeLately('2026-11-27T13:00:00', '2026-11-28T00:05:00')).toBe(true)
+describe('madeForBatch and picksUp: what a batch counts as made already (RW-371, RW-387)', () => {
+  it('counts, for a new batch, only what was made the same day', () => {
+    expect(madeForBatch('2026-11-29T21:00:00', { startedAt: '2026-11-29T23:00:00' })).toBe(true)
+    // A folder used again the next morning: last night's are made again.
+    expect(madeForBatch('2026-11-29T21:00:00', { startedAt: '2026-11-30T08:00:00' })).toBe(false)
+    expect(madeForBatch(undefined, { startedAt: '2026-11-30T08:00:00' })).toBe(false)
   })
 
-  it('doesn’t count one made longer before on another day, or one that doesn’t say when it was made', () => {
-    expect(madeLately('2026-11-27T11:00:00', '2026-11-28T00:05:00')).toBe(false)
-    expect(madeLately('2026-10-28T18:00:00', '2026-11-28T00:05:00')).toBe(false)
-    expect(madeLately(undefined, '2026-11-28T00:05:00')).toBe(false)
-    expect(madeLately(null, '2026-11-28T00:05:00')).toBe(false)
+  it('counts, for a batch picked up, what was made since it was first started, across midnight too', () => {
+    const since = '2026-11-29T23:50:00'
+    expect(madeForBatch('2026-11-29T23:55:00', { startedAt: '2026-11-30T00:10:00', since })).toBe(true)
+    // Give or take the service's clock.
+    expect(madeForBatch('2026-11-29T23:45:00', { startedAt: '2026-11-30T00:10:00', since })).toBe(true)
+    expect(madeForBatch('2026-11-29T21:00:00', { startedAt: '2026-11-30T00:10:00', since })).toBe(false)
+    expect(madeForBatch(null, { startedAt: '2026-11-30T00:10:00', since })).toBe(false)
+  })
+
+  it('picks the template’s stopped batch up in its folder, whatever its case, for a week', () => {
+    const stopped = { folderName: 'Monthly review — Nov 29, 2026', startedAt: '2026-11-29T23:50:00' }
+    const after = new Date('2026-11-30T00:10:00')
+    expect(picksUp(stopped, '  monthly review — nov 29, 2026 ', after)).toBe(true)
+    expect(picksUp(stopped, 'Monthly review — Nov 30, 2026', after)).toBe(false)
+    expect(picksUp(stopped, stopped.folderName, new Date('2026-12-07T00:00:00'))).toBe(false)
+    expect(picksUp(null, stopped.folderName, after)).toBe(false)
   })
 })
 

@@ -6,7 +6,7 @@ import { FilterLockField } from '../components/FilterLockField'
 import { filterLocksKey, normalizeFilterLocks } from '../model/filterLocks'
 import { STRINGS } from '../strings'
 import { fetchReportCategories, fetchReportTemplate, fetchReportTemplates } from '../run/reportsApi'
-import { batchFolderName, describeReportError, newReportId, ORGANIZER_NAME_MAX } from './documents'
+import { batchFolderName, describeReportError, newReportId, ORGANIZER_NAME_MAX, sameFolderName } from './documents'
 import { ReportModal } from './ReportModal'
 import { BATCH_AT_ONCE, BATCH_SECONDS_PER_REPORT, DEFAULT_BATCH_LIMIT, RS } from './reportsConstants'
 import { REPORTS_STRINGS } from './reportsStrings'
@@ -39,7 +39,9 @@ import { REPORTS_STRINGS } from './reportsStrings'
 // for no limit). A batch says about how long it takes, and asks before it starts, in a pop-up over the dialog
 // (RW-385) that has the folder they go into: named for the template and the day, or as the user names it (RW-387).
 // `folderName` is the name as the pop-up showed it: the one suggested, or as typed there (up to a folder name's
-// length, by code points). The host makes it a folder's name, the one suggested when it's null or blank.
+// length, by code points). The host makes it a folder's name, the one suggested when it's null or blank. With
+// stoppedBatch(templateId), the host's template batch that stopped before its end ({ folderName, startedAt }, or null):
+// its folder is the one suggested, and starting it again there picks it up.
 
 // A template's own filter lock, from its document.
 const templateLocks = (template) => normalizeFilterLocks(template?.report?.sessionFilterLocks)
@@ -141,10 +143,12 @@ export class TemplatesDialog extends React.Component {
       pickQ: '',
       pickBelow: 0,
       // A batch's question before it starts, in a pop-up (RW-385): how many, about how long, and the folder they go
-      // into (RW-387). `folderName` is its name as typed there, null for the one suggested (worked out whenever it's
-      // shown, so it's the day's); `folderNameFor` the suggestion a typed name replaced. A typed name is kept should
-      // it ask again while that's still the suggestion: the same template, the same day.
+      // into (RW-387). `folderSuggestion` is the folder suggested as it opened (the day's, or the stopped batch's it
+      // picks up, `pickUp`); `folderName` the name typed there, null for the suggestion; `folderNameFor` the
+      // suggestion a typed name replaced. A typed name is kept should it ask again while that's still the suggestion.
       confirming: false,
+      folderSuggestion: null,
+      pickUp: null,
       folderName: null,
       folderNameFor: null,
       // The dialog, for the filter lock's popover to open in: one opened outside it couldn't take focus.
@@ -577,15 +581,19 @@ export class TemplatesDialog extends React.Component {
     // None, from a template that has one, is said: the report is for everything, not for the template's.
     const said = locks.length > 0 || (this.props.enableFilterLocks && templateLocks(this.state.chosen).length > 0)
     const each = this.startsEach()
-    // A batch asks first, in a pop-up (RW-385): how many, about how long, and the folder they go into (RW-387): as it
-    // was named when it last asked, while the suggestion it replaced is still the one, or else the one suggested.
+    // A batch asks first, in a pop-up (RW-385): how many, about how long, and the folder they go into (RW-387). The
+    // one suggested is the stopped batch's, to pick it up, or the template's and the day's. A name typed when it last
+    // asked is kept while the suggestion it replaced is still the one.
     if (each && !this.state.confirming) {
-      const suggested = batchFolderName(this.chosenTitle(), new Date())
+      const pickUp = this.props.stoppedBatch?.(templateId) || null
+      const suggested = pickUp?.folderName || batchFolderName(this.chosenTitle(), new Date())
       this.setState(({ folderName, folderNameFor }) => {
         const kept = !!folderName?.trim() && folderNameFor === suggested
         return {
           confirming: true,
           startError: null,
+          folderSuggestion: suggested,
+          pickUp,
           folderName: kept ? folderName : null,
           folderNameFor: kept ? folderNameFor : null,
         }
@@ -608,7 +616,7 @@ export class TemplatesDialog extends React.Component {
               : { id: this.startIdFor(templateId, null, name), name },
           ),
           // As the pop-up showed it, the one suggested or as typed: the host makes it a folder's name.
-          folderName: this.state.folderName ?? this.shownFolder ?? null,
+          folderName: this.state.folderName ?? this.state.folderSuggestion,
         })
       } else {
         await this.props.onStart({
@@ -921,7 +929,10 @@ export class TemplatesDialog extends React.Component {
   // Typed in the folder's name: kept with the suggestion it replaced.
   setFolderName = (e) => {
     const { value } = e.target
-    this.setState(({ folderNameFor }) => ({ folderName: value, folderNameFor: folderNameFor ?? this.shownSuggestion }))
+    this.setState(({ folderNameFor, folderSuggestion }) => ({
+      folderName: value,
+      folderNameFor: folderNameFor ?? folderSuggestion,
+    }))
   }
 
   // Enter in the folder's name makes them, as its pop-up's main button does, unless there's something to fix first.
@@ -935,11 +946,16 @@ export class TemplatesDialog extends React.Component {
   }
 
   // A batch's question, in a pop-up over the dialog (RW-385): how many, about how long, and the folder they go into,
-  // which can be named (RW-387). Cancel, Escape and the backdrop go back to the dialog as it was. The name shown is
-  // the one started with (shownFolder), so a pop-up open past midnight makes the folder it showed.
+  // which can be named (RW-387). Cancel, Escape and the backdrop go back to the dialog as it was. The name shown is the
+  // one started with, so a pop-up open past midnight makes the folder it showed; the stopped batch's folder says it
+  // picks that batch up.
   renderConfirm(each, minutes) {
-    this.shownSuggestion = batchFolderName(this.chosenTitle(), new Date())
-    this.shownFolder = this.state.folderName ?? this.shownSuggestion
+    const { folderName, folderSuggestion, pickUp } = this.state
+    const shown = folderName ?? folderSuggestion ?? ''
+    const picking = !!pickUp && sameFolderName(shown, pickUp.folderName)
+    const note = picking
+      ? T.confirmFolderPickUp(new Date(pickUp.startedAt).toLocaleDateString([], { month: 'short', day: 'numeric' }))
+      : T.confirmFolderNote
     const problem = this.folderProblem()
     return (
       <ReportModal
@@ -981,14 +997,14 @@ export class TemplatesDialog extends React.Component {
           id={this.folderId}
           type='text'
           className={`${RS}-input`}
-          value={this.shownFolder}
+          value={shown}
           spellCheck={false}
           aria-invalid={problem ? true : undefined}
           data-test='reports-templates-confirm-folder'
           onChange={this.setFolderName}
           onKeyDown={this.onFolderKeyDown}
         />
-        <p className={`${RS}-note`}>{T.confirmFolderNote}</p>
+        <p className={`${RS}-note`}>{note}</p>
       </ReportModal>
     )
   }

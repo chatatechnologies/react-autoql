@@ -45,7 +45,8 @@ import { REPORTS_STRINGS } from './reportsStrings'
 import { filledDataFill, fillNoticeOf } from './fillNotice'
 import {
   batchFolderOf,
-  madeLately,
+  madeForBatch,
+  picksUp,
   describeReportError,
   isReportGone,
   isUnauthorized,
@@ -61,11 +62,13 @@ import {
   loadOpenTabs,
   loadPendingLocks,
   loadPendingTitles,
+  loadStoppedBatch,
   loadTabWidths,
   releaseBatchLease,
   saveOpenTabs,
   savePendingLocks,
   savePendingTitles,
+  saveStoppedBatch,
   saveTabWidths,
   takeBatchLease,
   widthsFor,
@@ -1366,8 +1369,13 @@ export class ReportsWithoutTheme extends React.Component {
     const merged = this.unshownMerge?.id === id ? this.unshownMerge.blocks : null
     const next = merged ? withBlocksAdded(change, merged) : change
     const title = typeof next?.title === 'string' ? next.title : ''
-    // A batch's report keeps its batch name on the list while its title is still the template's (listedTitle): any
-    // other change leaves it, and a rename shows.
+    // A batch's report under way keeps its batch name on the list while its title is still the template's
+    // (listedTitle), whatever else changes. Renamed, it's the user's to name: the batch name is dropped, and the batch
+    // leaves it named so (nameBatchReport).
+    const before = this.state.opened?.id === id ? this.state.opened.report?.title : undefined
+    if (typeof before === 'string' && title !== before) {
+      this.batchTitles.delete(id)
+    }
     const listed = this.listedTitle(id, title)
     this.setState(({ opened, reports }) => ({
       opened: opened?.id === id ? { id, report: next } : opened,
@@ -1674,9 +1682,11 @@ export class ReportsWithoutTheme extends React.Component {
   // why none were made.
   //
   // RW-371: one batch at a time in this browser, whichever tab (a lease kept under the host's prefix); the reports made
-  // in the batch's folder from the same template earlier the same day (a batch stopped, or the page closed on one)
-  // aren't made again; Stop (stopBatch) lets those under way finish and starts no more; and the host hears while one
-  // runs (onBatchRunningChange), as the browser does before the page closes.
+  // in the batch's folder from the same template earlier the same day aren't made again; Stop (stopBatch) lets those
+  // under way finish and starts no more; and the host hears while one runs (onBatchRunningChange), as the browser does
+  // before the page closes. RW-387: a batch that hasn't run to its end (stopped, or its page closed) is kept in this
+  // browser, and the template's next batch into its folder picks it up, going on from when it was first started
+  // whatever the day; its folder is the one Start from a template suggests (stoppedBatchFor).
   startEachFromTemplate = async ({ templateId, title, starts, folderName }) => {
     if (this.batch) {
       throw new ReportsApiError({ status: 409, code: 'REPORT_BATCH_UNDER_WAY' })
@@ -1696,7 +1706,12 @@ export class ReportsWithoutTheme extends React.Component {
     this.props.onBatchRunningChange?.(true)
     this.saveNow()
     try {
-      batch.folder = await this.createFolder(batchFolderOf(folderName, title, new Date()))
+      const name = batchFolderOf(folderName, title, new Date())
+      // Picked up (RW-387): the template's batch that stopped before its end, started again into its folder, goes on
+      // from when it was first started (`since`); otherwise it's a new batch.
+      const stopped = loadStoppedBatch(this.storagePrefix(), sourceId, templateId)
+      batch.since = picksUp(stopped, name) ? stopped.startedAt : null
+      batch.folder = await this.createFolder(name)
       await this.skipMadeAlready(batch)
     } catch (error) {
       this.dropBatch(batch)
@@ -1706,6 +1721,11 @@ export class ReportsWithoutTheme extends React.Component {
       this.dropBatch(batch)
       return
     }
+    // Kept until it runs to its end (endBatch), so that should it stop first, or its page close, it can be picked up.
+    saveStoppedBatch(this.storagePrefix(), sourceId, templateId, {
+      folderName: batch.folder.name,
+      startedAt: batch.since || startedAt,
+    })
     // What the last batch said goes: this one says how it's going.
     this.setState({ newReportOpen: false, actionError: null, notice: null })
     if (!batch.queue.length) {
@@ -1730,11 +1750,11 @@ export class ReportsWithoutTheme extends React.Component {
     Promise.all(Array.from({ length: Math.min(BATCH_AT_ONCE, batch.queue.length) }, worker)).then(end, end)
   }
 
-  // Picking up again (RW-371): a report made lately in the batch's folder (the same day, or overnight: madeLately), from
-  // the same template, for one of the values asked for, is left as it is, and isn't made again. Only lately: a folder
-  // can be named, and used again on another day (RW-387), when its reports are made again. One that was named is known by its name
-  // ("<the template's name> — <the value>"); one that wasn't (its page closed first) is read for what it's for. What's
-  // left to make is the batch.
+  // Made already (RW-371, RW-387): a report in the batch's folder from the same template, for one of the values asked
+  // for, made since the stopped batch it picks up was first started, or, for a new batch, made the same day
+  // (madeForBatch), is left as it is, and isn't made again. A folder used again another day gets its reports made
+  // again. One that was named is known by its name ("<the template's name> — <the value>"); one that wasn't (its page
+  // closed first) is read for what it's for. What's left to make is the batch.
   skipMadeAlready = async (batch) => {
     const authentication = this.credentialsFor(batch.sourceId)
     const inFolder = []
@@ -1751,7 +1771,9 @@ export class ReportsWithoutTheme extends React.Component {
       }
     }
     const fromTemplate = inFolder.filter(
-      (report) => report.templateId === batch.templateId && madeLately(report.createdAt, batch.startedAt),
+      (report) =>
+        report.templateId === batch.templateId &&
+        madeForBatch(report.createdAt, { startedAt: batch.startedAt, since: batch.since }),
     )
     if (!fromTemplate.length) {
       return
@@ -1774,6 +1796,13 @@ export class ReportsWithoutTheme extends React.Component {
     batch.skipped = batch.queue.length - left.length
     batch.queue = left
     batch.total = left.length
+  }
+
+  // The template's batch on this data source that stopped before its end, while it can still be picked up
+  // ({ folderName, startedAt }), or null: Start from a template suggests its folder (RW-387).
+  stoppedBatchFor = (templateId) => {
+    const stopped = loadStoppedBatch(this.storagePrefix(), this.sourceId, templateId)
+    return stopped && picksUp(stopped, stopped.folderName) ? stopped : null
   }
 
   // Stop (RW-371): the reports under way are finished, and no more are started. The batch ends once they are.
@@ -1974,7 +2003,15 @@ export class ReportsWithoutTheme extends React.Component {
       this.unauthorized(error)
       return null
     }
-    return this.mounted ? this.makeSaver(id, batch.sourceId, detail.report, storedOf(detail)) : null
+    if (!this.mounted) {
+      return null
+    }
+    // Opened (or changed) while it was read: that saver's the one, with what's been done in it, not one at what was read.
+    const opened = this.savers.get(id)
+    if (opened && (this.shownId === id || opened.hasUnsaved)) {
+      return opened
+    }
+    return this.makeSaver(id, batch.sourceId, detail.report, storedOf(detail))
   }
 
   // A batch report named for its template and lock ("<the template's name> — <the household>", or its own title where
@@ -1987,13 +2024,16 @@ export class ReportsWithoutTheme extends React.Component {
       if (!saver) {
         return false
       }
-      const title = batchTitleOf(batch.title || saver.report?.title, lock)
-      saver.edit(setTitle(saver.report, title))
-      if (this.stillOn(batch.sourceId)) {
-        this.setState(({ opened, reports }) => ({
-          opened: opened?.id === id ? { id, report: saver.report } : opened,
-          reports: reports ? reports.map((report) => (report.id === id ? { ...report, title } : report)) : reports,
-        }))
+      // Renamed by the user meanwhile (handleChange dropped its batch name), it keeps their name: only saved.
+      if (this.batchTitles.has(id)) {
+        const title = batchTitleOf(batch.title || saver.report?.title, lock)
+        saver.edit(setTitle(saver.report, title))
+        if (this.stillOn(batch.sourceId)) {
+          this.setState(({ opened, reports }) => ({
+            opened: opened?.id === id ? { id, report: saver.report } : opened,
+            reports: reports ? reports.map((report) => (report.id === id ? { ...report, title } : report)) : reports,
+          }))
+        }
       }
       const saved = await saver.flush()
       // Saved under its name, the list no longer stands in for it. Not saved, it's listed as it's stored again
@@ -2075,6 +2115,10 @@ export class ReportsWithoutTheme extends React.Component {
       return
     }
     this.dropBatch(batch)
+    // Run to its end, it's not one to pick up; stopped, it is (saveStoppedBatch).
+    if (!batch.stopped) {
+      saveStoppedBatch(this.storagePrefix(), batch.sourceId, batch.templateId, null)
+    }
     if (!this.stillOn(batch.sourceId)) {
       return
     }
@@ -2096,7 +2140,7 @@ export class ReportsWithoutTheme extends React.Component {
       said.push(S.batch.unfinished(unfinished))
     }
     if (skipped && total) {
-      said.push(S.batch.skipped(skipped))
+      said.push(batch.since ? S.batch.skippedPickedUp(skipped) : S.batch.skipped(skipped))
     }
     if (notFound.length) {
       said.push(S.batch.notFound(notFound.slice(0, 3), Math.max(notFound.length - 3, 0)))
@@ -2383,6 +2427,7 @@ export class ReportsWithoutTheme extends React.Component {
             filterLockLabels={this.props.filterLockLabels}
             onStartFromTemplate={this.startFromTemplate}
             onStartEachFromTemplate={this.props.enableFilterLocks ? this.startEachFromTemplate : undefined}
+            stoppedBatch={this.props.enableFilterLocks ? this.stoppedBatchFor : undefined}
             batchLimit={this.props.batchLimit}
             onManageTemplates={this.canManageTemplates() ? this.openManageTemplates : undefined}
             previewProps={{

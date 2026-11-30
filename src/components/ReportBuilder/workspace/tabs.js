@@ -3,6 +3,7 @@ import {
   BATCH_LEASE_STORAGE_KEY,
   PENDING_LOCKS_STORAGE_KEY,
   PENDING_TITLES_STORAGE_KEY,
+  STOPPED_BATCHES_STORAGE_KEY,
   TAB_WIDTHS_STORAGE_KEY,
   TABS_STORAGE_KEY,
 } from './reportsConstants'
@@ -230,6 +231,37 @@ export const releaseBatchLease = (prefix, owner) => {
     window.localStorage.removeItem(key)
   } catch (error) {
     // It runs out by itself.
+  }
+}
+
+// ---------------------------------------------------------------- batches to pick up (RW-387)
+
+// A batch from a template that hasn't run to its end yet (it's under way, was stopped, or its page closed on it):
+// { folderName, startedAt }, its folder and when it was first started, so starting the template's batch again picks
+// it up there. By data source and template; a bound on how many are kept, the newest kept.
+const MAX_STOPPED_BATCHES = 20
+const stoppedKey = (sourceId, templateId) => `${entryOf(sourceId)}\n${templateId}`
+
+export const loadStoppedBatch = (prefix, sourceId, templateId) => {
+  const entry = readAll(keyFor(prefix, STOPPED_BATCHES_STORAGE_KEY))[stoppedKey(sourceId, templateId)]
+  return isObject(entry) && typeof entry.folderName === 'string' && typeof entry.startedAt === 'string' ? entry : null
+}
+
+// Keeps `batch` for the template ({ folderName, startedAt }), or, with null, forgets it once it's run to its end.
+export const saveStoppedBatch = (prefix, sourceId, templateId, batch) => {
+  const key = keyFor(prefix, STOPPED_BATCHES_STORAGE_KEY)
+  if (!key) {
+    return
+  }
+  try {
+    const all = readAll(key)
+    delete all[stoppedKey(sourceId, templateId)]
+    if (batch) {
+      all[stoppedKey(sourceId, templateId)] = { folderName: batch.folderName, startedAt: batch.startedAt }
+    }
+    writeAll(key, Object.fromEntries(Object.entries(all).slice(-MAX_STOPPED_BATCHES)))
+  } catch (error) {
+    // Storage full or blocked: a batch started again counts what was made in its folder that day.
   }
 }
 

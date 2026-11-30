@@ -651,6 +651,31 @@ describe('TemplatesDialog', () => {
       )
     })
 
+    it('suggests the folder of the template’s batch that stopped, to pick it up there, and says so (RW-387)', async () => {
+      const stoppedBatch = jest.fn(() => ({
+        folderName: 'Household review — Nov 29, 2026',
+        startedAt: '2026-11-29T23:50:00',
+      }))
+      const { onStartEach } = await open({ stoppedBatch })
+      fireEvent.click(forOption('each'))
+      fireEvent.click(startButton())
+      expect(stoppedBatch).toHaveBeenCalledWith('t1')
+      expect(folderField()).toHaveValue('Household review — Nov 29, 2026')
+      expect(confirmDialog()).toHaveTextContent(
+        'This picks up the batch started on Nov 29: any it made in this folder aren’t made again.',
+      )
+      // Named otherwise, it's a new batch, and the note says what that does.
+      fireEvent.change(folderField(), { target: { value: 'Household review — fresh' } })
+      expect(confirmDialog()).toHaveTextContent(
+        'If there’s already a folder with this name, they go into it, and any made there earlier today aren’t made again.',
+      )
+      fireEvent.change(folderField(), { target: { value: 'Household review — Nov 29, 2026' } })
+      await act(async () => fireEvent.click(confirmStart()))
+      expect(onStartEach).toHaveBeenLastCalledWith(
+        expect.objectContaining({ folderName: 'Household review — Nov 29, 2026' }),
+      )
+    })
+
     it('keeps a name typed while it asks the same day, and suggests the new day’s folder the next (RW-387)', async () => {
       batchFolderName.mockImplementation((title) => `${title} — Nov 27, 2026`)
       await open()

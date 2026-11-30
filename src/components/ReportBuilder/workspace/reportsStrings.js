@@ -232,6 +232,9 @@ export const REPORTS_STRINGS = {
     confirmFolder: 'Folder',
     confirmFolderNote:
       'If there’s already a folder with this name, they go into it, and any made there earlier today aren’t made again.',
+    // Starting a stopped batch of the template's again, in its folder: it picks up (RW-387).
+    confirmFolderPickUp: (day) =>
+      `This picks up the batch started on ${day}: any it made in this folder aren’t made again.`,
     // A folder's name typed longer than the service takes.
     confirmFolderTooLong: (max) => `A folder’s name can be up to ${max} characters.`,
     confirmStart: (n) => (n === 1 ? 'Make 1 report' : `Make ${n} reports`),
@@ -272,12 +275,17 @@ export const REPORTS_STRINGS = {
     stopped: (made, total, folder) =>
       `Stopped. ${made} of ${total} reports ${
         made === 1 ? 'is' : 'are'
-      } in “${folder}”. Starting the same ones again in that folder today makes only the rest.`,
+      } in “${folder}”. Starting the same ones again picks up where it stopped.`,
     // Made for them earlier the same day, in the same folder: not made again.
     skipped: (n) =>
       n === 1
         ? '1 was there already from earlier today, so it wasn’t made again.'
         : `${n} were there already from earlier today, so they weren’t made again.`,
+    // A batch picked up after it stopped: made before it stopped, not made again.
+    skippedPickedUp: (n) =>
+      n === 1
+        ? '1 was made before it stopped, so it wasn’t made again.'
+        : `${n} were made before it stopped, so they weren’t made again.`,
     allThere: (total, folder) =>
       total === 1 ? `Its report is already in “${folder}”.` : `All ${total} reports are already in “${folder}”.`,
     // Looked up as its report was made, and not there (or not one value): no report for it.

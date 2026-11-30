@@ -34,18 +34,30 @@ export const batchFolderOf = (name, title, date) => {
   return given || batchFolderName(title, date)
 }
 
-// How long a batch picked up again counts a report it finds as made already (RW-371, RW-387): made the same day (this
-// browser's) as the batch starts, or within PICK_UP_HOURS before, so one stopped before midnight and started again
-// after it isn't made twice. Older reports, in a folder used again another day, are made again; so is one that doesn't
-// say when it was made, rather than be skipped for good.
-export const PICK_UP_HOURS = 12
-export const madeLately = (createdAt, startedAt) => {
+// Whether two folder names are one folder's: the service takes a name once, whatever its case.
+export const sameFolderName = (a, b) =>
+  typeof a === 'string' && typeof b === 'string' && a.trim().toLowerCase() === b.trim().toLowerCase()
+
+// A batch of a template's reports that stopped before its end (Stop, or the page closed on it) is picked up by the
+// template's next batch into the same folder, while it's been less than PICK_UP_DAYS since it was first started:
+// that batch counts what the stopped one made there since then (RW-387).
+export const PICK_UP_DAYS = 7
+export const picksUp = (stopped, folderName, now = new Date()) =>
+  !!stopped &&
+  sameFolderName(stopped.folderName, folderName) &&
+  now - new Date(stopped.startedAt) < PICK_UP_DAYS * 24 * 60 * 60 * 1000
+
+// What a batch counts as made already in its folder, and doesn't make again (RW-371, RW-387): picked up, those made
+// since the stopped batch was first started (`since`, give or take the service's clock); new, those made the same day
+// (this browser's) as it starts. One that doesn't say when it was made isn't counted, so it's made again rather than
+// skipped for good.
+const CLOCK_SLACK_MS = 10 * 60 * 1000
+export const madeForBatch = (createdAt, { startedAt, since = null }) => {
   if (!createdAt) {
     return false
   }
   const made = new Date(createdAt)
-  const start = new Date(startedAt)
-  return made.toDateString() === start.toDateString() || start - made < PICK_UP_HOURS * 60 * 60 * 1000
+  return since ? made - new Date(since) >= -CLOCK_SLACK_MS : made.toDateString() === new Date(startedAt).toDateString()
 }
 
 // The service keeps a report of up to 5 MiB, serialized. Adding blocks stops short of that, so a full report can
