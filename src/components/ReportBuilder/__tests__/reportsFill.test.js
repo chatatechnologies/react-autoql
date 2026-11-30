@@ -1629,7 +1629,7 @@ describe('a report for each household from a template (RW-353)', () => {
       expect(loadStoppedBatch('test.', 'p1', 'tp1')).toMatchObject({ folderName: expect.stringMatching(FOLDER) })
     })
 
-    it('skips the households that have a report in the batch’s folder from the template made earlier today, named or not yet', async () => {
+    it('skips the households with a report named in the batch’s folder earlier today, and finishes one not named yet', async () => {
       const ADEYEMI = lock('Adeyemi Family')
       createReportFolder.mockImplementation(async ({ id, name }) => ({ id, name, reportCount: 3, created: true }))
       const today = new Date().toISOString()
@@ -1641,7 +1641,8 @@ describe('a report for each household from a template (RW-353)', () => {
           createdAt: today,
           report: undefined,
         },
-        // Its page closed before it was named: what it's for is in it.
+        // Its page closed before it was named (maybe before its data was in): what it's for is in it, and it's finished
+        // rather than skipped or made again (RW-387).
         { ...stored({ id: 'old-nguyen' }), folderId, createdAt: today, report: undefined },
         // Another template's.
         {
@@ -1668,25 +1669,46 @@ describe('a report for each household from a template (RW-353)', () => {
       await startEach([...STARTS, { id: R3, lock: ADEYEMI }])
 
       await finalNotice(
-        /^Your report is in “Monthly review — .+”\. 2 were there already from earlier today, so they weren’t made again\.$/,
+        /^Both reports are in “Monthly review — .+”\. 1 was there already from earlier today, so it wasn’t made again\.$/,
       )
+      // Only Adeyemi's is made; Nguyen's, made before, is finished: filled in here and named, not made again.
       expect(createReportFromTemplate).toHaveBeenCalledTimes(1)
       expect(createReportFromTemplate).toHaveBeenCalledWith(
         expect.objectContaining({ id: R3, sessionFilterLocks: [ADEYEMI] }),
       )
+      expect(lastSaveOf('old-nguyen').report.title).toBe('Monthly review — Nguyen Family')
+      expect(lastSaveOf('old-brown')).toBeUndefined()
       expect(fetchReport).toHaveBeenCalledTimes(1)
     })
 
-    it('picks a stopped batch up in its folder: what it made since it first started isn’t made again, whatever the day (RW-387)', async () => {
+    it('picks a stopped batch up in its folder, whatever the day: named ones aren’t made again, an unnamed one is finished (RW-387)', async () => {
       const firstStarted = new Date(Date.now() - 31 * 60 * 60 * 1000).toISOString()
       const madeThen = new Date(Date.now() - 30 * 60 * 60 * 1000).toISOString()
       saveStoppedBatch('test.', 'p1', 'tp1', { folderName: 'Monthly review — then', startedAt: firstStarted })
       createReportFolder.mockImplementation(async ({ id, name }) => ({ id, name, reportCount: 1, created: true }))
       fetchReports.mockImplementation(async ({ folderId } = {}) => ({
         reports: folderId
-          ? [{ ...stored({ id: 'brown-then' }), title: 'Monthly review — Brown Family', folderId, createdAt: madeThen }]
+          ? [
+              {
+                ...stored({ id: 'brown-then' }),
+                title: 'Monthly review — Brown Family',
+                folderId,
+                createdAt: madeThen,
+              },
+              // Its page closed before it was named; AutoQL filled it in meanwhile.
+              {
+                ...stored({ id: 'nguyen-then', dataStatus: 'DONE' }),
+                folderId,
+                createdAt: madeThen,
+                report: undefined,
+              },
+            ]
           : [],
         totalPages: 1,
+      }))
+      fetchReport.mockImplementation(async ({ id }) => ({
+        ...stored({ id, version: 2, dataStatus: 'DONE' }),
+        report: { ...documentOf([]), sessionFilterLocks: [NGUYEN] },
       }))
       createReportFromTemplate.mockImplementation(async (start) => made(start))
       setup({ enableFilterLocks: true })
@@ -1695,9 +1717,38 @@ describe('a report for each household from a template (RW-353)', () => {
       await finalNotice(
         /^Your report is in “Monthly review — then”\. 1 was made before it stopped, so it wasn’t made again\.$/,
       )
-      expect(createReportFromTemplate).toHaveBeenCalledTimes(1)
-      expect(createReportFromTemplate).toHaveBeenCalledWith(expect.objectContaining({ sessionFilterLocks: [NGUYEN] }))
+      // Nguyen's isn't made again: the report left unnamed is named, and that's all.
+      expect(createReportFromTemplate).not.toHaveBeenCalled()
+      expect(lastSaveOf('nguyen-then').report.title).toBe('Monthly review — Nguyen Family')
       // Run to its end now, it's not one to pick up any more.
+      expect(loadStoppedBatch('test.', 'p1', 'tp1')).toBeNull()
+    })
+
+    it('forgets a batch stopped once its last were under way, and says they’re all made (RW-387)', async () => {
+      createReportFromTemplate.mockImplementation(async (start) => made(start, { dataStatus: 'PENDING' }))
+      let fill
+      const filled = new Promise((resolve) => {
+        fill = resolve
+      })
+      fetchReportDataStatus.mockImplementation(async () => {
+        await filled
+        return { dataStatus: 'DONE', version: 3, dataUpdatedAt: 'now', dataErrors: [] }
+      })
+      fetchReport.mockImplementation(async ({ id }) =>
+        made(
+          { id, sessionFilterLocks: [STARTS.find((s) => s.id === id).lock] },
+          { version: 3, dataStatus: 'DONE', blocks: [dataBlock('d1', answered)] },
+        ),
+      )
+      setup({ enableFilterLocks: true })
+      await startEach()
+      // Both under way at once (a few at a time): none left to start when Stop is pressed.
+      await waitFor(() => expect(createReportFromTemplate).toHaveBeenCalledTimes(2))
+      await waitFor(() => expect(batchNotice()?.action?.label).toBe('Stop'))
+      act(() => batchNotice().action.onClick())
+      await act(async () => fill())
+
+      await finalNotice(/^Both reports are in “Monthly review — .+”\.$/)
       expect(loadStoppedBatch('test.', 'p1', 'tp1')).toBeNull()
     })
 

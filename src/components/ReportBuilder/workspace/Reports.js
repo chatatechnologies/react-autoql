@@ -1753,8 +1753,9 @@ export class ReportsWithoutTheme extends React.Component {
   // Made already (RW-371, RW-387): a report in the batch's folder from the same template, for one of the values asked
   // for, made since the stopped batch it picks up was first started, or, for a new batch, made the same day
   // (madeForBatch), is left as it is, and isn't made again. A folder used again another day gets its reports made
-  // again. One that was named is known by its name ("<the template's name> — <the value>"); one that wasn't (its page
-  // closed first) is read for what it's for. What's left to make is the batch.
+  // again. One that was named is known by its name ("<the template's name> — <the value>"), and skipped; one that
+  // wasn't (its page closed first) is read for what it's for, and finished rather than made again. What's left to
+  // make, or finish, is the batch.
   skipMadeAlready = async (batch) => {
     const authentication = this.credentialsFor(batch.sourceId)
     const inFolder = []
@@ -1780,19 +1781,36 @@ export class ReportsWithoutTheme extends React.Component {
     }
     const valueOf = (start) => (start.lock ? start.lock.format_txt || start.lock.value : start.name)
     const titleFor = (start) => batchTitleOf(batch.title, start.lock || { value: start.name })
+    const sameValue = (a, b) => `${a}`.trim().toLowerCase() === `${b}`.trim().toLowerCase()
+    // Named: made, and left as it is.
     const titled = new Set(fromTemplate.map((report) => report.title))
-    const made = new Set(batch.queue.filter((start) => titled.has(titleFor(start))).map(valueOf))
-    // Not named yet: what it's for is in it.
+    const namedAlready = (start) => titled.has(titleFor(start))
+    // Not named yet: its page closed first, maybe before its data was all in. It's read for what it's for, and that
+    // value's report is finished (`finish`: filled in where it still needs it, and named) rather than skipped, which
+    // could leave it half made, or made again beside it.
     const namedAs = `${batch.title} — `
     const unnamed = batch.title ? fromTemplate.filter((report) => !report.title?.startsWith(namedAs)) : fromTemplate
+    const unfinished = []
     for (const report of unnamed) {
       const detail = await fetchReport({ authentication, id: report.id })
-      ;(detail?.report?.sessionFilterLocks || []).forEach((lock) => {
-        ;[lock.format_txt, lock.value].forEach((text) => text !== undefined && made.add(String(text)))
-      })
+      const lock = (detail?.report?.sessionFilterLocks || [])[0]
+      if (lock) {
+        unfinished.push({ detail, lock, values: [lock.format_txt, lock.value].filter((text) => text !== undefined) })
+      }
     }
-    const sameValue = (a, b) => `${a}`.trim().toLowerCase() === `${b}`.trim().toLowerCase()
-    const left = batch.queue.filter((start) => ![...made].some((value) => sameValue(value, valueOf(start))))
+    const left = []
+    for (const start of batch.queue) {
+      if (namedAlready(start)) {
+        continue
+      }
+      const at = unfinished.findIndex(({ values }) => values.some((value) => sameValue(value, valueOf(start))))
+      if (at === -1) {
+        left.push(start)
+      } else {
+        const [{ detail, lock }] = unfinished.splice(at, 1)
+        left.push({ id: detail.id, lock, finish: detail })
+      }
+    }
     batch.skipped = batch.queue.length - left.length
     batch.queue = left
     batch.total = left.length
@@ -1850,20 +1868,23 @@ export class ReportsWithoutTheme extends React.Component {
         return
       }
     }
-    let detail
-    try {
-      detail = await createReportFromTemplate({
-        authentication: this.credentialsFor(batch.sourceId),
-        id,
-        templateId: batch.templateId,
-        folderId: batch.folder.id,
-        timeZone: browserTimeZone(),
-        sessionFilterLocks: [lock],
-      })
-    } catch (error) {
-      this.unauthorized(error)
-      batch.failed.push(error)
-      return
+    let detail = start.finish
+    // Made before by a batch whose page closed on it (skipMadeAlready): finished here, rather than made again.
+    if (!detail) {
+      try {
+        detail = await createReportFromTemplate({
+          authentication: this.credentialsFor(batch.sourceId),
+          id,
+          templateId: batch.templateId,
+          folderId: batch.folder.id,
+          timeZone: browserTimeZone(),
+          sessionFilterLocks: [lock],
+        })
+      } catch (error) {
+        this.unauthorized(error)
+        batch.failed.push(error)
+        return
+      }
     }
     // Listed under the name it's given once it's filled in (RW-386): AutoQL makes it under the template's own title.
     const stored = summaryOfDetail(detail)
@@ -2115,14 +2136,16 @@ export class ReportsWithoutTheme extends React.Component {
       return
     }
     this.dropBatch(batch)
-    // Run to its end, it's not one to pick up; stopped, it is (saveStoppedBatch).
-    if (!batch.stopped) {
+    // Stopped with some left to make, it's one to pick up (saveStoppedBatch). Otherwise it's run to its end, Stop
+    // pressed or not once the last were under way, and is forgotten.
+    const stopped = batch.stopped && batch.queue.length > 0
+    if (!stopped) {
       saveStoppedBatch(this.storagePrefix(), batch.sourceId, batch.templateId, null)
     }
     if (!this.stillOn(batch.sourceId)) {
       return
     }
-    const { done, partly, unfinished, failed, notFound, skipped, total, folder, stopped } = batch
+    const { done, partly, unfinished, failed, notFound, skipped, total, folder } = batch
     // In the folder: those made and named, and those made but not finished here.
     const inFolder = done + unfinished
     const said = []

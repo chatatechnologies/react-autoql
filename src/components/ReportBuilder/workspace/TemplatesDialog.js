@@ -616,7 +616,8 @@ export class TemplatesDialog extends React.Component {
               : { id: this.startIdFor(templateId, null, name), name },
           ),
           // As the pop-up showed it, the one suggested or as typed: the host makes it a folder's name.
-          folderName: this.state.folderName ?? this.state.folderSuggestion,
+          // Left blank, it's the one suggested (the stopped batch's, to pick it up).
+          folderName: this.state.folderName?.trim() ? this.state.folderName : this.state.folderSuggestion,
         })
       } else {
         await this.props.onStart({
@@ -952,7 +953,9 @@ export class TemplatesDialog extends React.Component {
   renderConfirm(each, minutes) {
     const { folderName, folderSuggestion, pickUp } = this.state
     const shown = folderName ?? folderSuggestion ?? ''
-    const picking = !!pickUp && sameFolderName(shown, pickUp.folderName)
+    // Left blank, it's the one suggested: shown in its place, and the one started with.
+    const startsIn = folderName?.trim() ? folderName : folderSuggestion
+    const picking = !!pickUp && sameFolderName(startsIn, pickUp.folderName)
     const note = picking
       ? T.confirmFolderPickUp(new Date(pickUp.startedAt).toLocaleDateString([], { month: 'short', day: 'numeric' }))
       : T.confirmFolderNote
@@ -998,6 +1001,7 @@ export class TemplatesDialog extends React.Component {
           type='text'
           className={`${RS}-input`}
           value={shown}
+          placeholder={folderSuggestion || undefined}
           spellCheck={false}
           aria-invalid={problem ? true : undefined}
           data-test='reports-templates-confirm-folder'

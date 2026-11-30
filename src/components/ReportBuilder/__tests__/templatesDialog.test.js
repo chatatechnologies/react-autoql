@@ -669,7 +669,12 @@ describe('TemplatesDialog', () => {
       expect(confirmDialog()).toHaveTextContent(
         'If there’s already a folder with this name, they go into it, and any made there earlier today aren’t made again.',
       )
-      fireEvent.change(folderField(), { target: { value: 'Household review — Nov 29, 2026' } })
+      // Left blank, it's the one suggested: shown in its place, and it picks the batch up.
+      fireEvent.change(folderField(), { target: { value: '' } })
+      expect(folderField()).toHaveAttribute('placeholder', 'Household review — Nov 29, 2026')
+      expect(confirmDialog()).toHaveTextContent(
+        'This picks up the batch started on Nov 29: any it made in this folder aren’t made again.',
+      )
       await act(async () => fireEvent.click(confirmStart()))
       expect(onStartEach).toHaveBeenLastCalledWith(
         expect.objectContaining({ folderName: 'Household review — Nov 29, 2026' }),
