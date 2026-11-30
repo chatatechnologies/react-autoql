@@ -457,6 +457,7 @@ describe('TemplatesDialog', () => {
           { id: expect.stringMatching(/^[0-9a-f-]{36}$/), lock: NGUYEN },
         ],
         folderName: expect.stringMatching(FOLDER),
+        madeAs: 't1 report',
       })
       expect(first.starts[0].id).not.toBe(first.starts[1].id)
       expect(again).toEqual(first)
@@ -594,6 +595,7 @@ describe('TemplatesDialog', () => {
           name,
         })),
         folderName: expect.stringMatching(FOLDER),
+        madeAs: 't1 report',
       })
       const ids = onStartEach.mock.calls[0][0].starts.map((start) => start.id)
       expect(new Set(ids).size).toBe(3)

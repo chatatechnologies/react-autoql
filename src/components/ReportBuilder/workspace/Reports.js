@@ -1687,7 +1687,7 @@ export class ReportsWithoutTheme extends React.Component {
   // before the page closes. RW-387: a batch that hasn't run to its end (stopped, or its page closed) is kept in this
   // browser, and the template's next batch into its folder picks it up, going on from when it was first started
   // whatever the day; its folder is the one Start from a template suggests (stoppedBatchFor).
-  startEachFromTemplate = async ({ templateId, title, starts, folderName }) => {
+  startEachFromTemplate = async ({ templateId, title, starts, folderName, madeAs }) => {
     if (this.batch) {
       throw new ReportsApiError({ status: 409, code: 'REPORT_BATCH_UNDER_WAY' })
     }
@@ -1698,6 +1698,8 @@ export class ReportsWithoutTheme extends React.Component {
     // What the reports' data is as of, wherever it's filled in.
     const startedAt = new Date().toISOString()
     const batch = { sourceId, templateId, title, startedAt, folder: null, total: starts.length, queue: [...starts] }
+    // The title AutoQL gives a report made from the template, when the dialog says (skipMadeAlready).
+    batch.madeAs = typeof madeAs === 'string' ? madeAs : null
     Object.assign(batch, { done: 0, partly: 0, unfinished: 0, gone: 0, failed: [], notFound: [], skipped: 0 })
     batch.stopped = false
     // Under way from here: another can't start while this one's folder is made.
@@ -1785,22 +1787,27 @@ export class ReportsWithoutTheme extends React.Component {
     // Named: made, and left as it is.
     const titled = new Set(fromTemplate.map((report) => report.title))
     const namedAlready = (start) => titled.has(titleFor(start))
-    // Not named yet: its page closed first, maybe before its data was all in. It's read for what it's for, and that
-    // value's report is finished (`finish`: filled in where it still needs it, and named) rather than skipped, which
-    // could leave it half made, or made again beside it.
+    // Not named with its batch name: read for what it's for. Still under the title AutoQL made it with (`madeAs`), its
+    // page closed before it was named, maybe before its data was all in: that value's report is finished (`finish`:
+    // filled in where it still needs it, and named) rather than skipped, which could leave it half made, or made again
+    // beside it. Renamed by the user (or `madeAs` unknown), it's theirs: counted as made, and left as it is.
     const namedAs = `${batch.title} — `
     const unnamed = batch.title ? fromTemplate.filter((report) => !report.title?.startsWith(namedAs)) : fromTemplate
     const unfinished = []
+    const leftAlone = []
     for (const report of unnamed) {
       const detail = await fetchReport({ authentication, id: report.id })
-      const lock = (detail?.report?.sessionFilterLocks || [])[0]
-      if (lock) {
-        unfinished.push({ detail, lock, values: [lock.format_txt, lock.value].filter((text) => text !== undefined) })
+      const locks = detail?.report?.sessionFilterLocks || []
+      const valuesOf = (lock) => [lock.format_txt, lock.value].filter((text) => text !== undefined)
+      if (batch.madeAs !== null && report.title === batch.madeAs && locks.length === 1) {
+        unfinished.push({ detail, lock: locks[0], values: valuesOf(locks[0]) })
+      } else {
+        leftAlone.push(...locks.flatMap(valuesOf))
       }
     }
     const left = []
     for (const start of batch.queue) {
-      if (namedAlready(start)) {
+      if (namedAlready(start) || leftAlone.some((value) => sameValue(value, valueOf(start)))) {
         continue
       }
       const at = unfinished.findIndex(({ values }) => values.some((value) => sameValue(value, valueOf(start))))
@@ -1893,7 +1900,8 @@ export class ReportsWithoutTheme extends React.Component {
     this.batchTitles.set(detail.id, { title, as })
     this.listBatchReport(batch, { ...stored, title })
     try {
-      const filled = this.batch === batch ? await this.fillBatchReport(batch, detail, lock) : null
+      const filled =
+        this.batch === batch ? await this.fillBatchReport(batch, detail, lock, { existed: !!start.finish }) : null
       if (!filled) {
         // Deleted, or the page went away.
         batch.gone += 1
@@ -1938,7 +1946,7 @@ export class ReportsWithoutTheme extends React.Component {
   // couldn't take this one, or made it for another lock (a service before RW-352). Resolves with how it went
   // ({ dataStatus, saver }, the saver when it was filled in here), { stalled: true } when AutoQL's fill went quiet,
   // or null when it stopped: it was deleted, the page went away, or it couldn't be read.
-  fillBatchReport = async (batch, detail, lock) => {
+  fillBatchReport = async (batch, detail, lock, { existed = false } = {}) => {
     const { id } = detail
     const filling = isFillingData(detail.dataStatus)
     if (filling) {
@@ -1949,10 +1957,12 @@ export class ReportsWithoutTheme extends React.Component {
     } else if (detail.dataStatus !== 'NONE' && !busyAtStart(detail) && lockKeptOn(detail.report, lock)) {
       return { dataStatus: detail.dataStatus }
     }
-    // Filled in here, through its saver, as a report started here is.
-    const saver = filling
-      ? await this.batchSaver(batch, id)
-      : this.makeSaver(id, batch.sourceId, detail.report, storedOf(detail))
+    // Filled in here, through its saver, as a report started here is. One made before this batch (`existed`, finished
+    // by it) may be open, or changed since it was read: batchSaver's, the open one or one at it as it is now.
+    const saver =
+      filling || existed
+        ? await this.batchSaver(batch, id)
+        : this.makeSaver(id, batch.sourceId, detail.report, storedOf(detail))
     if (!saver) {
       return null
     }

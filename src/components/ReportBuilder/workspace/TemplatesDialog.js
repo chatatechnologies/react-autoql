@@ -615,9 +615,12 @@ export class TemplatesDialog extends React.Component {
               ? { id: this.startIdFor(templateId, [lock]), lock }
               : { id: this.startIdFor(templateId, null, name), name },
           ),
-          // As the pop-up showed it, the one suggested or as typed: the host makes it a folder's name.
-          // Left blank, it's the one suggested (the stopped batch's, to pick it up).
+          // As the pop-up showed it, the one suggested or as typed (left blank, the one suggested: the stopped batch's,
+          // to pick it up). The host makes it a folder's name.
           folderName: this.state.folderName?.trim() ? this.state.folderName : this.state.folderSuggestion,
+          // The title AutoQL gives a report made from the template (its document's), so the host can tell one a batch
+          // made but didn't name from one the user renamed.
+          madeAs: this.state.chosen?.report?.title,
         })
       } else {
         await this.props.onStart({

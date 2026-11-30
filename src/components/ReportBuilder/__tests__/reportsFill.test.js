@@ -1666,7 +1666,7 @@ describe('a report for each household from a template (RW-353)', () => {
       )
       createReportFromTemplate.mockImplementation(async (start) => made(start))
       setup({ enableFilterLocks: true })
-      await startEach([...STARTS, { id: R3, lock: ADEYEMI }])
+      await startEach([...STARTS, { id: R3, lock: ADEYEMI }], { madeAs: 'Quarterly review' })
 
       await finalNotice(
         /^Both reports are in “Monthly review — .+”\. 1 was there already from earlier today, so it wasn’t made again\.$/,
@@ -1678,7 +1678,8 @@ describe('a report for each household from a template (RW-353)', () => {
       )
       expect(lastSaveOf('old-nguyen').report.title).toBe('Monthly review — Nguyen Family')
       expect(lastSaveOf('old-brown')).toBeUndefined()
-      expect(fetchReport).toHaveBeenCalledTimes(1)
+      // Nguyen's is read to see what it's for, and again, as it is now, to be filled in.
+      expect(fetchReport).toHaveBeenCalledTimes(2)
     })
 
     it('picks a stopped batch up in its folder, whatever the day: named ones aren’t made again, an unnamed one is finished (RW-387)', async () => {
@@ -1712,7 +1713,7 @@ describe('a report for each household from a template (RW-353)', () => {
       }))
       createReportFromTemplate.mockImplementation(async (start) => made(start))
       setup({ enableFilterLocks: true })
-      await startEach(STARTS, { folderName: 'Monthly review — then' })
+      await startEach(STARTS, { folderName: 'Monthly review — then', madeAs: 'Quarterly review' })
 
       await finalNotice(
         /^Your report is in “Monthly review — then”\. 1 was made before it stopped, so it wasn’t made again\.$/,
@@ -1750,6 +1751,80 @@ describe('a report for each household from a template (RW-353)', () => {
 
       await finalNotice(/^Both reports are in “Monthly review — .+”\.$/)
       expect(loadStoppedBatch('test.', 'p1', 'tp1')).toBeNull()
+    })
+
+    it('leaves alone a report the user renamed, rather than finish it under its batch name (RW-387)', async () => {
+      const today = new Date().toISOString()
+      fetchReports.mockImplementation(async ({ folderId } = {}) => ({
+        reports: folderId
+          ? [
+              {
+                ...stored({ id: 'smith-final' }),
+                title: 'Brown — final',
+                folderId,
+                createdAt: today,
+                report: undefined,
+              },
+            ]
+          : [],
+        totalPages: 1,
+      }))
+      fetchReport.mockImplementation(async ({ id }) => ({
+        ...stored({ id, version: 2, dataStatus: 'DONE' }),
+        title: 'Brown — final',
+        report: { ...documentOf([]), title: 'Brown — final', sessionFilterLocks: [BROWN] },
+      }))
+      createReportFromTemplate.mockImplementation(async (start) => made(start))
+      setup({ enableFilterLocks: true })
+      await startEach(STARTS, { madeAs: 'Quarterly review' })
+
+      await finalNotice(
+        /^Your report is in “Monthly review — .+”\. 1 was there already from earlier today, so it wasn’t made again\.$/,
+      )
+      // Brown's, renamed by the user, isn't made again, nor renamed back: only Nguyen's is made.
+      expect(createReportFromTemplate).toHaveBeenCalledTimes(1)
+      expect(createReportFromTemplate).toHaveBeenCalledWith(expect.objectContaining({ sessionFilterLocks: [NGUYEN] }))
+      expect(lastSaveOf('smith-final')).toBeUndefined()
+    })
+
+    it('finishes a report made earlier through the saver it has open, keeping what wasn’t saved yet (RW-387)', async () => {
+      const today = new Date().toISOString()
+      // Made earlier today, its page closed before it was named; AutoQL leaves its data to the page.
+      const half = {
+        ...stored({ id: 'nguyen-half', blocks: [dataBlock('d1')] }),
+        folderId: 'f-batch',
+        createdAt: today,
+      }
+      const withLock = { ...half, report: { ...half.report, sessionFilterLocks: [NGUYEN] } }
+      fetchReports.mockImplementation(async ({ folderId } = {}) => ({
+        reports: [{ ...withLock, folderId: folderId || 'f-batch', report: undefined }],
+        totalPages: 1,
+      }))
+      fetchReport.mockImplementation(async () => withLock)
+      createReportFolder.mockImplementation(async ({ name }) => ({
+        id: 'f-batch',
+        name,
+        reportCount: 1,
+        created: true,
+      }))
+      // Open in a tab, with an edit that waits to be saved.
+      setup({ enableFilterLocks: true, saveDelay: 60000 })
+      await waitFor(() => expect(homeProps.current?.reports?.length).toBe(1))
+      await act(async () => homeProps.current.openReport('nguyen-half'))
+      await waitFor(() => expect(mockBuilder.props?.report?.blocks).toHaveLength(1))
+      act(() =>
+        mockBuilder.props.onChange({
+          ...mockBuilder.props.report,
+          blocks: [...mockBuilder.props.report.blocks, { id: 'note', type: 'text', text: 'Mine, not saved yet' }],
+        }),
+      )
+
+      await startEach([{ id: R2, lock: NGUYEN }], { madeAs: 'Quarterly review' })
+      await waitFor(() => expect(lastSaveOf('nguyen-half')?.report.title).toBe('Monthly review — Nguyen Family'))
+      const saved = lastSaveOf('nguyen-half').report
+      expect(saved.blocks.map((block) => block.id)).toEqual(['d1', 'note'])
+      expect(saved.blocks[0].capture?.config.household).toBe('Nguyen Family')
+      expect(createReportFromTemplate).not.toHaveBeenCalled()
     })
 
     it('makes nothing when every household has its report there already, and says so', async () => {
