@@ -485,6 +485,11 @@ export class QueryOutput extends React.Component {
       networkMaxNodes: PropTypes.number,
       networkMinAmount: PropTypes.number,
       networkMinConnections: PropTypes.number,
+      // Grouping a network graph's nodes by a column that describes them (null: not grouped)
+      networkGroupBy: PropTypes.shape({
+        sourceColumnIndex: PropTypes.number,
+        targetColumnIndex: PropTypes.number,
+      }),
       splitBy: PropTypes.shape({
         columnIndex: PropTypes.number,
         valueColumnIndex: PropTypes.number, // SPLIT_SERIES_COUNT for Count

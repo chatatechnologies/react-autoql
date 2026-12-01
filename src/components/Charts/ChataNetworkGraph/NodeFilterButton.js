@@ -8,6 +8,8 @@ import { findNetworkColumns } from 'autoql-fe-utils'
 import { NETWORK_MAX_NODE_OPTIONS, NETWORK_MIN_CONNECTION_OPTIONS } from './networkFilters'
 
 const ALL_NODES = 'all'
+const NOT_GROUPED = 'none'
+const getGroupingValue = (grouping) => `${grouping.sourceColumnIndex}-${grouping.targetColumnIndex}`
 
 const NodeFilterButton = (props) => {
   const {
@@ -36,6 +38,9 @@ const NodeFilterButton = (props) => {
     minConnections,
     amountLabel,
     onNetworkFiltersChange,
+    groupings,
+    groupBy,
+    onGroupByChange,
   } = props
 
   // The minimum amount is applied when the field is left or Enter is pressed, not on every key: each change
@@ -108,6 +113,44 @@ const NodeFilterButton = (props) => {
             </div>
           ))}
         </div>
+        {renderSettings()}
+      </div>
+    )
+  }
+
+  // Nodes grouped by a column that describes them (see networkGrouping.js), or not
+  const renderGroupBy = () => (
+    <div className='network-filter-setting network-group-by-setting'>
+      <div className='network-filter-setting-label'>Group by</div>
+      <Select
+        size='small'
+        outlined
+        fullWidth
+        value={groupBy ? getGroupingValue(groupBy) : NOT_GROUPED}
+        options={[
+          { value: NOT_GROUPED, label: 'None' },
+          ...groupings.map((grouping) => ({ value: getGroupingValue(grouping), label: grouping.label })),
+        ]}
+        onChange={(value) => {
+          const grouping = groupings.find((option) => getGroupingValue(option) === value)
+          onGroupByChange(
+            grouping
+              ? { sourceColumnIndex: grouping.sourceColumnIndex, targetColumnIndex: grouping.targetColumnIndex }
+              : null,
+          )
+        }}
+      />
+    </div>
+  )
+
+  const renderSettings = () => {
+    const canGroup = !!onGroupByChange && groupings.length > 0
+    if (!canGroup && !onNetworkFiltersChange) {
+      return null
+    }
+    return (
+      <div className='network-filter-settings' onClick={(e) => e.stopPropagation()}>
+        {canGroup && renderGroupBy()}
         {onNetworkFiltersChange && renderSizeFilters()}
       </div>
     )
@@ -115,7 +158,7 @@ const NodeFilterButton = (props) => {
 
   // A large network is cut down to what can be read: its largest nodes, and links and nodes over a minimum
   const renderSizeFilters = () => (
-    <div className='network-filter-settings' onClick={(e) => e.stopPropagation()}>
+    <>
       <div className='network-filter-setting'>
         <div className='network-filter-setting-label'>Largest nodes</div>
         <Select
@@ -157,7 +200,7 @@ const NodeFilterButton = (props) => {
           onChange={(value) => onNetworkFiltersChange({ minConnections: Number(value) })}
         />
       </div>
-    </div>
+    </>
   )
 
   return (
@@ -232,6 +275,20 @@ NodeFilterButton.propTypes = {
   minConnections: PropTypes.number,
   amountLabel: PropTypes.string,
   onNetworkFiltersChange: PropTypes.func,
+  // Grouping nodes (see networkGrouping.js): the groupings found, with their labels, and the one drawn (null:
+  // none); without onGroupByChange or any groupings there's no Group by setting
+  groupings: PropTypes.arrayOf(
+    PropTypes.shape({
+      sourceColumnIndex: PropTypes.number,
+      targetColumnIndex: PropTypes.number,
+      label: PropTypes.string,
+    }),
+  ),
+  groupBy: PropTypes.shape({
+    sourceColumnIndex: PropTypes.number,
+    targetColumnIndex: PropTypes.number,
+  }),
+  onGroupByChange: PropTypes.func,
 }
 
 NodeFilterButton.defaultProps = {
@@ -240,6 +297,9 @@ NodeFilterButton.defaultProps = {
   minConnections: 1,
   amountLabel: 'amount',
   onNetworkFiltersChange: undefined,
+  groupings: [],
+  groupBy: null,
+  onGroupByChange: undefined,
 }
 
 export default NodeFilterButton

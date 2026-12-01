@@ -1,0 +1,182 @@
+import {
+  findNetworkGroupings,
+  findNodeGroupColumns,
+  getGroupingLabel,
+  getGroupMembership,
+  getMemberLabel,
+  isSameGrouping,
+} from './networkGrouping'
+import { aggregateNetworkRows } from './networkReplay'
+
+// The columns of a real transfers query
+const column = (name, display_name, type = 'STRING') => ({ name, display_name, type, is_visible: true })
+const columns = [
+  column('t_main.date', 'Date', 'DATE'),
+  column('t_main.provider_wallet', 'Provider Wallet'),
+  column('a0_provider.organization', 'Provider Organization'),
+  column('t_main.sender_wallet', 'Sender Wallet'),
+  column('a0_sender.organization', 'Sender Organization'),
+  column('t_main.amount_sent', 'Amount Sent', 'QUANTITY'),
+  column('t_main.receiver_wallet', 'Receiver Wallet'),
+  column('a0_receiver.organization', 'Receiver Organization'),
+  column('t_main.event_id', 'Event Id'),
+]
+const nodeColumns = { sourceColumnIndex: 3, targetColumnIndex: 6, weightColumnIndex: 5 }
+const ORGS = ['Acme', 'Globex', 'Initech', 'Umbrella']
+
+// 40 senders and 40 receivers, each in two transfers, with someone different each time. Each wallet has one
+// organization; the provider, its organization and the event id change from one transfer to the next.
+const makeRows = (walletCount = 40) =>
+  Array.from({ length: walletCount * 2 }, (_, i) => {
+    const s = i % walletCount
+    const r = i < walletCount ? (i * 7 + 3) % walletCount : (i * 11 + 5) % walletCount
+    const firstHalf = i < walletCount
+    return [
+      firstHalf ? '2024-01-10T00:00:00.000Z' : '2024-02-10T00:00:00.000Z',
+      `P ${i % 7}`,
+      ORGS[(s + (firstHalf ? 0 : 1)) % 4],
+      `S ${s}`,
+      ORGS[s % 4],
+      1 + (i % 10),
+      `R ${r}`,
+      ORGS[(r + 1) % 4],
+      `event-${i}`,
+    ]
+  })
+
+describe('findNodeGroupColumns', () => {
+  const rows = makeRows()
+
+  test('finds the organization of each wallet', () => {
+    expect(findNodeGroupColumns(rows, columns, 3, [3, 6])).toEqual([4])
+    expect(findNodeGroupColumns(rows, columns, 6, [3, 6])).toEqual([7])
+  })
+
+  test('rejects a column that changes within a node, the node columns, and number and date columns', () => {
+    const found = findNodeGroupColumns(rows, columns, 3, [3, 6])
+    // Provider Organization and Event Id change between a sender's transfers
+    expect(found).not.toContain(2)
+    expect(found).not.toContain(8)
+    expect(found).not.toContain(3)
+    expect(found).not.toContain(6)
+    expect(found).not.toContain(0)
+    expect(found).not.toContain(5)
+  })
+
+  test('a date or number column that would group the nodes is still not offered', () => {
+    // Every sender's transfers on one day, and of one amount
+    const sameDay = rows.map((row) => [`2024-01-0${(Number(row[3].slice(2)) % 9) + 1}`, ...row.slice(1)])
+    const dateString = [{ ...columns[0], type: 'DATE_STRING' }, ...columns.slice(1)]
+    expect(findNodeGroupColumns(sameDay, dateString, 3, [3, 6])).toEqual([4])
+    const sameAmount = rows.map((row) => [...row.slice(0, 5), Number(row[3].slice(2)) % 3, ...row.slice(6)])
+    expect(findNodeGroupColumns(sameAmount, columns, 3, [3, 6])).toEqual([4])
+  })
+
+  test('a few nodes in two groups still group; more than that does not', () => {
+    // 1 of 40 senders (2.5%) in two organizations
+    const oneOff = rows.map((row, i) => (i === 0 ? [...row.slice(0, 4), 'Other', ...row.slice(5)] : row))
+    expect(findNodeGroupColumns(oneOff, columns, 3, [3, 6])).toEqual([4])
+    // 4 of 40 (10%)
+    const several = rows.map((row, i) => (i < 4 ? [...row.slice(0, 4), 'Other', ...row.slice(5)] : row))
+    expect(findNodeGroupColumns(several, columns, 3, [3, 6])).toEqual([])
+  })
+
+  test('nodes seen only once say nothing about whether a column groups them', () => {
+    // Every sender in one transfer: the event id is "consistent" for each, but that's no evidence
+    const once = makeRows().slice(0, 40)
+    expect(findNodeGroupColumns(once, columns, 3, [3, 6])).toEqual([])
+  })
+
+  test("a column with as many values as there are nodes, or only one, doesn't group them", () => {
+    const copy = rows.map((row) => [...row.slice(0, 4), row[3], ...row.slice(5)])
+    expect(findNodeGroupColumns(copy, columns, 3, [3, 6])).toEqual([])
+    const single = rows.map((row) => [...row.slice(0, 4), 'Acme', ...row.slice(5)])
+    expect(findNodeGroupColumns(single, columns, 3, [3, 6])).toEqual([])
+  })
+
+  test("a hidden column isn't offered", () => {
+    const hidden = columns.map((col, i) => (i === 4 ? { ...col, is_visible: false } : col))
+    expect(findNodeGroupColumns(rows, hidden, 3, [3, 6])).toEqual([])
+  })
+
+  test("prefers a column named like the node's, then fewer values", () => {
+    // A region per sender, with fewer values than the organization, but not named like the sender
+    const withRegion = [...columns, column('a0_sender.region', 'Region')]
+    const regionRows = rows.map((row) => [...row, Number(row[3].slice(2)) % 2 ? 'East' : 'West'])
+    expect(findNodeGroupColumns(regionRows, withRegion, 3, [3, 6])).toEqual([4, 9])
+    // Without the shared name, the one with fewer values comes first
+    const unnamed = withRegion.map((col, i) => (i === 4 ? { ...col, display_name: 'Organization' } : col))
+    expect(findNodeGroupColumns(regionRows, unnamed, 3, [3, 6])).toEqual([9, 4])
+  })
+})
+
+describe('findNetworkGroupings', () => {
+  test('pairs the sender and receiver organizations', () => {
+    const { groupings, nodeCount } = findNetworkGroupings(makeRows(), columns, nodeColumns)
+    expect(groupings).toEqual([{ sourceColumnIndex: 4, targetColumnIndex: 7 }])
+    expect(nodeCount).toBe(80)
+  })
+
+  test('a side with nothing to group by keeps its own column', () => {
+    const rows = makeRows().map((row) => [...row.slice(0, 7), row[8], row[8]])
+    expect(findNetworkGroupings(rows, columns, nodeColumns).groupings).toEqual([
+      { sourceColumnIndex: 4, targetColumnIndex: 6 },
+    ])
+  })
+
+  test('nothing to group by', () => {
+    expect(findNetworkGroupings(makeRows().slice(0, 40), columns, nodeColumns).groupings).toEqual([])
+    expect(findNetworkGroupings([], columns, nodeColumns).groupings).toEqual([])
+  })
+})
+
+describe('labels', () => {
+  test('one name when both sides group by the same thing', () => {
+    expect(getGroupingLabel(columns, { sourceColumnIndex: 4, targetColumnIndex: 7 })).toBe('Organization')
+  })
+
+  test("both names when they don't", () => {
+    expect(getGroupingLabel(columns, { sourceColumnIndex: 4, targetColumnIndex: 6 })).toBe(
+      'Sender Organization / Receiver Wallet',
+    )
+  })
+
+  test('members are called by what the node columns have in common', () => {
+    expect(getMemberLabel(columns, nodeColumns)).toBe('Wallets')
+    expect(getMemberLabel(columns, { sourceColumnIndex: 3, targetColumnIndex: 4 })).toBe('members')
+  })
+})
+
+describe('getGroupMembership', () => {
+  test('each group knows its wallets, and each wallet its group', () => {
+    const rows = makeRows()
+    const { members, groupOf } = getGroupMembership(rows, nodeColumns, { sourceColumnIndex: 4, targetColumnIndex: 7 })
+    // Senders S 0, S 4, ... S 36 are Acme, and receivers R 3, R 7, ... R 39
+    expect(members.get('Acme').size).toBe(20)
+    expect(members.get('Acme').has('S 4')).toBe(true)
+    expect(members.get('Acme').has('R 3')).toBe(true)
+    expect(groupOf.get('S 4')).toBe('Acme')
+    expect(groupOf.get('R 3')).toBe('Acme')
+  })
+
+  test('a link between two groups sums the transfers between their members', () => {
+    const rows = makeRows()
+    const grouped = { ...nodeColumns, sourceColumnIndex: 4, targetColumnIndex: 7 }
+    const { links } = aggregateNetworkRows(rows, grouped)
+    const [from, to] = [rows[1][4], rows[1][7]]
+    const between = rows.filter((row) => row[4] === from && row[7] === to)
+    expect(between.length).toBeGreaterThan(1)
+    expect(links.get(`${from}->${to}`).weight).toBe(between.reduce((sum, row) => sum + row[5], 0))
+  })
+})
+
+test('isSameGrouping', () => {
+  expect(
+    isSameGrouping({ sourceColumnIndex: 4, targetColumnIndex: 7 }, { sourceColumnIndex: 4, targetColumnIndex: 7 }),
+  ).toBe(true)
+  expect(
+    isSameGrouping({ sourceColumnIndex: 4, targetColumnIndex: 7 }, { sourceColumnIndex: 4, targetColumnIndex: 6 }),
+  ).toBe(false)
+  expect(isSameGrouping(null, null)).toBe(true)
+  expect(isSameGrouping(null, { sourceColumnIndex: 4, targetColumnIndex: 7 })).toBe(false)
+})

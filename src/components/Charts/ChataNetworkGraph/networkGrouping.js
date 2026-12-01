@@ -1,0 +1,161 @@
+import { ColumnTypes } from 'autoql-fe-utils'
+
+// Grouping a large network's nodes by a column that describes each of them, eg. each wallet's organization:
+// one node per organization, with the links between their wallets added up. Grouping by a pair of columns is
+// the same as drawing the network with them as its source and target, so the chart only swaps the columns it
+// draws from, and everything else (tooltips, drilldowns, playing over time, the largest nodes) works on the
+// groups unchanged. Kept apart from the chart so it can be tested without a DOM.
+
+// The share of nodes that must have a single value in a column for it to describe them. Not all of them, so a
+// few wallets with a second organization (a data slip, or a move) don't hide the grouping.
+export const GROUP_MIN_CONSISTENCY = 0.95
+
+// Same node names as the chart's processNetworkData, so a group's members are the nodes it's drawn from
+const formatNodeName = (name) => (typeof name === 'string' ? name.trim() : String(name || 'Unknown'))
+
+const getFirstWord = (column) =>
+  `${column?.display_name || column?.name || ''}`.trim().split(/\s+/)[0]?.toLowerCase() || ''
+
+// The name without its first word ("Sender Organization" → "Organization")
+const getNameAfterFirstWord = (column) => {
+  const words = `${column?.display_name || column?.name || ''}`.trim().split(/\s+/)
+  return words.length > 1 ? words.slice(1).join(' ') : ''
+}
+
+const isGroupableColumn = (column) => column?.type === ColumnTypes.STRING && column.is_visible !== false
+
+// Columns that describe the nodes in a column, best first. A column describes them when nearly every node
+// (GROUP_MIN_CONSISTENCY) has one value in it, and it has fewer values than there are nodes, but more than one.
+// Only nodes in more than one row count: a node seen once has one value in every column, which says nothing
+// (an event id would look like it groups them), so with no node seen twice nothing is found.
+export const findNodeGroupColumns = (rows = [], columns = [], nodeColumnIndex, excludedColumnIndices = []) => {
+  if (!rows.length || nodeColumnIndex === undefined || nodeColumnIndex === null || nodeColumnIndex < 0) {
+    return []
+  }
+  const candidates = columns
+    .map((column, index) => index)
+    .filter((index) => !excludedColumnIndices.includes(index) && isGroupableColumn(columns[index]))
+  if (!candidates.length) {
+    return []
+  }
+
+  // Per node: its rows, and per candidate its first value and whether every row has it
+  const nodes = new Map()
+  rows.forEach((row) => {
+    const id = formatNodeName(row[nodeColumnIndex])
+    let node = nodes.get(id)
+    if (!node) {
+      node = { rowCount: 0, values: candidates.map((index) => row[index]), consistent: candidates.map(() => true) }
+      nodes.set(id, node)
+    }
+    node.rowCount += 1
+    candidates.forEach((index, i) => {
+      if (node.consistent[i] && row[index] !== node.values[i]) {
+        node.consistent[i] = false
+      }
+    })
+  })
+
+  const repeated = Array.from(nodes.values()).filter((node) => node.rowCount > 1)
+  if (!repeated.length) {
+    return []
+  }
+
+  const nodeColumnWord = getFirstWord(columns[nodeColumnIndex])
+  const found = []
+  candidates.forEach((index, i) => {
+    const consistentCount = repeated.filter((node) => node.consistent[i]).length
+    if (consistentCount / repeated.length < GROUP_MIN_CONSISTENCY) {
+      return
+    }
+    const valueCount = new Set(Array.from(nodes.values()).map((node) => node.values[i])).size
+    if (valueCount < 2 || valueCount >= nodes.size) {
+      return
+    }
+    const sharesName = !!nodeColumnWord && getFirstWord(columns[index]) === nodeColumnWord
+    found.push({ index, sharesName, valueCount })
+  })
+
+  found.sort((a, b) => b.sharesName - a.sharesName || a.valueCount - b.valueCount || a.index - b.index)
+  return found.map(({ index }) => index)
+}
+
+// The ways the network can be grouped, best first: the source's and target's best columns together, then their
+// next best, and so on. A side with nothing (left) to group by keeps its own column. Also how many nodes the
+// network has ungrouped, which decides whether it opens grouped.
+export const findNetworkGroupings = (rows = [], columns = [], { sourceColumnIndex, targetColumnIndex } = {}) => {
+  if (!(sourceColumnIndex >= 0) || !(targetColumnIndex >= 0)) {
+    return { groupings: [], nodeCount: 0 }
+  }
+  const nodeIds = new Set()
+  rows.forEach((row) => {
+    nodeIds.add(formatNodeName(row[sourceColumnIndex]))
+    nodeIds.add(formatNodeName(row[targetColumnIndex]))
+  })
+
+  const excluded = [sourceColumnIndex, targetColumnIndex]
+  const sourceGroups = findNodeGroupColumns(rows, columns, sourceColumnIndex, excluded)
+  const targetGroups = findNodeGroupColumns(rows, columns, targetColumnIndex, excluded)
+  const groupings = []
+  for (let i = 0; i < Math.max(sourceGroups.length, targetGroups.length); i++) {
+    const grouping = {
+      sourceColumnIndex: sourceGroups[i] ?? sourceColumnIndex,
+      targetColumnIndex: targetGroups[i] ?? targetColumnIndex,
+    }
+    if (!groupings.some((other) => isSameGrouping(other, grouping))) {
+      groupings.push(grouping)
+    }
+  }
+  return { groupings, nodeCount: nodeIds.size }
+}
+
+export const isSameGrouping = (a, b) =>
+  a === b || (!!a && !!b && a.sourceColumnIndex === b.sourceColumnIndex && a.targetColumnIndex === b.targetColumnIndex)
+
+// "Organization" when both sides group by an organization, otherwise both columns' names
+export const getGroupingLabel = (columns = [], { sourceColumnIndex, targetColumnIndex } = {}) => {
+  const source = columns[sourceColumnIndex]
+  const target = columns[targetColumnIndex]
+  const sourceName = source?.display_name || source?.name || ''
+  const targetName = target?.display_name || target?.name || ''
+  if (sourceColumnIndex === targetColumnIndex) {
+    return sourceName
+  }
+  const shared = getNameAfterFirstWord(source)
+  if (shared && shared === getNameAfterFirstWord(target)) {
+    return shared
+  }
+  return `${sourceName} / ${targetName}`
+}
+
+// What a group's members are called: "Wallets" when the source and target are both wallets
+export const getMemberLabel = (columns = [], { sourceColumnIndex, targetColumnIndex } = {}) => {
+  const getLastWord = (column) => `${column?.display_name || column?.name || ''}`.trim().split(/\s+/).pop()
+  const sourceWord = getLastWord(columns[sourceColumnIndex])
+  return sourceWord && sourceWord === getLastWord(columns[targetColumnIndex]) ? `${sourceWord}s` : 'members'
+}
+
+// Which nodes are in each group, and each node's group: a source node is in its row's source group, and a
+// target node in its target group. A node in more than one (the few the grouping allows) is kept in its first
+// group in `groupOf`, and listed in each in `members`.
+export const getGroupMembership = (rows = [], nodeColumns, grouping) => {
+  const members = new Map()
+  const groupOf = new Map()
+  if (!grouping) {
+    return { members, groupOf }
+  }
+  const add = (member, group) => {
+    if (!members.has(group)) {
+      members.set(group, new Set())
+    }
+    members.get(group).add(member)
+    if (!groupOf.has(member)) {
+      groupOf.set(member, group)
+    }
+  }
+  rows.forEach((row) => {
+    add(formatNodeName(row[nodeColumns.sourceColumnIndex]), formatNodeName(row[grouping.sourceColumnIndex]))
+    add(formatNodeName(row[nodeColumns.targetColumnIndex]), formatNodeName(row[grouping.targetColumnIndex]))
+  })
+  return { members, groupOf }
+}

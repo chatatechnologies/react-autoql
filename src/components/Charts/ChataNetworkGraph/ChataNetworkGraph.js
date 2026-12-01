@@ -21,6 +21,13 @@ import NodeFilterButton from './NodeFilterButton'
 import RecenterButton from './RecenterButton'
 import { DEFAULT_NETWORK_MAX_NODES, filterNetworkRows } from './networkFilters'
 import {
+  findNetworkGroupings,
+  getGroupingLabel,
+  getGroupMembership,
+  getMemberLabel,
+  isSameGrouping,
+} from './networkGrouping'
+import {
   MAX_REPLAY_FADES,
   REPLAY_FADE_DURATION,
   REPLAY_FADED_NODE_OPACITY,
@@ -244,7 +251,8 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
     () => getDataFormatting(props.dataFormatting || getAutoQLConfig(props.autoQLConfig)?.dataFormatting),
     [props.dataFormatting, props.autoQLConfig],
   )
-  const networkColumns = useMemo(
+  // The network's own nodes: the picked (or detected) source and target, before any grouping
+  const nodeColumns = useMemo(
     () =>
       resolveNetworkColumns(props.columns || [], {
         sourceColumnIndex: selectedSourceColumnIndex,
@@ -254,6 +262,61 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       }),
     [props.columns, selectedSourceColumnIndex, selectedTargetColumnIndex, selectedWeightColumnIndex],
   )
+  // Nodes can be grouped by a column that describes them, eg. each wallet's organization (see
+  // networkGrouping.js). A large network opens grouped; a choice made here is saved with the chart, as column
+  // indices only. A saved grouping that's no longer found falls back to the default, without saving it.
+  const groupingOptions = useMemo(() => {
+    const { groupings, nodeCount } = findNetworkGroupings(props.data || [], props.columns || [], nodeColumns)
+    return {
+      nodeCount,
+      groupings: groupings.map((grouping) => ({ ...grouping, label: getGroupingLabel(props.columns, grouping) })),
+    }
+  }, [props.data, props.columns, nodeColumns])
+  // undefined until a grouping is picked here
+  const [pickedGroupBy, setPickedGroupBy] = useState(undefined)
+  const savedGroupBy = props.initialChartControls?.networkGroupBy
+  const groupBy = useMemo(() => {
+    const choice = pickedGroupBy !== undefined ? pickedGroupBy : savedGroupBy
+    if (choice === null) {
+      return null
+    }
+    const found =
+      groupingOptions.groupings.find((grouping) => isSameGrouping(grouping, choice)) ??
+      (groupingOptions.nodeCount > DEFAULT_NETWORK_MAX_NODES ? groupingOptions.groupings[0] : undefined)
+    return found ? { sourceColumnIndex: found.sourceColumnIndex, targetColumnIndex: found.targetColumnIndex } : null
+    // The saved choice by its indices: the host can pass a new controls object on every render
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    groupingOptions,
+    pickedGroupBy,
+    savedGroupBy === null,
+    savedGroupBy?.sourceColumnIndex,
+    savedGroupBy?.targetColumnIndex,
+  ])
+  const updateGroupBy = (next) => {
+    const networkGroupBy = next
+      ? { sourceColumnIndex: next.sourceColumnIndex, targetColumnIndex: next.targetColumnIndex }
+      : null
+    setPickedGroupBy(networkGroupBy)
+    props.onChartControlsChange?.({ ...(props.initialChartControls || {}), networkGroupBy })
+  }
+  // Grouped, the groups are drawn as the source and target: everything drawn and drilled into uses these. The
+  // picked columns themselves (and networkColumnConfig) are left as they are.
+  const drawnSourceColumnIndex = groupBy ? groupBy.sourceColumnIndex : selectedSourceColumnIndex
+  const drawnTargetColumnIndex = groupBy ? groupBy.targetColumnIndex : selectedTargetColumnIndex
+  const networkColumns = useMemo(
+    () =>
+      groupBy
+        ? { ...nodeColumns, sourceColumnIndex: groupBy.sourceColumnIndex, targetColumnIndex: groupBy.targetColumnIndex }
+        : nodeColumns,
+    [nodeColumns, groupBy],
+  )
+  // Each group's members, for its tooltip
+  const groupMembership = useMemo(
+    () => (groupBy ? getGroupMembership(props.data || [], nodeColumns, groupBy) : null),
+    [props.data, nodeColumns, groupBy],
+  )
+  const memberLabel = getMemberLabel(props.columns, nodeColumns)
   // A large network is cut down to its largest nodes, and optionally by amount and connections (see
   // networkFilters.js). The graph and its time animation are drawn from what's left. Saved with the chart.
   const weightColumn =
@@ -431,8 +494,8 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
     (d) => {
       // Use selected columns or fall back to auto-detected
       const detected = findNetworkColumns(props.columns)
-      const sourceColumnIndex = selectedSourceColumnIndex ?? detected.sourceColumnIndex
-      const targetColumnIndex = selectedTargetColumnIndex ?? detected.targetColumnIndex
+      const sourceColumnIndex = drawnSourceColumnIndex ?? detected.sourceColumnIndex
+      const targetColumnIndex = drawnTargetColumnIndex ?? detected.targetColumnIndex
       const weightByCount = selectedWeightColumnIndex === NETWORK_WEIGHT_COUNT_SENTINEL
       const weightColumnIndex = weightByCount
         ? null
@@ -486,8 +549,8 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       props.columns,
       props.dataFormatting,
       props.autoQLConfig,
-      selectedSourceColumnIndex,
-      selectedTargetColumnIndex,
+      drawnSourceColumnIndex,
+      drawnTargetColumnIndex,
       selectedWeightColumnIndex,
     ],
   )
@@ -497,8 +560,8 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
     (d) => {
       // Get column info for proper formatting and labels - use selected columns or fall back to auto-detected
       const detected = findNetworkColumns(props.columns)
-      const sourceColumnIndex = selectedSourceColumnIndex ?? detected.sourceColumnIndex
-      const targetColumnIndex = selectedTargetColumnIndex ?? detected.targetColumnIndex
+      const sourceColumnIndex = drawnSourceColumnIndex ?? detected.sourceColumnIndex
+      const targetColumnIndex = drawnTargetColumnIndex ?? detected.targetColumnIndex
       const weightByCount = selectedWeightColumnIndex === NETWORK_WEIGHT_COUNT_SENTINEL
       const weightColumnIndex = weightByCount
         ? null
@@ -545,10 +608,14 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       const senderLabel = senderColumnName
       const receiverLabel = receiverColumnName
 
+      // A group says how many of the network's own nodes it holds
+      const memberCount = groupMembership?.members.get(d?.id)?.size
+      const membersLine = memberCount ? `${countFmt.format(memberCount)} ${memberLabel}<br/>` : ''
+
       let tooltipContent = `
        <div>
          <strong>${d?.name || 'Unknown'}</strong><br/>
-         <br/>
+         ${membersLine}<br/>
          <strong>Roles:</strong><br/>
          ${d?.isSender ? `✓ ${senderLabel}` : `✗ ${senderLabel}`}<br/>
          ${d?.isReceiver ? `✓ ${receiverLabel}` : `✗ ${receiverLabel}`}<br/>
@@ -589,9 +656,11 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       props.columns,
       props.dataFormatting,
       props.autoQLConfig,
-      selectedSourceColumnIndex,
-      selectedTargetColumnIndex,
+      drawnSourceColumnIndex,
+      drawnTargetColumnIndex,
       selectedWeightColumnIndex,
+      groupMembership,
+      memberLabel,
     ],
   )
 
@@ -766,8 +835,8 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
 
       // Use selected columns or fall back to auto-detected
       const detected = findNetworkColumns(props.columns)
-      const sourceColumnIndex = selectedSourceColumnIndex ?? detected.sourceColumnIndex
-      const targetColumnIndex = selectedTargetColumnIndex ?? detected.targetColumnIndex
+      const sourceColumnIndex = drawnSourceColumnIndex ?? detected.sourceColumnIndex
+      const targetColumnIndex = drawnTargetColumnIndex ?? detected.targetColumnIndex
 
       if (sourceColumnIndex === -1 || targetColumnIndex === -1) {
         return
@@ -858,8 +927,8 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       props.columns,
       props.onChartClick,
       props.data,
-      selectedSourceColumnIndex,
-      selectedTargetColumnIndex,
+      drawnSourceColumnIndex,
+      drawnTargetColumnIndex,
       setShowFilterDropdown,
       setShowSourceDropdown,
       setShowTargetDropdown,
@@ -881,8 +950,8 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
 
       // Use selected columns or fall back to auto-detected
       const detected = findNetworkColumns(props.columns)
-      const sourceColumnIndex = selectedSourceColumnIndex ?? detected.sourceColumnIndex
-      const targetColumnIndex = selectedTargetColumnIndex ?? detected.targetColumnIndex
+      const sourceColumnIndex = drawnSourceColumnIndex ?? detected.sourceColumnIndex
+      const targetColumnIndex = drawnTargetColumnIndex ?? detected.targetColumnIndex
 
       if (sourceColumnIndex === -1 || targetColumnIndex === -1) {
         return
@@ -941,8 +1010,8 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       props.columns,
       props.onChartClick,
       props.data,
-      selectedSourceColumnIndex,
-      selectedTargetColumnIndex,
+      drawnSourceColumnIndex,
+      drawnTargetColumnIndex,
       setShowFilterDropdown,
       setShowSourceDropdown,
       setShowTargetDropdown,
@@ -1698,8 +1767,8 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
     const processedData = processNetworkData(
       data,
       columns,
-      selectedSourceColumnIndex,
-      selectedTargetColumnIndex,
+      drawnSourceColumnIndex,
+      drawnTargetColumnIndex,
       selectedWeightColumnIndex,
     )
 
@@ -1709,8 +1778,8 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
     networkFilter.rows,
     props.columns,
     processNetworkData,
-    selectedSourceColumnIndex,
-    selectedTargetColumnIndex,
+    drawnSourceColumnIndex,
+    drawnTargetColumnIndex,
     selectedWeightColumnIndex,
   ])
 
@@ -2477,8 +2546,8 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
         return (
           <NodeFilterButton
             columns={props.columns}
-            selectedSourceColumnIndex={selectedSourceColumnIndex}
-            selectedTargetColumnIndex={selectedTargetColumnIndex}
+            selectedSourceColumnIndex={drawnSourceColumnIndex}
+            selectedTargetColumnIndex={drawnTargetColumnIndex}
             showSenders={showSenders}
             showReceivers={showReceivers}
             showBoth={showBoth}
@@ -2501,6 +2570,9 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
             minConnections={minConnections}
             amountLabel={amountLabel}
             onNetworkFiltersChange={updateNetworkFilters}
+            groupings={groupingOptions.groupings}
+            groupBy={groupBy}
+            onGroupByChange={updateGroupBy}
           />
         )
       })()}
@@ -2570,12 +2642,18 @@ ChataNetworkGraph.propTypes = {
     weightColumnIndex: PropTypes.number,
   }),
   onNetworkColumnChange: PropTypes.func,
-  // Playing over time saves its settings under `timeAnimation`; cutting a large network down, under network*
+  // Playing over time saves its settings under `timeAnimation`; cutting a large network down and grouping it,
+  // under network*
   initialChartControls: PropTypes.shape({
     timeAnimation: PropTypes.shape({}),
     networkMaxNodes: PropTypes.number,
     networkMinAmount: PropTypes.number,
     networkMinConnections: PropTypes.number,
+    // Grouping nodes by a column that describes them (null: not grouped)
+    networkGroupBy: PropTypes.shape({
+      sourceColumnIndex: PropTypes.number,
+      targetColumnIndex: PropTypes.number,
+    }),
   }),
   onChartControlsChange: PropTypes.func,
 }
