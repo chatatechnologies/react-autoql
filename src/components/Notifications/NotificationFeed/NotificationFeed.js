@@ -964,7 +964,9 @@ class NotificationFeed extends React.Component {
           data-test='notification-list'
         >
           {!this.props.tooltipID && <Tooltip tooltipId={this.TOOLTIP_ID} delayShow={500} />}
-          {!this.props.chartTooltipID && <Tooltip tooltipId={this.CHART_TOOLTIP_ID} delayShow={0} />}
+          {!this.props.chartTooltipID && (
+            <Tooltip tooltipId={this.CHART_TOOLTIP_ID} className='react-autoql-chart-tooltip' delayShow={0} />
+          )}
           {this.state.notificationList?.length ? (
             <>
               {this.renderTopOptions()}

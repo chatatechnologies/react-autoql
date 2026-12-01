@@ -14,6 +14,7 @@ import {
   getDataFormatting,
   getAutoQLConfig,
   isAggregation,
+  getThemeValue,
 } from 'autoql-fe-utils'
 import { DataLimitWarning } from '../../DataLimitWarning'
 import SankeyColumnSelector from './SankeyColumnSelector'
@@ -24,6 +25,8 @@ import './ChataSankeyDiagram.scss'
 
 const MAX_FLOWS = 100 // Maximum number of flows to display
 const MAX_PATH_COLUMNS = 6
+const NODE_PADDING = 10
+const MAX_NODE_HEIGHT = 80
 
 const escapeHtml = (value = '') => {
   return `${value}`
@@ -297,11 +300,13 @@ const ChataSankeyDiagram = forwardRef((props, forwardedRef) => {
 
     // Aggregate flows across adjacent path steps
     const flowMap = new Map()
+    let hasPositiveValues = false
 
     data.forEach((row) => {
       const value = countAsValue ? 1 : parseFloat(row[valueColumnIndex]) || 0
 
       if (value <= 0) return
+      hasPositiveValues = true
 
       for (let i = 0; i < pathColumnIndices.length - 1; i++) {
         const source = String(row[pathColumnIndices[i]] ?? '').trim()
@@ -435,6 +440,7 @@ const ChataSankeyDiagram = forwardRef((props, forwardedRef) => {
       totalFlows: totalFlowsCount,
       hasCircularLinks: circularCount > 0,
       circularLinksCount: circularCount,
+      hasPositiveValues,
     }
   }, [props.data, props.columns, pathColumnIndices, valueColumnIndex, props.dataFormatting, props.autoQLConfig])
 
@@ -445,8 +451,15 @@ const ChataSankeyDiagram = forwardRef((props, forwardedRef) => {
     setCircularLinksCount(processedData.circularLinksCount)
   }, [processedData])
 
+  const isEmpty = !processedData.nodes.length || !processedData.links.length
+
   useEffect(() => {
-    if (!chartRef.current || !processedData.nodes.length || !processedData.links.length) {
+    if (!chartRef.current) {
+      return
+    }
+    if (isEmpty) {
+      // Clear any previous drawing so a stale chart isn't left behind
+      select(chartRef.current).selectAll('*').remove()
       return
     }
 
@@ -660,9 +673,19 @@ const ChataSankeyDiagram = forwardRef((props, forwardedRef) => {
 
     // Create sankey layout
     const maxStage = (processedData.nodes || []).reduce((max, node) => Math.max(max, node.stage || 0), 0)
+    // d3-sankey stretches sparse columns to full height, turning flows into solid blocks - cap and center them
+    const nodesPerStage = new Map()
+    processedData.nodes.forEach((node) => nodesPerStage.set(node.stage, (nodesPerStage.get(node.stage) || 0) + 1))
+    const maxNodesInStage = Math.max(1, ...nodesPerStage.values())
+    const fullLayoutHeight = chartHeight - 6
+    const layoutHeight = Math.min(
+      fullLayoutHeight,
+      maxNodesInStage * MAX_NODE_HEIGHT + (maxNodesInStage - 1) * NODE_PADDING,
+    )
+    const layoutTop = 1 + (fullLayoutHeight - layoutHeight) / 2
     const sankey = d3Sankey()
       .nodeWidth(15)
-      .nodePadding(10)
+      .nodePadding(NODE_PADDING)
       .nodeSort(getSankeyNodeSort(props.columns, pathColumnIndices))
       .nodeAlign((node) => {
         // Lock horizontal placement by selected path stage so categories from different
@@ -671,8 +694,8 @@ const ChataSankeyDiagram = forwardRef((props, forwardedRef) => {
         return stage
       })
       .extent([
-        [1, 1],
-        [chartWidth - 1, chartHeight - 5],
+        [1, layoutTop],
+        [chartWidth - 1, layoutTop + layoutHeight],
       ])
 
     // Generate sankey data (circular links already removed in processedData)
@@ -884,6 +907,16 @@ const ChataSankeyDiagram = forwardRef((props, forwardedRef) => {
     updateLabelsForZoom(1)
   }
 
+  const getEmptyMessage = () => {
+    if (categoricalColumnIndices.length < 2) {
+      return 'Not enough columns to draw flows'
+    }
+    if (!processedData.hasPositiveValues) {
+      return 'No positive values to display'
+    }
+    return 'No values in the selected path columns'
+  }
+
   const renderWarning = () => {
     if (!isDataTruncated && !hasCircularLinks) {
       return null
@@ -947,6 +980,18 @@ const ChataSankeyDiagram = forwardRef((props, forwardedRef) => {
           }
         }}
       />
+
+      {isEmpty && (
+        <text
+          className='sankey-empty-message'
+          x={chartRightBound / 2}
+          y={(props.height || 400) / 2}
+          textAnchor='middle'
+          fill={getThemeValue('text-color-primary')}
+        >
+          {getEmptyMessage()}
+        </text>
+      )}
 
       {/* Column Selectors - rendered outside the D3-controlled SVG */}
       <SankeyColumnSelector
