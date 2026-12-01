@@ -1,8 +1,13 @@
-import React from 'react'
+import React, { useEffect, useState } from 'react'
 import PropTypes from 'prop-types'
 import { MdFilterList } from 'react-icons/md'
 import { Popover } from '../../Popover'
+import { Select } from '../../Select'
+import { Input } from '../../Input'
 import { findNetworkColumns } from 'autoql-fe-utils'
+import { NETWORK_MAX_NODE_OPTIONS, NETWORK_MIN_CONNECTION_OPTIONS } from './networkFilters'
+
+const ALL_NODES = 'all'
 
 const NodeFilterButton = (props) => {
   const {
@@ -26,7 +31,27 @@ const NodeFilterButton = (props) => {
     buttonX,
     buttonY,
     buttonSize,
+    maxNodes,
+    minAmount,
+    minConnections,
+    amountLabel,
+    onNetworkFiltersChange,
   } = props
+
+  // The minimum amount is applied when the field is left or Enter is pressed, not on every key: each change
+  // draws the graph again
+  const [minAmountDraft, setMinAmountDraft] = useState(minAmount ?? '')
+  useEffect(() => setMinAmountDraft(minAmount ?? ''), [minAmount])
+  const applyMinAmount = () => {
+    const value = `${minAmountDraft}`.trim() === '' ? null : Number(minAmountDraft)
+    if (value === null || Number.isFinite(value)) {
+      if (value !== (minAmount ?? null)) {
+        onNetworkFiltersChange({ minAmount: value })
+      }
+    } else {
+      setMinAmountDraft(minAmount ?? '')
+    }
+  }
 
   // Use selected columns or fall back to auto-detected
   const detected = findNetworkColumns(columns)
@@ -83,16 +108,68 @@ const NodeFilterButton = (props) => {
             </div>
           ))}
         </div>
+        {onNetworkFiltersChange && renderSizeFilters()}
       </div>
     )
   }
+
+  // A large network is cut down to what can be read: its largest nodes, and links and nodes over a minimum
+  const renderSizeFilters = () => (
+    <div className='network-filter-settings' onClick={(e) => e.stopPropagation()}>
+      <div className='network-filter-setting'>
+        <div className='network-filter-setting-label'>Largest nodes</div>
+        <Select
+          size='small'
+          outlined
+          fullWidth
+          value={maxNodes ?? ALL_NODES}
+          options={NETWORK_MAX_NODE_OPTIONS.map((option) => ({
+            value: option ?? ALL_NODES,
+            label: option ? option.toLocaleString() : 'All',
+          }))}
+          onChange={(value) => onNetworkFiltersChange({ maxNodes: value === ALL_NODES ? null : Number(value) })}
+        />
+      </div>
+      <div className='network-filter-setting'>
+        <div className='network-filter-setting-label'>Minimum {amountLabel}</div>
+        <Input
+          type='number'
+          size='small'
+          fullWidth
+          placeholder='Any'
+          value={minAmountDraft}
+          onChange={(e) => setMinAmountDraft(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && applyMinAmount()}
+          onBlur={applyMinAmount}
+        />
+      </div>
+      <div className='network-filter-setting'>
+        <div className='network-filter-setting-label'>Minimum connections</div>
+        <Select
+          size='small'
+          outlined
+          fullWidth
+          value={minConnections ?? 1}
+          options={NETWORK_MIN_CONNECTION_OPTIONS.map((option) => ({
+            value: option,
+            label: option === 1 ? 'Any' : `${option}`,
+          }))}
+          onChange={(value) => onNetworkFiltersChange({ minConnections: Number(value) })}
+        />
+      </div>
+    </div>
+  )
 
   return (
     <g className='node-filter-button'>
       <Popover
         isOpen={showFilterDropdown}
         content={renderFilterDropdownContent}
-        onClickOutside={() => {
+        onClickOutside={(e) => {
+          // Not while one of its dropdown menus is in use: they open outside it
+          if (e?.target?.closest?.('.react-autoql-select-popover-container')) {
+            return
+          }
           setShowFilterDropdown(false)
         }}
         parentElement={popoverParentElement}
@@ -149,6 +226,20 @@ NodeFilterButton.propTypes = {
   buttonX: PropTypes.number.isRequired,
   buttonY: PropTypes.number.isRequired,
   buttonSize: PropTypes.number.isRequired,
+  // Cutting a large network down (see networkFilters.js); without onNetworkFiltersChange there are no controls
+  maxNodes: PropTypes.number,
+  minAmount: PropTypes.number,
+  minConnections: PropTypes.number,
+  amountLabel: PropTypes.string,
+  onNetworkFiltersChange: PropTypes.func,
+}
+
+NodeFilterButton.defaultProps = {
+  maxNodes: null,
+  minAmount: null,
+  minConnections: 1,
+  amountLabel: 'amount',
+  onNetworkFiltersChange: undefined,
 }
 
 export default NodeFilterButton

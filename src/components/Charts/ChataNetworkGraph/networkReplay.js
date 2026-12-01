@@ -17,6 +17,18 @@ export const getLinkKey = (sourceId, targetId) => `${sourceId}->${targetId}`
 
 export const getLinkEndId = (end) => (typeof end === 'object' && end !== null ? end.id : end)
 
+// A drawn link's key, worked out once and kept on it
+export const getLinkDatumKey = (link) => {
+  if (link.replayKey === undefined) {
+    link.replayKey = getLinkKey(getLinkEndId(link.source), getLinkEndId(link.target))
+  }
+  return link.replayKey
+}
+
+// Past this many links and nodes changing at once (eg. the first period, on a large graph), they change
+// straight away: fading thousands at once is too much work for a frame
+export const MAX_REPLAY_FADES = 400
+
 // The columns the chart draws: picked ones, or the detected ones. A weightColumnIndex of null weights each row
 // as 1 (the Count option, or no number column).
 export const resolveNetworkColumns = (
@@ -46,7 +58,7 @@ export const getRowEdge = (row, { sourceColumnIndex, targetColumnIndex, weightCo
   }
 }
 
-// What happened in some rows: per link, its total weight and row count; per node, what it sent and received,
+// What happened in some rows: per link, its ends, total weight and row count; per node, what it sent and received,
 // its rows, and who it was connected to
 export const aggregateNetworkRows = (rows = [], networkColumns) => {
   const links = new Map()
@@ -64,7 +76,7 @@ export const aggregateNetworkRows = (rows = [], networkColumns) => {
       return
     }
     const key = getLinkKey(edge.source, edge.target)
-    const link = links.get(key) ?? { weight: 0, count: 0 }
+    const link = links.get(key) ?? { source: edge.source, target: edge.target, weight: 0, count: 0 }
     link.weight += edge.weight
     link.count += 1
     links.set(key, link)
@@ -79,6 +91,35 @@ export const aggregateNetworkRows = (rows = [], networkColumns) => {
     target.neighbors.add(edge.source)
   })
 
+  return { links, nodes }
+}
+
+// A running total with one more period added. The total it's given isn't changed (React can work a memo out
+// twice): the maps are copied, and only what the period adds to is replaced.
+export const addNetworkActivity = (total, period) => {
+  const links = new Map(total.links)
+  period.links.forEach((link, key) => {
+    const before = links.get(key)
+    links.set(
+      key,
+      before ? { ...before, weight: before.weight + link.weight, count: before.count + link.count } : { ...link },
+    )
+  })
+  const nodes = new Map(total.nodes)
+  period.nodes.forEach((node, id) => {
+    const before = nodes.get(id)
+    nodes.set(
+      id,
+      before
+        ? {
+            amountSent: before.amountSent + node.amountSent,
+            amountReceived: before.amountReceived + node.amountReceived,
+            totalTransfers: before.totalTransfers + node.totalTransfers,
+            neighbors: new Set([...before.neighbors, ...node.neighbors]),
+          }
+        : { ...node, neighbors: new Set(node.neighbors) },
+    )
+  })
   return { links, nodes }
 }
 

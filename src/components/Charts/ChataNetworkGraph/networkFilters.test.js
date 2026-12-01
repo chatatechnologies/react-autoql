@@ -1,0 +1,59 @@
+import { filterNetworkRows } from './networkFilters'
+
+const networkColumns = { sourceColumnIndex: 0, targetColumnIndex: 1, weightColumnIndex: 2 }
+
+// A hub, Alice, sending to everyone; Bob and Carol also send to each other; Dan → Erin is small and apart
+const rows = [
+  ['Alice', 'Bob', 100],
+  ['Alice', 'Carol', 80],
+  ['Alice', 'Dan', 5],
+  ['Bob', 'Carol', 40],
+  ['Carol', 'Bob', 30],
+  ['Dan', 'Erin', 1],
+]
+
+describe('filterNetworkRows', () => {
+  test('leaves a network that fits as it is', () => {
+    const result = filterNetworkRows(rows, networkColumns, { maxNodes: 500 })
+    expect(result.rows).toBe(rows)
+    expect(result).toEqual(
+      expect.objectContaining({ nodeCount: 5, totalNodeCount: 5, linkCount: 6, totalLinkCount: 6 }),
+    )
+  })
+
+  test('keeps the largest nodes by everything sent and received, and the links between them', () => {
+    // Alice 185, Bob 170, Carol 150, Dan 6, Erin 1
+    const result = filterNetworkRows(rows, networkColumns, { maxNodes: 3 })
+    expect(result.rows).toEqual([rows[0], rows[1], rows[3], rows[4]])
+    expect(result).toEqual(
+      expect.objectContaining({ nodeCount: 3, totalNodeCount: 5, linkCount: 4, totalLinkCount: 6 }),
+    )
+  })
+
+  test('leaves out links under a minimum amount, and nodes left with none', () => {
+    const result = filterNetworkRows(rows, networkColumns, { minAmount: 30 })
+    expect(result.rows).toEqual([rows[0], rows[1], rows[3], rows[4]])
+    expect(result.nodeCount).toBe(3)
+  })
+
+  test('the minimum amount is for all of a link, not each row', () => {
+    const repeated = [
+      ['Fay', 'Gus', 20],
+      ['Fay', 'Gus', 20],
+    ]
+    expect(filterNetworkRows(repeated, networkColumns, { minAmount: 30 }).rows).toEqual(repeated)
+  })
+
+  test('leaves out nodes with fewer connections than the minimum', () => {
+    // Erin has one connection, Dan two, everyone else three or two
+    const result = filterNetworkRows(rows, networkColumns, { minConnections: 2 })
+    expect(result.rows.some((row) => row.includes('Erin'))).toBe(false)
+    expect(result.rows).toContain(rows[2])
+  })
+
+  test('with no weight column, the minimum amount counts rows', () => {
+    const counted = { ...networkColumns, weightColumnIndex: null }
+    const result = filterNetworkRows([...rows, ['Alice', 'Bob', 1]], counted, { minAmount: 2 })
+    expect(result.rows).toEqual([rows[0], ['Alice', 'Bob', 1]])
+  })
+})

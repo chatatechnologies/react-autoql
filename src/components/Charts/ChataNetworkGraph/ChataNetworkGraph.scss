@@ -369,3 +369,28 @@
 .network-replay-timeline-scrim-stop {
   stop-color: var(--react-autoql-background-color-secondary);
 }
+
+// Cutting a large network down: under the sender and receiver filters
+.network-filter-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--react-autoql-border-color);
+}
+
+.network-filter-setting {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.network-filter-setting-label {
+  font-size: 0.75rem;
+  color: var(--react-autoql-text-color-secondary);
+}
+
+// Says how much of a large network is shown. The fill attribute is for the exported PNG; this follows the theme.
+.network-filter-notice {
+  fill: var(--react-autoql-text-color-secondary, var(--react-autoql-text-color-primary));
+}

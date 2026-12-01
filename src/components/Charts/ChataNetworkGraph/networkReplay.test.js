@@ -1,4 +1,5 @@
 import {
+  addNetworkActivity,
   aggregateNetworkRows,
   getFrameTotals,
   getPeriodRows,
@@ -59,8 +60,8 @@ describe('aggregateNetworkRows', () => {
       ],
       networkColumns,
     )
-    expect(links.get('Alice->Bob')).toEqual({ weight: 15, count: 2 })
-    expect(links.get('Bob->Carol')).toEqual({ weight: 2, count: 1 })
+    expect(links.get('Alice->Bob')).toEqual({ source: 'Alice', target: 'Bob', weight: 15, count: 2 })
+    expect(links.get('Bob->Carol')).toEqual({ source: 'Bob', target: 'Carol', weight: 2, count: 1 })
     const bob = nodes.get('Bob')
     expect(bob.amountReceived).toBe(15)
     expect(bob.amountSent).toBe(2)
@@ -126,5 +127,45 @@ describe('getReplayDots', () => {
       { key: 'C->D', weight: 30 },
       { key: 'E->F', weight: 7 },
     ])
+  })
+})
+
+describe('addNetworkActivity', () => {
+  const january = aggregateNetworkRows(
+    [
+      ['Alice', 'Bob', 10],
+      ['Bob', 'Carol', 5],
+    ],
+    networkColumns,
+  )
+  const february = aggregateNetworkRows(
+    [
+      ['Alice', 'Bob', 2],
+      ['Dan', 'Erin', 1],
+    ],
+    networkColumns,
+  )
+
+  test('adds a period to a running total, the same as counting every row so far', () => {
+    const total = addNetworkActivity(january, february)
+    const counted = aggregateNetworkRows(
+      [
+        ['Alice', 'Bob', 10],
+        ['Bob', 'Carol', 5],
+        ['Alice', 'Bob', 2],
+        ['Dan', 'Erin', 1],
+      ],
+      networkColumns,
+    )
+    expect(total.links).toEqual(counted.links)
+    expect(total.nodes).toEqual(counted.nodes)
+  })
+
+  // React can work a memo out twice, so adding to a total must give the same answer both times
+  test("doesn't change the total it's given", () => {
+    addNetworkActivity(january, february)
+    expect(january.links.get('Alice->Bob')).toEqual(expect.objectContaining({ weight: 10, count: 1 }))
+    expect(january.nodes.get('Alice').amountSent).toBe(10)
+    expect(january.links.has('Dan->Erin')).toBe(false)
   })
 })

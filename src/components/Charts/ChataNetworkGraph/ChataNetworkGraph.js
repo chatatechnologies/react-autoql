@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState, useCallback, forwardRef, useMemo } from 'react'
 import PropTypes from 'prop-types'
 import { v4 as uuid } from 'uuid'
-import { select, selectAll } from 'd3-selection'
+import { select } from 'd3-selection'
 import 'd3-transition'
 import { drag } from 'd3-drag'
 import { forceSimulation, forceLink, forceManyBody, forceCenter, forceCollide } from 'd3-force'
@@ -19,14 +19,16 @@ import { Tooltip } from '../../Tooltip'
 import ColumnSelector from './ColumnSelector'
 import NodeFilterButton from './NodeFilterButton'
 import RecenterButton from './RecenterButton'
+import { DEFAULT_NETWORK_MAX_NODES, filterNetworkRows } from './networkFilters'
 import {
+  MAX_REPLAY_FADES,
   REPLAY_FADE_DURATION,
   REPLAY_FADED_NODE_OPACITY,
   REPLAY_FADED_OPACITY,
+  addNetworkActivity,
   aggregateNetworkRows,
   getFrameTotals,
-  getLinkEndId,
-  getLinkKey,
+  getLinkDatumKey,
   getPeriodRows,
   getReplayDots,
   resolveNetworkColumns,
@@ -156,9 +158,14 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
   // Playing over time: the dots' layer, the period they're for and how far along they are, their animation
   // frame, and the styling for the period being shown (called again when the graph is rebuilt)
   const dotsLayerRef = useRef(null)
-  const dotsRef = useRef({ key: null, progress: 0 })
+  const dotsRef = useRef({ key: null, progress: 0, beams: [] })
   const dotsAnimationRef = useRef(null)
   const applyReplayRef = useRef(null)
+  // Each drawn link by its key and node by its id, and the links and nodes drawn in full for the period shown
+  // (null: all of them), so a period only touches what changes
+  const linkElementsRef = useRef(new Map())
+  const nodeElementsRef = useRef(new Map())
+  const appliedReplayRef = useRef(null)
 
   // Sync with persisted config when it changes from props
   useEffect(() => {
@@ -247,9 +254,41 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       }),
     [props.columns, selectedSourceColumnIndex, selectedTargetColumnIndex, selectedWeightColumnIndex],
   )
+  // A large network is cut down to its largest nodes, and optionally by amount and connections (see
+  // networkFilters.js). The graph and its time animation are drawn from what's left. Saved with the chart.
+  const weightColumn =
+    networkColumns.weightColumnIndex === null ? null : props.columns?.[networkColumns.weightColumnIndex]
+  const amountLabel = weightColumn ? weightColumn.display_name || weightColumn.name : 'Count'
+  const savedControls = props.initialChartControls || {}
+  const [maxNodes, setMaxNodes] = useState(
+    savedControls.networkMaxNodes !== undefined ? savedControls.networkMaxNodes : DEFAULT_NETWORK_MAX_NODES,
+  )
+  const [minAmount, setMinAmount] = useState(savedControls.networkMinAmount ?? null)
+  const [minConnections, setMinConnections] = useState(savedControls.networkMinConnections ?? 1)
+  const updateNetworkFilters = (updates) => {
+    const next = { networkMaxNodes: maxNodes, networkMinAmount: minAmount, networkMinConnections: minConnections }
+    if ('maxNodes' in updates) {
+      setMaxNodes(updates.maxNodes)
+      next.networkMaxNodes = updates.maxNodes
+    }
+    if ('minAmount' in updates) {
+      setMinAmount(updates.minAmount)
+      next.networkMinAmount = updates.minAmount
+    }
+    if ('minConnections' in updates) {
+      setMinConnections(updates.minConnections)
+      next.networkMinConnections = updates.minConnections
+    }
+    props.onChartControlsChange?.({ ...(props.initialChartControls || {}), ...next })
+  }
+  const networkFilter = useMemo(
+    () => filterNetworkRows(props.data || [], networkColumns, { maxNodes, minAmount, minConnections }),
+    [props.data, networkColumns, maxNodes, minAmount, minConnections],
+  )
+
   // The columns drawn as nodes and as the weight aren't offered as the time to play over
   const animation = useTimeAnimation({
-    data: props.data,
+    data: networkFilter.rows,
     columns: props.columns,
     initialChartControls: props.initialChartControls,
     onChartControlsChange: props.onChartControlsChange,
@@ -264,20 +303,31 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
   const cumulative = animation.settings.cumulative
 
   // What the period being shown holds: for a running total, everything up to it (drawn in full); and what's
-  // new in it (the dots)
+  // new in it (the beams). Playing on, a running total is the one before plus the new period, rather than
+  // every row so far counted again (about 50ms a period at 50k rows); a jump or a loop back counts afresh.
+  const runningTotalRef = useRef(null)
   const replay = useMemo(() => {
-    const frame = animation.isActive ? animation.frames[animation.frameIndex] : undefined
+    const { frames, frameIndex } = animation
+    const frame = animation.isActive ? frames[frameIndex] : undefined
     if (!frame) {
       return null
     }
-    const shown = aggregateNetworkRows(frame.rows, networkColumns)
+    const period = aggregateNetworkRows(getPeriodRows(frames, frameIndex, cumulative), networkColumns)
+    let shown = period
+    if (cumulative) {
+      const previous = runningTotalRef.current
+      const followsOn =
+        previous?.frames === frames &&
+        previous.networkColumns === networkColumns &&
+        previous.frameIndex === frameIndex - 1
+      shown = followsOn ? addNetworkActivity(previous.shown, period) : aggregateNetworkRows(frame.rows, networkColumns)
+      runningTotalRef.current = { frames, networkColumns, frameIndex, shown }
+    }
     return {
       key: `${frame.key}|${cumulative}`,
       title: cumulative ? `Through ${frame.label}` : frame.label,
       shown,
-      period: cumulative
-        ? aggregateNetworkRows(getPeriodRows(animation.frames, animation.frameIndex, true), networkColumns)
-        : shown,
+      period,
     }
   }, [animation.isActive, animation.frames, animation.frameIndex, cumulative, networkColumns])
 
@@ -1350,6 +1400,10 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
         .attr('marker-end', 'url(#arrowhead)')
 
       linkSelectionRef.current = linkSelection
+      linkElementsRef.current = new Map()
+      linkSelection.each(function (d) {
+        linkElementsRef.current.set(getLinkDatumKey(d), this)
+      })
 
       // The dots that run along links while playing over time, over the links and under the nodes
       dotsLayerRef.current = container.append('g').attr('class', 'network-replay-dots')
@@ -1402,6 +1456,12 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
         .call(drag().on('start', dragstarted).on('drag', dragged).on('end', dragended))
 
       nodeSelectionRef.current = nodeSelection
+      nodeElementsRef.current = new Map()
+      nodeSelection.each(function (d) {
+        nodeElementsRef.current.set(d.id, this)
+      })
+      // A new graph is drawn in full
+      appliedReplayRef.current = null
 
       // Set initial positions spread out in a reasonable area
       const spreadRadius = Math.min(chartWidth, chartHeight) * 0.2 // Reasonable spread
@@ -1618,9 +1678,10 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
     }
   }, [])
 
-  // Process data on mount and when props change
+  // Process data on mount and when props change: the rows left once a large network is cut down
   useEffect(() => {
-    const { data, columns } = props
+    const { columns } = props
+    const data = networkFilter.rows
 
     if (!data || !Array.isArray(data) || data.length === 0) {
       setNodes([])
@@ -1645,7 +1706,7 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
     setNodes(processedData.nodes)
     setLinks(processedData.links)
   }, [
-    props.data,
+    networkFilter.rows,
     props.columns,
     processNetworkData,
     selectedSourceColumnIndex,
@@ -1701,7 +1762,7 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
 
   // Tooltips are written when the pointer reaches a node or link, not for every one up front, which is a lot
   // of HTML for a large graph. While a period is shown, they give the period's numbers.
-  const getShownLink = (d) => replay?.shown.links.get(getLinkKey(getLinkEndId(d.source), getLinkEndId(d.target)))
+  const getShownLink = (d) => replay?.shown.links.get(getLinkDatumKey(d))
   const getPeriodTitle = () => (replay ? `<strong>${escapeHtml(replay.title)}</strong><br/><br/>` : '')
   const getTooltipHTML = (kind, d) => {
     if (kind === 'link') {
@@ -1743,43 +1804,57 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
   // Fades the links and nodes with nothing in the period being shown. Restyles the graph in place: it's never
   // rebuilt for a period. Opacity is set as an attribute so the exported PNG shows the period too.
   const applyReplay = () => {
-    const svgElement = chartRef.current
-    if (!svgElement || !nodeSelectionRef.current) {
+    if (!chartRef.current || !nodeSelectionRef.current) {
       return
     }
     const shown = replay?.shown
+    const next = shown ? { links: new Set(shown.links.keys()), nodes: new Set(shown.nodes.keys()) } : null
+    const applied = appliedReplayRef.current
+    appliedReplayRef.current = next
+
+    // Only what changes between the period before and this one is touched: in a large graph most links and
+    // nodes stay as they were. Going from all of the data to a period, or back, everything may change.
+    const getChanges = (elementsByKey, appliedKeys, nextKeys, fadedOpacity) => {
+      const changes = []
+      const add = (key, opacity) => {
+        const element = elementsByKey.get(key)
+        if (element && (element.replayOpacity ?? 1) !== opacity) {
+          changes.push([element, opacity])
+        }
+      }
+      if (!appliedKeys || !nextKeys) {
+        elementsByKey.forEach((_, key) => add(key, !nextKeys || nextKeys.has(key) ? 1 : fadedOpacity))
+        return changes
+      }
+      appliedKeys.forEach((key) => !nextKeys.has(key) && add(key, fadedOpacity))
+      nextKeys.forEach((key) => !appliedKeys.has(key) && add(key, 1))
+      return changes
+    }
+    const changes = [
+      ...getChanges(nodeElementsRef.current, applied?.nodes, next?.nodes, REPLAY_FADED_NODE_OPACITY),
+      ...getChanges(linkElementsRef.current, applied?.links, next?.links, REPLAY_FADED_OPACITY),
+    ]
 
     // Fades in and out smoothly, done before the next period comes in. Read from the ref, since a graph
-    // rebuilt during playback calls this from the build.
+    // rebuilt during playback calls this from the build. Too many at once change straight away.
     const current = animationRef.current
-    const fadeDuration = current?.reducedMotion ? 0 : Math.min(REPLAY_FADE_DURATION, (current?.frameInterval ?? 0) / 2)
-    // Only what changes is faded: in a large graph most links and nodes stay as they were from one period to
-    // the next. Each element keeps the opacity it was last faded to.
-    const fadeTo = (selection, getOpacity) => {
-      const changed = []
-      selection.each(function (d) {
-        const opacity = getOpacity(d)
-        const from = this.replayOpacity ?? 1
-        if (opacity !== from) {
-          // Start from an opacity to fade from: with no attribute there's nothing to fade from, and it jumps
-          if (!this.hasAttribute('opacity')) {
-            this.setAttribute('opacity', from)
-          }
-          this.replayOpacity = opacity
-          changed.push(this)
-        }
-      })
-      selectAll(changed)
-        .interrupt('replay-fade')
-        .transition('replay-fade')
-        .duration(fadeDuration)
-        .attr('opacity', (d) => getOpacity(d))
-    }
-
-    fadeTo(nodeSelectionRef.current, (d) => (!shown || shown.nodes.has(d.id) ? 1 : REPLAY_FADED_NODE_OPACITY))
-    fadeTo(select(svgElement).selectAll('line.visible-link'), (d) =>
-      !shown || getShownLink(d) ? 1 : REPLAY_FADED_OPACITY,
-    )
+    const fadeDuration =
+      current?.reducedMotion || changes.length > MAX_REPLAY_FADES
+        ? 0
+        : Math.min(REPLAY_FADE_DURATION, (current?.frameInterval ?? 0) / 2)
+    changes.forEach(([element, opacity]) => {
+      const selection = select(element).interrupt('replay-fade')
+      // Start from an opacity to fade from: with no attribute there's nothing to fade from, and it jumps
+      if (!element.hasAttribute('opacity')) {
+        element.setAttribute('opacity', element.replayOpacity ?? 1)
+      }
+      element.replayOpacity = opacity
+      if (fadeDuration) {
+        selection.transition('replay-fade').duration(fadeDuration).attr('opacity', opacity)
+      } else {
+        element.setAttribute('opacity', opacity)
+      }
+    })
 
     // The tooltip showing now changes with the period
     const hovered = hoveredRef.current
@@ -1794,11 +1869,12 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
   }, [replay])
 
   // Draws each beam part way along its link, the same size on screen at any zoom. Its head comes out of the
-  // source node and runs to the target, its tail following, then the tail drains into the target.
-  const drawBeams = (layer, progress) => {
+  // source node and runs to the target, its tail following, then the tail drains into the target. Runs every
+  // animation frame, so it writes straight to each beam's elements, kept when the beams were made.
+  const drawBeams = (beams, progress) => {
     const zoomScale = (chartRef.current && zoomTransform(chartRef.current).k) || 1
     const fade = Math.max(0, Math.min(1, progress * BEAM_FADE, (1 - progress) * BEAM_FADE))
-    layer.selectAll('g.network-replay-beam').each(function (beam) {
+    beams.forEach((beam) => {
       const start = getPointAlongLink(beam.link, 0)
       const end = getPointAlongLink(beam.link, 1)
       const length = Math.hypot(end.x - start.x, end.y - start.y)
@@ -1809,20 +1885,20 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       const width = beam.width / zoomScale
 
       // The gradient runs from the tail (clear) to the head (white), wherever they are now
-      layer.select(`#${beam.gradientId}`).attr('x1', tail.x).attr('y1', tail.y).attr('x2', head.x).attr('y2', head.y)
-      const group = select(this)
-      group.selectAll('line').attr('x1', tail.x).attr('y1', tail.y).attr('x2', head.x).attr('y2', head.y)
-      group
-        .select('.network-replay-beam-halo')
-        .attr('stroke-width', width * BEAM_HALO_SCALE)
-        .attr('stroke-opacity', fade)
-      group.select('.network-replay-beam-core').attr('stroke-width', width).attr('stroke-opacity', fade)
-      group
-        .select('.network-replay-beam-head')
-        .attr('cx', head.x)
-        .attr('cy', head.y)
-        .attr('r', width * BEAM_HEAD_SCALE)
-        .attr('fill-opacity', fade)
+      ;[beam.gradient, beam.halo, beam.core].forEach((element) => {
+        element.setAttribute('x1', tail.x)
+        element.setAttribute('y1', tail.y)
+        element.setAttribute('x2', head.x)
+        element.setAttribute('y2', head.y)
+      })
+      beam.halo.setAttribute('stroke-width', width * BEAM_HALO_SCALE)
+      beam.halo.setAttribute('stroke-opacity', fade)
+      beam.core.setAttribute('stroke-width', width)
+      beam.core.setAttribute('stroke-opacity', fade)
+      beam.head.setAttribute('cx', head.x)
+      beam.head.setAttribute('cy', head.y)
+      beam.head.setAttribute('r', width * BEAM_HEAD_SCALE)
+      beam.head.setAttribute('fill-opacity', fade)
     })
   }
 
@@ -1842,14 +1918,12 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
 
     if (!replay || animation.reducedMotion || dotsRef.current.key !== replay.key) {
       layer.selectAll('*').remove()
-      dotsRef.current = { key: null, progress: 0 }
+      dotsRef.current = { key: null, progress: 0, beams: [] }
       if (!replay || animation.reducedMotion || !animation.isPlaying) {
         return
       }
 
-      const linksByKey = new Map(
-        links.map((link) => [getLinkKey(getLinkEndId(link.source), getLinkEndId(link.target)), link]),
-      )
+      const linksByKey = new Map(links.map((link) => [getLinkDatumKey(link), link]))
       const dots = getReplayDots(replay.period).filter((dot) => linksByKey.has(dot.key))
       const largestWeight = Math.abs(dots[0]?.weight) || 1
       const beams = dots.map((dot, i) => ({
@@ -1873,6 +1947,7 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
         gradient.append('stop').attr('offset', '0%').attr('class', 'network-replay-beam-stop-clear')
         gradient.append('stop').attr('offset', '75%').attr('class', 'network-replay-beam-stop-color')
         gradient.append('stop').attr('offset', '100%').attr('class', 'network-replay-beam-stop-light')
+        beam.gradient = gradient.node()
       })
 
       const groups = layer
@@ -1882,28 +1957,37 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
         .append('g')
         .attr('class', 'network-replay-beam')
         .attr('opacity', 0) // CSS opacity: 1 !important keeps it visible in browser; opacity=0 hides it in PNG export
-      groups
-        .append('line')
-        .attr('class', 'network-replay-beam-halo')
-        .attr('stroke', (beam) => `url(#${beam.gradientId})`)
-      groups
-        .append('line')
-        .attr('class', 'network-replay-beam-core')
-        .attr('stroke', (beam) => `url(#${beam.gradientId})`)
-      groups.append('circle').attr('class', 'network-replay-beam-head').attr('fill', `url(#${beamIdRef.current}-head)`)
-      dotsRef.current = { key: replay.key, progress: 0 }
-      drawBeams(layer, 0)
+      groups.each(function (beam) {
+        const group = select(this)
+        beam.halo = group
+          .append('line')
+          .attr('class', 'network-replay-beam-halo')
+          .attr('stroke', `url(#${beam.gradientId})`)
+          .node()
+        beam.core = group
+          .append('line')
+          .attr('class', 'network-replay-beam-core')
+          .attr('stroke', `url(#${beam.gradientId})`)
+          .node()
+        beam.head = group
+          .append('circle')
+          .attr('class', 'network-replay-beam-head')
+          .attr('fill', `url(#${beamIdRef.current}-head)`)
+          .node()
+      })
+      dotsRef.current = { key: replay.key, progress: 0, beams }
+      drawBeams(beams, 0)
     }
 
     if (!animation.isPlaying) {
       return
     }
-    const startProgress = dotsRef.current.progress
+    const { beams, progress: startProgress } = dotsRef.current
     const startTime = performance.now()
     const step = (now) => {
       const progress = Math.min(1, startProgress + (now - startTime) / animation.frameInterval)
       dotsRef.current.progress = progress
-      drawBeams(layer, progress)
+      drawBeams(beams, progress)
       if (progress < 1) {
         dotsAnimationRef.current = requestAnimationFrame(step)
       }
@@ -1949,6 +2033,37 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
   }, [animation.isActive, animation.frames, cumulative, networkColumns, props.columns, formattingConfig])
 
   const scrimIdRef = useRef(`network-replay-timeline-scrim-${uuid()}`)
+  // How much of a large network is shown, and where to change it
+  const renderFilterNotice = () => {
+    const { nodeCount, totalNodeCount, linkCount, totalLinkCount } = networkFilter
+    if (nodeCount === totalNodeCount && linkCount === totalLinkCount) {
+      return null
+    }
+    const format = (count) => count.toLocaleString(formattingConfig?.languageCode)
+    const text = !nodeCount
+      ? 'Nothing matches the filters'
+      : nodeCount < totalNodeCount
+      ? `Showing ${format(nodeCount)} of ${format(totalNodeCount)} nodes`
+      : `Showing ${format(linkCount)} of ${format(totalLinkCount)} links`
+    const largest =
+      maxNodes && totalNodeCount > maxNodes
+        ? `The ${format(maxNodes)} largest nodes by total ${amountLabel} are shown, and the links between them. `
+        : ''
+    return (
+      <text
+        className='network-filter-notice'
+        x={10}
+        y={20}
+        fontSize={11}
+        fill={getThemeValue('text-color-secondary')}
+        data-tooltip-id={props.chartTooltipID}
+        data-tooltip-content={`${largest}Change what's shown with the filter button.`}
+      >
+        {text}
+      </text>
+    )
+  }
+
   const renderTimeline = () => {
     if (!timelineLayout.placement) {
       return null
@@ -2381,6 +2496,11 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
             buttonX={buttonX}
             buttonY={buttonY}
             buttonSize={buttonSize}
+            maxNodes={maxNodes}
+            minAmount={minAmount}
+            minConnections={minConnections}
+            amountLabel={amountLabel}
+            onNetworkFiltersChange={updateNetworkFilters}
           />
         )
       })()}
@@ -2420,6 +2540,7 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
         )
       })()}
       {renderTimeline()}
+      {renderFilterNotice()}
       <TimeAnimationControl
         animation={animation}
         columns={props.columns}
@@ -2449,8 +2570,13 @@ ChataNetworkGraph.propTypes = {
     weightColumnIndex: PropTypes.number,
   }),
   onNetworkColumnChange: PropTypes.func,
-  // Playing over time saves its settings under `timeAnimation`
-  initialChartControls: PropTypes.shape({ timeAnimation: PropTypes.shape({}) }),
+  // Playing over time saves its settings under `timeAnimation`; cutting a large network down, under network*
+  initialChartControls: PropTypes.shape({
+    timeAnimation: PropTypes.shape({}),
+    networkMaxNodes: PropTypes.number,
+    networkMinAmount: PropTypes.number,
+    networkMinConnections: PropTypes.number,
+  }),
   onChartControlsChange: PropTypes.func,
 }
 

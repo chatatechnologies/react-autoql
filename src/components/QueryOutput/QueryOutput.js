@@ -481,6 +481,10 @@ export class QueryOutput extends React.Component {
       }),
       sankeyPathColumnIndices: PropTypes.arrayOf(PropTypes.number),
       sankeyValueColumnIndex: PropTypes.number,
+      // Cutting a large network graph down: its largest nodes (null for all), and minimums
+      networkMaxNodes: PropTypes.number,
+      networkMinAmount: PropTypes.number,
+      networkMinConnections: PropTypes.number,
       splitBy: PropTypes.shape({
         columnIndex: PropTypes.number,
         valueColumnIndex: PropTypes.number, // SPLIT_SERIES_COUNT for Count

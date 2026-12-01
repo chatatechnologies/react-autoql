@@ -1,0 +1,207 @@
+import React from 'react'
+import { mount } from 'enzyme'
+import { act } from 'react-dom/test-utils'
+import ChataNetworkGraph from './ChataNetworkGraph'
+import NodeFilterButton from './NodeFilterButton'
+import { Popover } from '../../Popover'
+import { TimeAnimationControl } from '../TimeAnimation'
+
+const sender = { name: 'tx.sender', display_name: 'Sender', type: 'STRING', is_visible: true }
+const receiver = { name: 'tx.receiver', display_name: 'Receiver', type: 'STRING', is_visible: true }
+const date = { name: 'tx.date', display_name: 'Date', type: 'DATE', precision: 'DAY', is_visible: true }
+const amount = { name: 'tx.amount', display_name: 'Amount', type: 'DOLLAR_AMT', is_visible: true }
+const columns = [sender, receiver, date, amount]
+
+// 300 separate pairs, 600 nodes: pair i sends i + 1, so the largest pairs are the last ones
+const pairs = Array.from({ length: 300 }, (_, i) => [
+  `From ${i}`,
+  `To ${i}`,
+  i < 150 ? '2024-01-10T00:00:00.000Z' : '2024-02-10T00:00:00.000Z',
+  i + 1,
+])
+
+// jsdom doesn't implement SVG geometry, which d3-zoom reads for the size of the graph's viewport
+beforeAll(() => {
+  Object.defineProperty(SVGElement.prototype, 'viewBox', {
+    configurable: true,
+    get() {
+      const [x, y, width, height] = (this.getAttribute('viewBox') || '0 0 0 0').split(' ').map(Number)
+      return { baseVal: { x, y, width, height } }
+    },
+  })
+  ;['width', 'height'].forEach((dimension) =>
+    Object.defineProperty(SVGElement.prototype, dimension, {
+      configurable: true,
+      get() {
+        return { baseVal: { value: Number(this.getAttribute(dimension)) || 0 } }
+      },
+    }),
+  )
+})
+afterAll(() => {
+  delete SVGElement.prototype.viewBox
+  delete SVGElement.prototype.width
+  delete SVGElement.prototype.height
+})
+
+const mounted = []
+afterEach(() => mounted.splice(0).forEach((wrapper) => wrapper.unmount()))
+
+const waitForGraph = async (wrapper, nodeCount) => {
+  for (let waited = 0; waited < 3000; waited += 25) {
+    const drawn = wrapper.getDOMNode().querySelectorAll('circle.node').length
+    if (nodeCount === undefined ? drawn : drawn === nodeCount) {
+      return
+    }
+    await act(() => new Promise((resolve) => setTimeout(resolve, 25)))
+  }
+}
+
+const setup = async (props = {}) => {
+  let wrapper
+  act(() => {
+    wrapper = mount(
+      <svg>
+        <ChataNetworkGraph
+          columns={columns}
+          data={pairs}
+          width={700}
+          height={400}
+          networkColumnConfig={{ sourceColumnIndex: 0, targetColumnIndex: 1, weightColumnIndex: 3 }}
+          numberColumnIndices={[3]}
+          stringColumnIndices={[0, 1]}
+          visibleSeriesIndices={[3]}
+          chartTooltipID='chart-tooltip'
+          {...props}
+        />
+      </svg>,
+    )
+  })
+  mounted.push(wrapper)
+  await waitForGraph(wrapper)
+  wrapper.update()
+  return wrapper
+}
+
+const getNodeCount = (wrapper) => wrapper.getDOMNode().querySelectorAll('circle.node').length
+const getNotice = (wrapper) => wrapper.getDOMNode().querySelector('text.network-filter-notice')
+const changeFilters = async (wrapper, updates, nodeCount) => {
+  act(() => {
+    wrapper.find(NodeFilterButton).prop('onNetworkFiltersChange')(updates)
+  })
+  await waitForGraph(wrapper, nodeCount)
+  wrapper.update()
+}
+
+describe('ChataNetworkGraph: cutting a large network down', () => {
+  test('shows its 500 largest nodes by default, and says so', async () => {
+    const wrapper = await setup()
+    expect(getNodeCount(wrapper)).toBe(500)
+    expect(getNotice(wrapper).textContent).toBe('Showing 500 of 600 nodes')
+    expect(getNotice(wrapper).getAttribute('data-tooltip-content')).toContain('500 largest nodes by total Amount')
+    // The smallest pairs are the ones left out
+    const names = Array.from(wrapper.getDOMNode().querySelectorAll('circle.node')).map((node) => node.__data__.id)
+    expect(names).toContain('From 299')
+    expect(names).not.toContain('From 0')
+  })
+
+  test('a network that fits is shown whole, with no notice', async () => {
+    const wrapper = await setup({ data: pairs.slice(0, 10) })
+    expect(getNodeCount(wrapper)).toBe(20)
+    expect(getNotice(wrapper)).toBeNull()
+  })
+
+  test('how many are shown can be changed, and is saved with the chart', async () => {
+    const onChartControlsChange = jest.fn()
+    const wrapper = await setup({ onChartControlsChange })
+    await changeFilters(wrapper, { maxNodes: 100 }, 100)
+    expect(getNodeCount(wrapper)).toBe(100)
+    expect(getNotice(wrapper).textContent).toBe('Showing 100 of 600 nodes')
+    expect(onChartControlsChange).toHaveBeenLastCalledWith(expect.objectContaining({ networkMaxNodes: 100 }))
+  })
+
+  test('a saved choice of every node is kept', async () => {
+    const wrapper = await setup({ initialChartControls: { networkMaxNodes: null } })
+    expect(getNodeCount(wrapper)).toBe(600)
+    expect(getNotice(wrapper)).toBeNull()
+  })
+
+  test('links under a minimum amount are left out, with the nodes left with none', async () => {
+    const wrapper = await setup({ initialChartControls: { networkMaxNodes: null } })
+    // Pairs sending 251 to 300
+    await changeFilters(wrapper, { minAmount: 251 }, 100)
+    expect(getNodeCount(wrapper)).toBe(100)
+    expect(getNotice(wrapper).textContent).toBe('Showing 100 of 600 nodes')
+  })
+
+  test('says when nothing matches', async () => {
+    const wrapper = await setup()
+    act(() => {
+      wrapper.find(NodeFilterButton).prop('onNetworkFiltersChange')({ minConnections: 2 })
+    })
+    wrapper.update()
+    expect(getNotice(wrapper).textContent).toBe('Nothing matches the filters')
+  })
+
+  test('the timeline counts what is drawn', async () => {
+    const wrapper = await setup({
+      initialChartControls: { networkMaxNodes: 100, timeAnimation: { grouping: 'MONTH' } },
+    })
+    const animation = wrapper.find(TimeAnimationControl).prop('animation')
+    // The 50 largest pairs all send in February, so that's all the timeline covers
+    expect(animation.frames.map((frame) => frame.rows.length)).toEqual([50])
+  })
+})
+
+describe('NodeFilterButton', () => {
+  const setupButton = (props = {}) =>
+    mount(
+      <svg>
+        <NodeFilterButton
+          columns={columns}
+          showSenders
+          showReceivers
+          showBoth
+          setShowSenders={() => {}}
+          setShowReceivers={() => {}}
+          setShowBoth={() => {}}
+          showFilterDropdown
+          setShowFilterDropdown={() => {}}
+          setShowSourceDropdown={() => {}}
+          setShowTargetDropdown={() => {}}
+          setShowAmountDropdown={() => {}}
+          chartTooltipID='chart-tooltip'
+          chartWidth={700}
+          buttonX={663}
+          buttonY={45}
+          buttonSize={30}
+          onNetworkFiltersChange={() => {}}
+          {...props}
+        />
+      </svg>,
+    )
+
+  test('stays open while one of its dropdown menus is in use', () => {
+    const setShowFilterDropdown = jest.fn()
+    const wrapper = setupButton({ setShowFilterDropdown })
+    const menu = document.createElement('div')
+    menu.className = 'react-autoql-select-popover-container'
+    const option = document.createElement('div')
+    menu.appendChild(option)
+    wrapper.find(Popover).first().prop('onClickOutside')({ target: option })
+    expect(setShowFilterDropdown).not.toHaveBeenCalled()
+    wrapper.find(Popover).first().prop('onClickOutside')({ target: document.body })
+    expect(setShowFilterDropdown).toHaveBeenCalledWith(false)
+  })
+
+  test('applies a minimum amount when the field is left, not on every key', () => {
+    const onNetworkFiltersChange = jest.fn()
+    const wrapper = setupButton({ onNetworkFiltersChange, amountLabel: 'Amount' })
+    const getInput = () => wrapper.find('.network-filter-settings input')
+    getInput().simulate('change', { target: { value: '25' } })
+    expect(onNetworkFiltersChange).not.toHaveBeenCalled()
+    wrapper.update()
+    getInput().simulate('keydown', { key: 'Enter' })
+    expect(onNetworkFiltersChange).toHaveBeenCalledWith({ minAmount: 25 })
+  })
+})

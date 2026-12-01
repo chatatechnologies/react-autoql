@@ -257,6 +257,35 @@ describe('ChataNetworkGraph time animation', () => {
     expect(hover(getNode(wrapper, 'Dan'))).toContain('<strong>Dan</strong>')
   })
 
+  // Playing on, each running total is the one before plus the new period, not every row so far counted again
+  test('a running total played period by period adds up the same as counting every row so far', async () => {
+    const wrapper = await setup({
+      initialChartControls: { timeAnimation: { grouping: 'MONTH', cumulative: true } },
+      data: [...data, ['Alice', 'Bob', '2024-03-09T00:00:00.000Z', 4]],
+    })
+    act$(wrapper, (animation) => animation.goToFrame(0))
+    act$(wrapper, (animation) => animation.goToFrame(1))
+    act$(wrapper, (animation) => animation.goToFrame(2))
+    // Alice → Bob: 10 in January and 4 in March
+    expect(hover(getLink(wrapper, 'Alice', 'Bob', 'hover-layer'))).toContain('$14.00')
+    expect(hover(getNode(wrapper, 'Carol'))).toContain('Total Records: 2')
+  })
+
+  test('when hundreds of links and nodes change at once, they change straight away rather than fading', async () => {
+    // 300 pairs in January and nothing in February: 900 links and nodes fade out at once
+    const pairs = Array.from({ length: 300 }, (_, i) => [`From ${i}`, `To ${i}`, '2024-01-10T00:00:00.000Z', 1])
+    // Every node shown: more than the 500 largest shown by default
+    const wrapper = await setup({
+      data: [...pairs, ['Zed', 'Yan', '2024-02-10T00:00:00.000Z', 1]],
+      initialChartControls: { timeAnimation: { grouping: 'MONTH' }, networkMaxNodes: null },
+    })
+    act$(wrapper, (animation) => animation.goToFrame(0))
+    act$(wrapper, (animation) => animation.goToFrame(1))
+    const from = getNode(wrapper, 'From 0')
+    expect(isFaded(from)).toBe(true)
+    expect(Object.keys(from.__transition || {})).toHaveLength(0)
+  })
+
   test("tooltips give the period's numbers while a period is shown", async () => {
     const wrapper = await setup()
     act$(wrapper, (animation) => animation.goToFrame(0))
