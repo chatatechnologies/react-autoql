@@ -14,6 +14,7 @@ import {
   getDataFormatting,
   getAutoQLConfig,
   isAggregation,
+  getThemeValue,
 } from 'autoql-fe-utils'
 import { DataLimitWarning } from '../../DataLimitWarning'
 import SankeyColumnSelector from './SankeyColumnSelector'
@@ -24,6 +25,8 @@ import './ChataSankeyDiagram.scss'
 
 const MAX_FLOWS = 100 // Maximum number of flows to display
 const MAX_PATH_COLUMNS = 6
+const NODE_PADDING = 10
+const MAX_NODE_HEIGHT = 80
 
 const escapeHtml = (value = '') => {
   return `${value}`
@@ -286,7 +289,7 @@ const ChataSankeyDiagram = forwardRef((props, forwardedRef) => {
     const { data, columns } = props
 
     if (!data || !data.length || !columns || !columns.length || pathColumnIndices.length < 2) {
-      return { nodes: [], links: [], isDataTruncated: false, totalFlows: 0, hasPositiveValues: false }
+      return { nodes: [], links: [], isDataTruncated: false, totalFlows: 0 }
     }
 
     const formattingConfig = getDataFormatting(
@@ -670,9 +673,19 @@ const ChataSankeyDiagram = forwardRef((props, forwardedRef) => {
 
     // Create sankey layout
     const maxStage = (processedData.nodes || []).reduce((max, node) => Math.max(max, node.stage || 0), 0)
+    // d3-sankey stretches sparse columns to full height, turning flows into solid blocks - cap and center them
+    const nodesPerStage = new Map()
+    processedData.nodes.forEach((node) => nodesPerStage.set(node.stage, (nodesPerStage.get(node.stage) || 0) + 1))
+    const maxNodesInStage = Math.max(1, ...nodesPerStage.values())
+    const fullLayoutHeight = chartHeight - 6
+    const layoutHeight = Math.min(
+      fullLayoutHeight,
+      maxNodesInStage * MAX_NODE_HEIGHT + (maxNodesInStage - 1) * NODE_PADDING,
+    )
+    const layoutTop = 1 + (fullLayoutHeight - layoutHeight) / 2
     const sankey = d3Sankey()
       .nodeWidth(15)
-      .nodePadding(10)
+      .nodePadding(NODE_PADDING)
       .nodeSort(getSankeyNodeSort(props.columns, pathColumnIndices))
       .nodeAlign((node) => {
         // Lock horizontal placement by selected path stage so categories from different
@@ -681,8 +694,8 @@ const ChataSankeyDiagram = forwardRef((props, forwardedRef) => {
         return stage
       })
       .extent([
-        [1, 1],
-        [chartWidth - 1, chartHeight - 5],
+        [1, layoutTop],
+        [chartWidth - 1, layoutTop + layoutHeight],
       ])
 
     // Generate sankey data (circular links already removed in processedData)
@@ -901,7 +914,7 @@ const ChataSankeyDiagram = forwardRef((props, forwardedRef) => {
     if (!processedData.hasPositiveValues) {
       return 'No positive values to display'
     }
-    return 'No flows to display - the selected path columns are empty'
+    return 'No values in the selected path columns'
   }
 
   const renderWarning = () => {
@@ -974,8 +987,7 @@ const ChataSankeyDiagram = forwardRef((props, forwardedRef) => {
           x={chartRightBound / 2}
           y={(props.height || 400) / 2}
           textAnchor='middle'
-          dominantBaseline='middle'
-          style={{ pointerEvents: 'none' }}
+          fill={getThemeValue('text-color-primary')}
         >
           {getEmptyMessage()}
         </text>
