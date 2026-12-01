@@ -7,6 +7,7 @@ import { ReportTable } from './ReportTable'
 import { ReportChart } from './ReportChart'
 import { AutoGrowTextarea } from './AutoGrowTextarea'
 import { RichTextEditor, RichTextView } from './RichText'
+import { ImageDropZone, ImageStatus, useImageDrop } from './ImageControls'
 import { formatPrintedDate } from '../run/reportRun'
 import { toAnalysisMarkdown } from '../model/analysis'
 import { isMacKeyboard } from '../keyboard'
@@ -452,6 +453,67 @@ const PageBreakContent = ({ mode }) =>
     </div>
   ) : null
 
+// An Image block's picture (RW-391), at the block's width in its own shape, no taller than a page leaves room for (the
+// paper's --react-autoql-report-builder-image-max), and its caption under it. In the editor its caption is written
+// where it sits, and another image dropped on it takes its place; without one, it's where an image goes.
+const ImageFigure = ({ image, caption, mode, onCaptionChange, onImageFile, imageWork }) => {
+  const editing = mode === 'edit'
+  const [over, drop] = useImageDrop(editing ? onImageFile : null)
+  const words = caption.trim()
+  return (
+    <figure className={`${RB}-image`} data-over={over || undefined} {...drop}>
+      <div className={`${RB}-image-frame`} style={{ aspectRatio: `${image.width} / ${image.height}` }}>
+        <img
+          className={`${RB}-image-picture`}
+          src={image.url}
+          alt={words || STRINGS.image.alt}
+          draggable={false}
+          data-test='report-builder-image'
+        />
+      </div>
+      {editing ? (
+        <>
+          <AutoGrowTextarea
+            className={`${RB}-image-caption`}
+            data-empty={!caption || undefined}
+            value={caption}
+            placeholder={STRINGS.image.captionPlaceholder}
+            aria-label={STRINGS.image.captionLabel}
+            data-test='report-builder-image-caption'
+            onChange={onCaptionChange}
+          />
+          <ImageStatus work={imageWork} />
+        </>
+      ) : words ? (
+        <figcaption className={`${RB}-image-caption`}>{caption}</figcaption>
+      ) : null}
+    </figure>
+  )
+}
+
+const ImageContent = ({ block, mode, onCaptionChange, onImageFile, imageWork }) => {
+  if (!block.image) {
+    return mode === 'edit' ? (
+      <ImageDropZone
+        title={STRINGS.image.emptyTitle}
+        work={imageWork}
+        onFile={onImageFile}
+        testId='report-builder-image-drop'
+      />
+    ) : null
+  }
+  return (
+    <ImageFigure
+      image={block.image}
+      caption={block.caption || ''}
+      mode={mode}
+      onCaptionChange={onCaptionChange}
+      onImageFile={onImageFile}
+      imageWork={imageWork}
+    />
+  )
+}
+
 export const PaperBlock = ({ block, mode = 'page', onTextChange, ...rest }) => {
   switch (block.type) {
     case 'heading':
@@ -473,6 +535,16 @@ export const PaperBlock = ({ block, mode = 'page', onTextChange, ...rest }) => {
       )
     case 'pagebreak':
       return <PageBreakContent mode={mode} />
+    case 'image':
+      return (
+        <ImageContent
+          block={block}
+          mode={mode}
+          onCaptionChange={rest.onCaptionChange}
+          onImageFile={rest.onImageFile}
+          imageWork={rest.imageWork}
+        />
+      )
     default:
       // A block from a newer version is kept in the report as it is. The editor shows it, so it can be
       // found and removed; it doesn't print.

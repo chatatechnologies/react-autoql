@@ -55,6 +55,7 @@ export class EditorPagination extends React.Component {
       nextProps.views !== this.props.views ||
       nextProps.canRun !== this.props.canRun ||
       nextProps.canCapture !== this.props.canCapture ||
+      nextProps.enableApproval !== this.props.enableApproval ||
       !sameBrandFonts(nextProps.branding, this.props.branding) ||
       !deepEqual(nextProps.dataFormatting, this.props.dataFormatting)
     )
@@ -113,7 +114,8 @@ export class EditorPagination extends React.Component {
         ref={this.measurerRef}
         blocks={report.blocks}
         views={views}
-        geometry={getPageGeometry(report.page)}
+        // As the pages are laid out: an Image block's picture is as tall as the page leaves it room for.
+        geometry={getPageGeometry(report.page, { approval: this.props.enableApproval })}
         fontStyle={paperFontStyle(report.page, branding)}
         paperProps={{
           showInterpretation: report.page.showInterpretation,

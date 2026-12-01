@@ -25,6 +25,8 @@ import { formatPrintedDate } from '../run/reportRun'
 import { Divider, Field, Note, SectionLabel, Segmented, SelectField, Swatches, Toggle, useStableId } from './controls'
 import { AutoGrowTextarea } from './AutoGrowTextarea'
 import { FilterLockField } from './FilterLockField'
+import { ChooseImageButton } from './ImageControls'
+import { COVER_LINES, coverLineText, hasCoverLine, isCoverLineTyped } from '../model/cover'
 import { isMacKeyboard } from '../keyboard'
 
 const P = STRINGS.panel
@@ -612,6 +614,126 @@ const AnalysisProperties = ({ block, view, targets = [], onBlockChange, onAnalyz
   )
 }
 
+// An image's picture, small, with Replace… (or Choose…) and Remove. How reading a new one is going is said on the page,
+// where the image goes.
+const ImageField = ({ label, image, work, testId, onFile, onRemove }) => (
+  <>
+    <Field label={label}>
+      <div className={`${RB}-asset-row`}>
+        {image ? (
+          <img className={`${RB}-asset-thumb`} src={image.url} alt='' data-test={`${testId}-thumb`} />
+        ) : (
+          <span className={`${RB}-asset-none`}>{STRINGS.branding.none}</span>
+        )}
+        <span className={`${RB}-asset-actions`}>
+          <ChooseImageButton
+            label={image ? STRINGS.image.replace : STRINGS.image.choose}
+            ariaLabel={`${image ? STRINGS.image.replace : STRINGS.image.choose} ${label}`}
+            testId={`${testId}-choose`}
+            disabled={!!work?.reading}
+            onFile={onFile}
+          />
+          {image && onRemove ? (
+            <button
+              type='button'
+              className={`${RB}-button`}
+              aria-label={`${STRINGS.image.remove} ${label}`}
+              data-test={`${testId}-remove`}
+              onClick={onRemove}
+            >
+              {STRINGS.image.remove}
+            </button>
+          ) : null}
+        </span>
+      </div>
+    </Field>
+  </>
+)
+
+// An Image block (RW-391): its picture, then its width. Its caption is written on the page.
+const ImageProperties = ({ block, imageWork, onImageFile, onBlockChange }) => (
+  <>
+    <ImageField
+      label={BLOCK_INFO.image.label}
+      image={block.image}
+      work={imageWork}
+      testId='report-builder-panel-image'
+      onFile={(file) => onImageFile?.(block.id, file)}
+    />
+    <Note>{P.imageNote}</Note>
+    {block.image ? <Note>{P.captionNote}</Note> : null}
+    <Divider />
+    <SectionLabel>{P.block}</SectionLabel>
+    <WidthField block={block} onBlockChange={onBlockChange} />
+  </>
+)
+
+// A line on the cover, on or off: off takes it off the cover. It says where its words come from, and puts its default
+// back after it's been typed over.
+const CoverLine = ({ line, cover, defaults, onCoverPart }) => {
+  const on = hasCoverLine(cover, line)
+  const fallback = (defaults?.[line] || '').trim()
+  const typed = isCoverLineTyped(cover, line)
+  let note
+  if (typed) {
+    note = P.coverLineTyped
+  } else if (line === 'preparedFor') {
+    note = fallback ? P.preparedForDefault(fallback) : P.preparedForNone
+  } else {
+    note = fallback ? P.preparedByDefault(fallback) : P.preparedByNone
+  }
+  const label = line === 'preparedFor' ? STRINGS.cover.preparedFor : STRINGS.cover.preparedBy
+  return (
+    <>
+      <Toggle
+        label={label}
+        checked={on}
+        testId={`report-builder-cover-${line}-on`}
+        onChange={(checked) => onCoverPart(line, checked ? undefined : null)}
+      />
+      {on ? (
+        <>
+          <Note>{note}</Note>
+          {typed && fallback && coverLineText(cover, line, defaults) !== fallback ? (
+            <button
+              type='button'
+              className={`${RB}-button`}
+              data-block=''
+              data-test={`report-builder-cover-${line}-default`}
+              onClick={() => onCoverPart(line, undefined)}
+            >
+              {P.useDefault(fallback)}
+            </button>
+          ) : null}
+        </>
+      ) : null}
+    </>
+  )
+}
+
+// The cover, selected (RW-391): its image, and which lines it has. Its words are typed in on the page.
+const CoverProperties = ({ report, coverDefaults, coverImageWork, onCoverImageFile, onCoverPart }) => (
+  <>
+    <SectionLabel>{STRINGS.cover.label}</SectionLabel>
+    <ImageField
+      label={STRINGS.cover.imageLabel}
+      image={report.cover?.image}
+      work={coverImageWork}
+      testId='report-builder-panel-cover-image'
+      onFile={onCoverImageFile}
+      onRemove={() => onCoverPart('image', undefined)}
+    />
+    <Note>{P.coverImageNote}</Note>
+    <Divider />
+    <SectionLabel>{P.coverLines}</SectionLabel>
+    {COVER_LINES.map((line) => (
+      <CoverLine key={line} line={line} cover={report.cover} defaults={coverDefaults} onCoverPart={onCoverPart} />
+    ))}
+    <Divider />
+    <Note>{P.coverNote}</Note>
+  </>
+)
+
 const PANEL_OPEN_KEY = 'react-autoql-report-builder-panel-open'
 
 // Whether the panel was left open in this browser: open unless it was hidden with the toolbar's button.
@@ -654,7 +776,9 @@ const ReportFilterLock = ({ report, labels, authentication, loadSuggestions, onC
 export const PropertiesPanel = (props) => {
   const { report, block, view, onPageChange } = props
   let content
-  if (!block) {
+  if (props.coverSelected) {
+    content = <CoverProperties {...props} />
+  } else if (!block) {
     content = (
       <>
         {props.enableFilterLocks && props.onFilterLocksChange ? (
@@ -699,6 +823,7 @@ export const PropertiesPanel = (props) => {
         ) : null}
         {block.type === 'data' ? <DataProperties key={block.id} {...props} view={view} /> : null}
         {block.type === 'analysis' ? <AnalysisProperties key={block.id} {...props} view={view} /> : null}
+        {block.type === 'image' ? <ImageProperties {...props} /> : null}
         {block.type === 'pagebreak' ? <Note>{P.pageBreakNote}</Note> : null}
         {!info ? <Note>{P.unknownNote}</Note> : null}
       </>
@@ -710,7 +835,7 @@ export const PropertiesPanel = (props) => {
       id={props.id}
       className={`${RB}-panel`}
       style={props.width ? { width: `${props.width}px` } : undefined}
-      aria-label={block ? STRINGS.properties : P.pageSetup}
+      aria-label={props.coverSelected ? STRINGS.cover.label : block ? STRINGS.properties : P.pageSetup}
       data-test='report-builder-panel'
     >
       {content}

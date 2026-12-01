@@ -32,3 +32,21 @@ export const getPageGeometry = (page = {}, { approval = false } = {}) => {
     contentHeightPx: Math.round(contentHeightIn * PX_PER_IN),
   }
 }
+
+// The room an Image block leaves under its picture for a caption (RW-391): a picture is never taller than the page's
+// content less this, so it prints on one page with its caption.
+export const IMAGE_CAPTION_ROOM_IN = 0.6
+
+// The tallest an Image block's picture is drawn on paper of this geometry, as a CSS variable the paper sets
+// (ReportPaper.scss): the sheet, the measurer and the printed pages alike.
+export const imageMaxStyle = (geometry) => ({
+  '--react-autoql-report-builder-image-max': `${Math.max(
+    1,
+    Math.round((geometry.contentHeightIn - IMAGE_CAPTION_ROOM_IN) * 1000) / 1000,
+  )}in`,
+})
+
+// How tall the cover's content is: a page without a running header or footer, though with `approval` (RW-372) the
+// footer's room stays, where an approved report says who prepared it.
+export const coverContentHeightIn = (geometry, { approval = false } = {}) =>
+  geometry.contentHeightIn + geometry.headerIn + (approval && geometry.footerIn > 0 ? 0 : geometry.footerIn)

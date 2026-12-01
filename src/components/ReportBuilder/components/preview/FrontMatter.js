@@ -2,11 +2,17 @@ import React from 'react'
 import { RB } from '../../constants'
 import { STRINGS } from '../../strings'
 import { BrandMark, dataAgeText } from '../PageFurniture'
+import { CoverDetails } from '../Cover'
 
 // The cover has no running header or footer. The table of contents gets a page of its own after it. A report with a
-// filter lock says under its title what it's for.
+// filter lock says under its title what it's for. With `details` (the builder's enableCoverAndImages, or a report that
+// has a cover of its own), it's the cover RW-391 adds (components/Cover.js), with its hero image and its lines:
+// `cover` is the report's, and `defaults` what its lines say until they're typed over.
 
-export const CoverPage = ({ title, lock, branding, generated, dataAsOf, hasData }) => (
+export const CoverPage = ({ details = false, cover, defaults, ...rest }) =>
+  details ? <CoverDetails cover={cover} defaults={defaults} {...rest} /> : <PlainCover {...rest} />
+
+const PlainCover = ({ title, lock, branding, generated, dataAsOf, hasData }) => (
   <div className={`${RB}-cover`} data-brand-position={branding?.position || undefined}>
     <BrandMark branding={branding} size='large' />
     <div className={`${RB}-cover-middle`}>

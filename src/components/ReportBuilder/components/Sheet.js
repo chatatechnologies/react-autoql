@@ -3,6 +3,7 @@ import { BLOCK_INFO, RB } from '../constants'
 import { paperFontStyle } from '../model/branding'
 import { STRINGS } from '../strings'
 import { groupIntoRows } from '../layout/paginate'
+import { imageMaxStyle } from '../layout/pageGeometry'
 import { Icon } from './icons'
 import { boxStyleOf, PaperBlock } from './PaperBlock'
 import { getAnalysisBlocker } from '../model/analysis'
@@ -78,6 +79,9 @@ export const EditorBlock = React.memo(function EditorBlock({
   onPickTiles,
   onAnalyzeResult,
   onChartChange,
+  // An Image block's (RW-391): a caption written under it, and an image chosen or dropped for it.
+  onCaptionChange,
+  onImageFile,
   // The editor of this block's text while it has the caret (RichTextEditor), for the formatting bar on top.
   formattingEditor,
   onFormattingLeave,
@@ -103,7 +107,8 @@ export const EditorBlock = React.memo(function EditorBlock({
       style={boxStyleOf(block.style)}
       role='group'
       aria-label={label}
-      tabIndex={['data', 'analysis', 'pagebreak'].includes(block.type) ? 0 : undefined}
+      // An Image block takes the focus too, so an image can be pasted into it.
+      tabIndex={['data', 'analysis', 'pagebreak', 'image'].includes(block.type) ? 0 : undefined}
       onMouseDown={select}
       onFocus={select}
     >
@@ -126,13 +131,19 @@ export const EditorBlock = React.memo(function EditorBlock({
         onAsk={(query) => onAsk(block.id, query)}
         onPickTiles={onPickTiles ? () => onPickTiles(block.id) : undefined}
         onChartChange={onChartChange ? (patch) => onChartChange(block.id, patch) : undefined}
+        onCaptionChange={onCaptionChange ? (caption) => onCaptionChange(block.id, caption) : undefined}
+        onImageFile={onImageFile ? (file) => onImageFile(block.id, file) : undefined}
         {...paperProps}
       />
     </div>
   )
 })
 
-const frontMatterNote = (page) => {
+// With the cover drawn as the editor's first page (`coverShown`, RW-391), only the contents are left to say.
+const frontMatterNote = (page, coverShown = false) => {
+  if (coverShown) {
+    return page.tableOfContents ? STRINGS.frontMatter.tocAfterCover : null
+  }
   if (page.coverPage && page.tableOfContents) {
     return STRINGS.frontMatter.both
   }
@@ -311,11 +322,15 @@ export class Sheet extends React.Component {
       lockLabel,
       onPreview,
       onFrontMatterSettings,
+      onCaptionChange,
+      onImageFile,
+      imageWork,
+      coverShown,
     } = this.props
     const { fills, plates } = this.state
     const { page, blocks } = report
     const fontStyle = paperFontStyle(page, branding)
-    const note = frontMatterNote(page)
+    const note = frontMatterNote(page, coverShown)
     const rows = groupIntoRows(blocks)
     const lastIndex = blocks.length - 1
     const paged = !!startPages && rows.length > 0
@@ -361,7 +376,12 @@ export class Sheet extends React.Component {
         data-paged={paged || undefined}
         data-plated={plated || undefined}
         // Its true width in either orientation; the builder's zoom (ZoomFrame) fits it to the canvas.
-        style={{ width: `${geometry.widthIn}in`, padding: `${geometry.marginIn}in`, ...fontStyle }}
+        style={{
+          width: `${geometry.widthIn}in`,
+          padding: `${geometry.marginIn}in`,
+          ...imageMaxStyle(geometry),
+          ...fontStyle,
+        }}
       >
         {plated
           ? plates.map((plate, index) => (
@@ -457,6 +477,9 @@ export class Sheet extends React.Component {
                           pending={pending?.[block.id]}
                           formattingEditor={richEditor && block.id === richBlockId ? richEditor : null}
                           onFormattingLeave={onFormattingLeave}
+                          onCaptionChange={onCaptionChange}
+                          onImageFile={onImageFile}
+                          imageWork={imageWork?.[block.id]}
                         />
                       )
                     })}

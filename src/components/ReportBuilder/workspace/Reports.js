@@ -357,6 +357,11 @@ export class ReportsWithoutTheme extends React.Component {
     // reports started from them, start as drafts. Off by default.
     enableApproval: PropTypes.bool,
     approverName: PropTypes.string,
+    // Images, and a cover edited on its page (RW-391; see ReportBuilder's enableCoverAndImages), in every report and
+    // template. userName is the signed-in user's name, who a cover says prepared a report until it's typed over. Off by
+    // default.
+    enableCoverAndImages: PropTypes.bool,
+    userName: PropTypes.string,
     // With enableFilterLocks: the most reports one batch from a template may make (a report for each household, RW-371),
     // so it can differ by role; null for no limit. 50 by default. And told when a batch starts (true) and once it's
     // over (false), to ask before leaving while one runs: stopBatch() and isBatchRunning() go with it.
@@ -398,6 +403,8 @@ export class ReportsWithoutTheme extends React.Component {
     filterLockLabels: undefined,
     enableApproval: false,
     approverName: undefined,
+    enableCoverAndImages: false,
+    userName: undefined,
     batchLimit: undefined,
     onBatchRunningChange: undefined,
     branding: undefined,
@@ -2299,6 +2306,8 @@ export class ReportsWithoutTheme extends React.Component {
     enableFilterLocks: this.props.enableFilterLocks,
     loadFilterLockSuggestions: this.props.loadFilterLockSuggestions,
     filterLockLabels: this.props.filterLockLabels,
+    enableCoverAndImages: this.props.enableCoverAndImages,
+    userName: this.props.userName,
     fontStylesheetUrl: this.props.fontStylesheetUrl,
     getAuthenticationForProject: this.props.getAuthenticationForProject,
     onRunComplete: this.props.onRunComplete,
@@ -2466,6 +2475,8 @@ export class ReportsWithoutTheme extends React.Component {
             previewProps={{
               branding: this.props.branding,
               enableBranding: this.props.enableBranding,
+              enableCoverAndImages: this.props.enableCoverAndImages,
+              userName: this.props.userName,
               fontStylesheetUrl: this.props.fontStylesheetUrl,
             }}
           />

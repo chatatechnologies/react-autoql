@@ -10,8 +10,9 @@ import SAMPLE from './fixtures/report-schema-1.json'
 // and the contract AutoQL's report service tests against (its template stripper and its data fills). It has every
 // block type: a dashboard tile and a Query-view answer kept with "Add to Report…", a question asked in the report,
 // and an analysis written about the tile. It's also for one household: the filter lock every question in it is asked
-// with (RW-351, added as an optional field). If one of these tests fails, the stored shape changed: that takes a new
-// schema version, and the report service has to hear about it.
+// with (RW-351, added as an optional field). Its cover and its Image block (RW-391, the cover added as an optional
+// field) are what a template keeps of them (RW-392); their images are a stand-in pixel. If one of these tests fails,
+// the stored shape changed: that takes a new schema version, and the report service has to hear about it.
 
 const dataBlocks = SAMPLE.blocks.filter((block) => block.type === 'data')
 const blockById = (id) => SAMPLE.blocks.find((block) => block.id === id)
@@ -39,8 +40,20 @@ describe('report schema 1', () => {
       ].sort(),
     )
     expect(new Set(SAMPLE.blocks.map((block) => block.type))).toStrictEqual(
-      new Set(['heading', 'text', 'data', 'analysis', 'pagebreak']),
+      new Set(['heading', 'text', 'data', 'analysis', 'image', 'pagebreak']),
     )
+  })
+
+  it('keeps a cover and an Image block as a template keeps them (RW-391, RW-392)', () => {
+    expect(keysOf(SAMPLE.cover)).toStrictEqual(['disclosure', 'image', 'preparedBy', 'text'])
+    expect(keysOf(SAMPLE.cover.image)).toStrictEqual(['height', 'url', 'width'])
+    const image = SAMPLE.blocks.find((block) => block.type === 'image')
+    expect(keysOf(image)).toStrictEqual(['caption', 'id', 'image', 'type', 'width'])
+    expect(keysOf(image.image)).toStrictEqual(['height', 'url', 'width'])
+    ;[SAMPLE.cover.image, image.image].forEach(({ url, width, height }) => {
+      expect(url).toMatch(/^data:image\/png;base64,[A-Za-z0-9+/]+=*$/)
+      expect(Number.isInteger(width) && Number.isInteger(height)).toBe(true)
+    })
   })
 
   it('keeps its filter lock as the query API takes it', () => {
