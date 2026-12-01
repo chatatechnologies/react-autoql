@@ -1,20 +1,104 @@
 import React, { useEffect, useRef, useState, useCallback, forwardRef, useMemo } from 'react'
 import PropTypes from 'prop-types'
-import { select } from 'd3-selection'
+import { v4 as uuid } from 'uuid'
+import { select, selectAll } from 'd3-selection'
+import 'd3-transition'
 import { drag } from 'd3-drag'
 import { forceSimulation, forceLink, forceManyBody, forceCenter, forceCollide } from 'd3-force'
-import { zoom, zoomIdentity } from 'd3-zoom'
-import { findNetworkColumns, formatElement, getAutoQLConfig } from 'autoql-fe-utils'
+import { zoom, zoomIdentity, zoomTransform } from 'd3-zoom'
+import {
+  findNetworkColumns,
+  formatElement,
+  getAutoQLConfig,
+  getChartColorVars,
+  getDataFormatting,
+  getThemeValue,
+} from 'autoql-fe-utils'
 import { chartDefaultProps, chartPropTypes } from '../chartPropHelpers'
 import { Tooltip } from '../../Tooltip'
 import ColumnSelector from './ColumnSelector'
 import NodeFilterButton from './NodeFilterButton'
 import RecenterButton from './RecenterButton'
+import {
+  REPLAY_FADE_DURATION,
+  REPLAY_FADED_NODE_OPACITY,
+  REPLAY_FADED_OPACITY,
+  aggregateNetworkRows,
+  getFrameTotals,
+  getLinkEndId,
+  getLinkKey,
+  getPeriodRows,
+  getReplayDots,
+  resolveNetworkColumns,
+} from './networkReplay'
+import {
+  useTimeAnimation,
+  TimeAnimationControl,
+  TimeAnimationTimeline,
+  getTimelineLayout,
+  TIMELINE_GAP,
+} from '../TimeAnimation'
 
 import './ChataNetworkGraph.scss'
 
 /** Persisted in `networkColumnConfig.weightColumnIndex` to weight edges by row count (not a column value). */
 export const NETWORK_WEIGHT_COUNT_SENTINEL = -1
+
+// The right-side buttons: the play control goes under the amount button
+const BUTTON_SIZE = 30
+const BUTTON_RIGHT_OFFSET = 37
+const PLAY_BUTTON_Y = 185
+// A beam of light runs along each link in the period: its core's width on screen, thinnest to widest by the
+// link's weight in the period; its halo's and glowing head's size against the core; how much of the link its
+// tail covers, up to a length on screen; and how quickly it fades in as it leaves and out as it arrives
+const BEAM_MIN_WIDTH = 1.5
+const BEAM_MAX_WIDTH = 3.5
+const BEAM_HALO_SCALE = 3.5
+const BEAM_HEAD_SCALE = 2.5
+const BEAM_TAIL_RATIO = 0.45
+const BEAM_MAX_TAIL = 90
+const BEAM_FADE = 8
+// Under the timeline the graph fades out over this much height, from clear to nearly the chart's background,
+// and the fade runs a pixel past the bottom of the graph, so no sliver of graph shows along the bottom edge
+// where it falls between pixels
+const TIMELINE_SCRIM_FADE = 24
+const TIMELINE_SCRIM_BLEED = 1
+const TIMELINE_SCRIM_STOPS = [
+  { offset: '0%', opacity: 0 },
+  { offset: '40%', opacity: 0.85 },
+  { offset: '100%', opacity: 0.95 },
+]
+
+const escapeHtml = (value = '') =>
+  `${value}`.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+
+// The box around every node. A loop, not Math.min(...): spreading tens of thousands of values goes past
+// Safari's argument limit, and it's one pass instead of four.
+const getNodeBounds = (nodes) => {
+  const bounds = { xMin: Infinity, xMax: -Infinity, yMin: Infinity, yMax: -Infinity }
+  nodes.forEach((d) => {
+    bounds.xMin = Math.min(bounds.xMin, d.x)
+    bounds.xMax = Math.max(bounds.xMax, d.x)
+    bounds.yMin = Math.min(bounds.yMin, d.y)
+    bounds.yMax = Math.max(bounds.yMax, d.y)
+  })
+  return bounds
+}
+
+// A point part way along a link, from the edge of its source node to the edge of its target node
+const getPointAlongLink = (link, progress) => {
+  const { source, target } = link
+  const dx = target.x - source.x
+  const dy = target.y - source.y
+  const distance = Math.sqrt(dx * dx + dy * dy)
+  if (!distance) {
+    return { x: source.x, y: source.y }
+  }
+  const startRatio = (source.originalRadius || 0) / distance
+  const endRatio = 1 - (target.originalRadius || 0) / distance
+  const ratio = startRatio + (endRatio - startRatio) * progress
+  return { x: source.x + dx * ratio, y: source.y + dy * ratio }
+}
 
 const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
   const chartRef = useRef()
@@ -69,6 +153,12 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
 
   const nodeSelectionRef = useRef(null)
   const linkSelectionRef = useRef(null)
+  // Playing over time: the dots' layer, the period they're for and how far along they are, their animation
+  // frame, and the styling for the period being shown (called again when the graph is rebuilt)
+  const dotsLayerRef = useRef(null)
+  const dotsRef = useRef({ key: null, progress: 0 })
+  const dotsAnimationRef = useRef(null)
+  const applyReplayRef = useRef(null)
 
   // Sync with persisted config when it changes from props
   useEffect(() => {
@@ -142,6 +232,70 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
     [props.onNetworkColumnChange, selectedSourceColumnIndex, selectedTargetColumnIndex],
   )
 
+  // Playing over time. The graph is laid out once from all of the data; each period only restyles it.
+  const formattingConfig = useMemo(
+    () => getDataFormatting(props.dataFormatting || getAutoQLConfig(props.autoQLConfig)?.dataFormatting),
+    [props.dataFormatting, props.autoQLConfig],
+  )
+  const networkColumns = useMemo(
+    () =>
+      resolveNetworkColumns(props.columns || [], {
+        sourceColumnIndex: selectedSourceColumnIndex,
+        targetColumnIndex: selectedTargetColumnIndex,
+        weightColumnIndex: selectedWeightColumnIndex,
+        countAsWeight: selectedWeightColumnIndex === NETWORK_WEIGHT_COUNT_SENTINEL,
+      }),
+    [props.columns, selectedSourceColumnIndex, selectedTargetColumnIndex, selectedWeightColumnIndex],
+  )
+  // The columns drawn as nodes and as the weight aren't offered as the time to play over
+  const animation = useTimeAnimation({
+    data: props.data,
+    columns: props.columns,
+    initialChartControls: props.initialChartControls,
+    onChartControlsChange: props.onChartControlsChange,
+    excludedColumnIndices: [
+      networkColumns.sourceColumnIndex,
+      networkColumns.targetColumnIndex,
+      networkColumns.weightColumnIndex,
+    ].filter((index) => index >= 0),
+    dataFormatting: formattingConfig,
+    includeNumberColumns: true,
+  })
+  const cumulative = animation.settings.cumulative
+
+  // What the period being shown holds: for a running total, everything up to it (drawn in full); and what's
+  // new in it (the dots)
+  const replay = useMemo(() => {
+    const frame = animation.isActive ? animation.frames[animation.frameIndex] : undefined
+    if (!frame) {
+      return null
+    }
+    const shown = aggregateNetworkRows(frame.rows, networkColumns)
+    return {
+      key: `${frame.key}|${cumulative}`,
+      title: cumulative ? `Through ${frame.label}` : frame.label,
+      shown,
+      period: cumulative
+        ? aggregateNetworkRows(getPeriodRows(animation.frames, animation.frameIndex, true), networkColumns)
+        : shown,
+    }
+  }, [animation.isActive, animation.frames, animation.frameIndex, cumulative, networkColumns])
+
+  // d3's handlers are made when the graph is built, so they read the animation from here rather than the
+  // graph being rebuilt every period
+  const animationRef = useRef(animation)
+  animationRef.current = animation
+
+  // While a period is shown, a drilldown is limited to it: the period's filter, null when nothing is being
+  // played, or false when the period can't be filtered on (eg. a running total over a number column)
+  const getPeriodFilter = () => {
+    const current = animationRef.current
+    if (!current?.currentFrame) {
+      return null
+    }
+    return current.getDrilldown()?.filter ?? false
+  }
+
   // Suppress ResizeObserver loop errors (harmless warnings)
   useEffect(() => {
     const handleError = (e) => {
@@ -160,21 +314,23 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
     }
   }, [])
 
+  // Where the timeline is while playing over time, for fitting the graph around it
+  const timelineLayoutRef = useRef(null)
+
   // Recenter function to fit all nodes in view
   const recenter = useCallback(() => {
     if (!nodes.length || !chartRef.current) return
 
     const { innerHeight, innerWidth, deltaX, deltaY } = props
+    // While playing over time, Fit to screen fits the graph in the room above the timeline. Only the button
+    // moves the graph: playing never does.
+    const timeline = timelineLayoutRef.current
     const chartWidth = innerWidth || props.width
-    const chartHeight = innerHeight || props.height
+    const fullHeight = innerHeight || props.height
+    const chartHeight = timeline?.placement ? Math.max(0, fullHeight - timeline.height - TIMELINE_GAP) : fullHeight
 
     // Calculate bounds of all nodes
-    const bounds = {
-      xMin: Math.min(...nodes.map((d) => d.x)),
-      xMax: Math.max(...nodes.map((d) => d.x)),
-      yMin: Math.min(...nodes.map((d) => d.y)),
-      yMax: Math.max(...nodes.map((d) => d.y)),
-    }
+    const bounds = getNodeBounds(nodes)
 
     const nodeSpread = Math.max(bounds.xMax - bounds.xMin, bounds.yMax - bounds.yMin)
 
@@ -579,8 +735,17 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
         return
       }
 
+      const periodFilter = getPeriodFilter()
+      if (periodFilter === false) {
+        return
+      }
+
       // Special case: node is both sender and receiver - use OR filter
       if (nodeData.isSender && nodeData.isReceiver) {
+        // The OR filter runs on the rows already loaded, so it can't be limited to a period as well
+        if (periodFilter) {
+          return
+        }
         // Create two rows: one for source column, one for target column
         const sourceRow = new Array(props.columns.length).fill(null)
         sourceRow[sourceColumnIndex] = rawNodeValue
@@ -617,6 +782,18 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       // No formatting, no trimming - use the exact value from the original data
       const row = new Array(props.columns.length).fill(null)
       row[stringColumnIndex] = rawNodeValue
+
+      // While a period is shown, filter on the node and the period together
+      if (periodFilter) {
+        props.onChartClick({
+          stringColumnIndices: [stringColumnIndex],
+          rows: [row],
+          columns: props.columns,
+          extraFilters: [periodFilter],
+          activeKey: `node-${nodeData.id}`,
+        })
+        return
+      }
 
       // Use standard onChartClick pattern
       props.onChartClick({
@@ -688,6 +865,11 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
         return
       }
 
+      const periodFilter = getPeriodFilter()
+      if (periodFilter === false) {
+        return
+      }
+
       // Create rows with the exact raw values at the correct column indices
       // No formatting, no trimming - use the exact values from the original data
       const sourceRowForFilter = new Array(props.columns.length).fill(null)
@@ -700,6 +882,8 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
         stringColumnIndices: [sourceColumnIndex, targetColumnIndex],
         rows: [sourceRowForFilter, targetRowForFilter],
         columns: props.columns,
+        // While a period is shown, the drilldown is limited to it
+        extraFilters: periodFilter ? [periodFilter] : undefined,
         activeKey: `link-${sourceValue}-${targetValue}`,
       })
     },
@@ -1000,6 +1184,33 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       let currentTransform = { x: deltaX || 0, y: deltaY || 0, k: 1.0 } // Track current transform for smooth interpolation
       const zoomBehavior = zoom()
 
+      // Ensure nodes have minimum visual size of 1px radius, and links a minimum visual stroke width of 0.5px:
+      // visual size = actual size * zoomScale, so below the minimum the actual size is minimum / zoomScale
+      const minVisualRadius = 1.0
+      const minVisualStrokeWidth = 0.5
+      // Below this zoom some node or link would be too small to see (worked out once the nodes are sized)
+      let minSizeScale = Infinity
+      // The zoom the nodes and links were last sized for, and the frame that will size them next
+      let sizedScale = 1
+      let sizeFrame = null
+      const sizeForZoom = (zoomScale) => {
+        sizedScale = zoomScale
+        if (nodeSelectionRef.current) {
+          nodeSelectionRef.current.attr('r', (d) => {
+            const originalRadius = d.originalRadius || getNodeRadius(d)
+            return originalRadius * zoomScale < minVisualRadius ? minVisualRadius / zoomScale : originalRadius
+          })
+        }
+        if (linkSelectionRef.current) {
+          linkSelectionRef.current.style('stroke-width', (d) => {
+            const originalStrokeWidth = d.originalStrokeWidth || 1
+            return originalStrokeWidth * zoomScale < minVisualStrokeWidth
+              ? `${minVisualStrokeWidth / zoomScale}px`
+              : `${originalStrokeWidth}px`
+          })
+        }
+      }
+
       // Store zoom behavior reference for recenter function
       zoomBehaviorRef.current = zoomBehavior
         .scaleExtent([0.001, 32]) // Allow zooming out/in much further to see all networks
@@ -1030,45 +1241,13 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
           // Simply apply the D3 zoom transform directly
           container.attr('transform', event.transform)
 
-          // Ensure nodes have minimum visual size of 1px radius
-          // Visual radius = actualRadius * zoomScale
-          // If visualRadius < 1, we need actualRadius >= 1 / zoomScale
-          const minVisualRadius = 1.0 // 1px radius
+          // Nodes and links only need resizing when zoomed out far enough to be too small to see, or on the way
+          // back from that, and then at most once a frame. Restyling every element on every pan and zoom step
+          // is what made large graphs hard to move around. (The hover layer keeps its width on screen by itself.)
           const zoomScale = event.transform.k
-          if (nodeSelectionRef.current) {
-            nodeSelectionRef.current.attr('r', (d) => {
-              const originalRadius = d.originalRadius || getNodeRadius(d)
-              const visualRadius = originalRadius * zoomScale
-              // If visual size would be less than minimum, increase actual radius
-              if (visualRadius < minVisualRadius) {
-                return minVisualRadius / zoomScale
-              }
-              return originalRadius
-            })
-          }
-
-          // Ensure links have minimum visual stroke width of 0.5px
-          // Visual stroke width = actualStrokeWidth * zoomScale
-          // If visualStrokeWidth < 0.5, we need actualStrokeWidth >= 0.5 / zoomScale
-          const minVisualStrokeWidth = 0.5 // 0.5px stroke width
-          if (linkSelectionRef.current) {
-            linkSelectionRef.current.style('stroke-width', (d) => {
-              const originalStrokeWidth = d.originalStrokeWidth || 1
-              const visualStrokeWidth = originalStrokeWidth * zoomScale
-              // If visual size would be less than minimum, increase actual stroke width
-              if (visualStrokeWidth < minVisualStrokeWidth) {
-                return `${minVisualStrokeWidth / zoomScale}px`
-              }
-              return `${originalStrokeWidth}px`
-            })
-          }
-
-          // Keep hover layer stroke width constant at 8 pixels regardless of zoom
-          // Actual stroke width = desired visual width / zoom scale
-          const hoverLayerVisualWidth = 8 // Always 8 pixels on screen
-          const svg = select(chartRef.current)
-          if (svg) {
-            svg.selectAll('line.hover-layer').style('stroke-width', `${hoverLayerVisualWidth / zoomScale}px`)
+          if (zoomScale < minSizeScale || sizedScale < minSizeScale) {
+            cancelAnimationFrame(sizeFrame)
+            sizeFrame = requestAnimationFrame(() => sizeForZoom(zoomScale))
           }
         })
 
@@ -1127,7 +1306,7 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       })
 
       // Create invisible hover layer for easier hovering when zoomed out
-      linkGroup
+      const hoverLinkSelection = linkGroup
         .selectAll('line.hover-layer')
         .data(links)
         .enter()
@@ -1135,12 +1314,17 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
         .attr('class', (d) => `link hover-layer ${d.edge_type}`)
         .style('stroke', 'transparent')
         .style('stroke-width', '8') // Thicker invisible stroke for easier hovering
+        // 8px on screen at any zoom, without restyling every link as the zoom changes
+        .attr('vector-effect', 'non-scaling-stroke')
         .style('pointer-events', 'all')
         .style('cursor', 'pointer')
         .style('outline', 'none')
         .attr('data-tooltip-id', props.chartTooltipID)
         .attr('data-tooltip-float', true)
-        .attr('data-tooltip-html', generateLinkTooltipHTML)
+        .on('pointerenter.tooltip', function (event, d) {
+          writeTooltip(this, 'link', d)
+        })
+        .on('pointerleave.tooltip', clearHoveredTooltip)
         .on('click', function (event, d) {
           // Check if the click target is actually a node (nodes should take priority)
           const target = event.target
@@ -1167,12 +1351,23 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
 
       linkSelectionRef.current = linkSelection
 
+      // The dots that run along links while playing over time, over the links and under the nodes
+      dotsLayerRef.current = container.append('g').attr('class', 'network-replay-dots')
+
       // Create nodes
       const nodeGroup = container.append('g').attr('class', 'nodes')
 
       // Store original radius in node data
       nodes.forEach((d) => {
         d.originalRadius = getNodeRadius(d)
+      })
+      // A loop, not Math.min(...): see getNodeBounds
+      minSizeScale = 0
+      nodes.forEach((d) => {
+        minSizeScale = Math.max(minSizeScale, minVisualRadius / d.originalRadius)
+      })
+      links.forEach((d) => {
+        minSizeScale = Math.max(minSizeScale, minVisualStrokeWidth / (d.originalStrokeWidth || 1))
       })
 
       const nodeSelection = nodeGroup
@@ -1196,7 +1391,10 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
         .style('outline', 'none')
         .style('pointer-events', 'all')
         .attr('data-tooltip-id', props.chartTooltipID)
-        .attr('data-tooltip-html', generateNodeTooltipHTML)
+        .on('pointerenter.tooltip', function (event, d) {
+          writeTooltip(this, 'node', d)
+        })
+        .on('pointerleave.tooltip', clearHoveredTooltip)
         .on('click', function (event, d) {
           // Stop propagation to prevent link clicks from firing
           event.stopPropagation()
@@ -1228,6 +1426,9 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
 
       // Set initial visibility based on filters
       updateVisibility()
+
+      // A graph rebuilt while a period is shown keeps showing it
+      applyReplayRef.current?.()
 
       // Add background rectangle for panning (after positioning is set)
       const background = svg
@@ -1287,44 +1488,18 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
           }
         }
 
-        // Update hover layer (invisible, thicker for easier hovering)
-        linkGroup
-          .selectAll('line.hover-layer')
-          .attr('x1', (d) => {
-            const coords = getLinkCoords(d)
-            return coords.x1
-          })
-          .attr('y1', (d) => {
-            const coords = getLinkCoords(d)
-            return coords.y1
-          })
-          .attr('x2', (d) => {
-            const coords = getLinkCoords(d)
-            return coords.x2
-          })
-          .attr('y2', (d) => {
-            const coords = getLinkCoords(d)
-            return coords.y2
-          })
-
-        // Update visible links
-        linkSelectionRef.current
-          .attr('x1', (d) => {
-            const coords = getLinkCoords(d)
-            return coords.x1
-          })
-          .attr('y1', (d) => {
-            const coords = getLinkCoords(d)
-            return coords.y1
-          })
-          .attr('x2', (d) => {
-            const coords = getLinkCoords(d)
-            return coords.x2
-          })
-          .attr('y2', (d) => {
-            const coords = getLinkCoords(d)
-            return coords.y2
-          })
+        // Each link's ends, worked out once a step for both of its lines (the hover layer and the visible link)
+        links.forEach((d) => {
+          d.coords = getLinkCoords(d)
+        })
+        const setLinkEnds = (selection) =>
+          selection
+            .attr('x1', (d) => d.coords.x1)
+            .attr('y1', (d) => d.coords.y1)
+            .attr('x2', (d) => d.coords.x2)
+            .attr('y2', (d) => d.coords.y2)
+        setLinkEnds(hoverLinkSelection)
+        setLinkEnds(linkSelectionRef.current)
 
         if (!nodeSelectionRef.current) return
         nodeSelectionRef.current.attr('cx', (d) => d.x).attr('cy', (d) => d.y)
@@ -1332,12 +1507,7 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
         // Dynamic zooming during initial simulation to keep everything in view
         if (window.initialZooming && !window.userInteracting && simulation.alpha() > 0.1) {
           // Calculate bounds of all nodes
-          const bounds = {
-            xMin: Math.min(...nodes.map((d) => d.x)),
-            xMax: Math.max(...nodes.map((d) => d.x)),
-            yMin: Math.min(...nodes.map((d) => d.y)),
-            yMax: Math.max(...nodes.map((d) => d.y)),
-          }
+          const bounds = getNodeBounds(nodes)
 
           const nodeSpread = Math.max(bounds.xMax - bounds.xMin, bounds.yMax - bounds.yMin)
 
@@ -1432,8 +1602,6 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
     updateVisibility,
     handleLinkClick,
     handleNodeClick,
-    generateNodeTooltipHTML,
-    generateLinkTooltipHTML,
   ])
 
   // Destroy visualization
@@ -1489,9 +1657,14 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
   useEffect(() => {
     if (nodes.length > 0 && links.length > 0) {
       // Scale radius by total weight in + out (row count in count-weight mode)
-      const amounts = nodes.map((n) => (n.amountSent || 0) + (n.amountReceived || 0))
-      const minAmount = Math.min(...amounts)
-      const maxAmount = Math.max(...amounts)
+      // A loop, not Math.min(...): see getNodeBounds
+      let minAmount = Infinity
+      let maxAmount = -Infinity
+      nodes.forEach((n) => {
+        const amount = (n.amountSent || 0) + (n.amountReceived || 0)
+        minAmount = Math.min(minAmount, amount)
+        maxAmount = Math.max(maxAmount, amount)
+      })
 
       // Avoid divide-by-zero; define a reasonable visual range
       const minRadius = 6
@@ -1525,6 +1698,313 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       updateVisibility()
     }
   }, [showSenders, showReceivers, showBoth, updateVisibility])
+
+  // Tooltips are written when the pointer reaches a node or link, not for every one up front, which is a lot
+  // of HTML for a large graph. While a period is shown, they give the period's numbers.
+  const getShownLink = (d) => replay?.shown.links.get(getLinkKey(getLinkEndId(d.source), getLinkEndId(d.target)))
+  const getPeriodTitle = () => (replay ? `<strong>${escapeHtml(replay.title)}</strong><br/><br/>` : '')
+  const getTooltipHTML = (kind, d) => {
+    if (kind === 'link') {
+      if (!replay) {
+        return generateLinkTooltipHTML(d)
+      }
+      const stats = getShownLink(d)
+      return `${getPeriodTitle()}${generateLinkTooltipHTML({
+        ...d,
+        weight: stats?.weight ?? 0,
+        count: stats?.count ?? 0,
+      })}`
+    }
+    if (!replay) {
+      return generateNodeTooltipHTML(d)
+    }
+    const stats = replay.shown.nodes.get(d.id)
+    return `${getPeriodTitle()}${generateNodeTooltipHTML({
+      ...d,
+      amountSent: stats?.amountSent ?? 0,
+      amountReceived: stats?.amountReceived ?? 0,
+      totalTransfers: stats?.totalTransfers ?? 0,
+      connections: stats?.neighbors.size ?? 0,
+    })}`
+  }
+  // d3's handlers are made when the graph is built, so they reach the current tooltips through a ref. The
+  // node or link under the pointer is kept so its tooltip can change with the period while it's showing.
+  const getTooltipHTMLRef = useRef(getTooltipHTML)
+  getTooltipHTMLRef.current = getTooltipHTML
+  const hoveredRef = useRef(null)
+  const writeTooltip = (element, kind, d) => {
+    hoveredRef.current = { element, kind, d }
+    element.setAttribute('data-tooltip-html', getTooltipHTMLRef.current(kind, d))
+  }
+  const clearHoveredTooltip = () => {
+    hoveredRef.current = null
+  }
+
+  // Fades the links and nodes with nothing in the period being shown. Restyles the graph in place: it's never
+  // rebuilt for a period. Opacity is set as an attribute so the exported PNG shows the period too.
+  const applyReplay = () => {
+    const svgElement = chartRef.current
+    if (!svgElement || !nodeSelectionRef.current) {
+      return
+    }
+    const shown = replay?.shown
+
+    // Fades in and out smoothly, done before the next period comes in. Read from the ref, since a graph
+    // rebuilt during playback calls this from the build.
+    const current = animationRef.current
+    const fadeDuration = current?.reducedMotion ? 0 : Math.min(REPLAY_FADE_DURATION, (current?.frameInterval ?? 0) / 2)
+    // Only what changes is faded: in a large graph most links and nodes stay as they were from one period to
+    // the next. Each element keeps the opacity it was last faded to.
+    const fadeTo = (selection, getOpacity) => {
+      const changed = []
+      selection.each(function (d) {
+        const opacity = getOpacity(d)
+        const from = this.replayOpacity ?? 1
+        if (opacity !== from) {
+          // Start from an opacity to fade from: with no attribute there's nothing to fade from, and it jumps
+          if (!this.hasAttribute('opacity')) {
+            this.setAttribute('opacity', from)
+          }
+          this.replayOpacity = opacity
+          changed.push(this)
+        }
+      })
+      selectAll(changed)
+        .interrupt('replay-fade')
+        .transition('replay-fade')
+        .duration(fadeDuration)
+        .attr('opacity', (d) => getOpacity(d))
+    }
+
+    fadeTo(nodeSelectionRef.current, (d) => (!shown || shown.nodes.has(d.id) ? 1 : REPLAY_FADED_NODE_OPACITY))
+    fadeTo(select(svgElement).selectAll('line.visible-link'), (d) =>
+      !shown || getShownLink(d) ? 1 : REPLAY_FADED_OPACITY,
+    )
+
+    // The tooltip showing now changes with the period
+    const hovered = hoveredRef.current
+    if (hovered && chartRef.current?.contains(hovered.element)) {
+      writeTooltip(hovered.element, hovered.kind, hovered.d)
+    }
+  }
+  applyReplayRef.current = applyReplay
+
+  useEffect(() => {
+    applyReplay()
+  }, [replay])
+
+  // Draws each beam part way along its link, the same size on screen at any zoom. Its head comes out of the
+  // source node and runs to the target, its tail following, then the tail drains into the target.
+  const drawBeams = (layer, progress) => {
+    const zoomScale = (chartRef.current && zoomTransform(chartRef.current).k) || 1
+    const fade = Math.max(0, Math.min(1, progress * BEAM_FADE, (1 - progress) * BEAM_FADE))
+    layer.selectAll('g.network-replay-beam').each(function (beam) {
+      const start = getPointAlongLink(beam.link, 0)
+      const end = getPointAlongLink(beam.link, 1)
+      const length = Math.hypot(end.x - start.x, end.y - start.y)
+      const tailRatio = length ? Math.min(BEAM_TAIL_RATIO, BEAM_MAX_TAIL / zoomScale / length) : 0
+      const travelled = progress * (1 + tailRatio)
+      const head = getPointAlongLink(beam.link, Math.min(1, travelled))
+      const tail = getPointAlongLink(beam.link, Math.min(1, Math.max(0, travelled - tailRatio)))
+      const width = beam.width / zoomScale
+
+      // The gradient runs from the tail (clear) to the head (white), wherever they are now
+      layer.select(`#${beam.gradientId}`).attr('x1', tail.x).attr('y1', tail.y).attr('x2', head.x).attr('y2', head.y)
+      const group = select(this)
+      group.selectAll('line').attr('x1', tail.x).attr('y1', tail.y).attr('x2', head.x).attr('y2', head.y)
+      group
+        .select('.network-replay-beam-halo')
+        .attr('stroke-width', width * BEAM_HALO_SCALE)
+        .attr('stroke-opacity', fade)
+      group.select('.network-replay-beam-core').attr('stroke-width', width).attr('stroke-opacity', fade)
+      group
+        .select('.network-replay-beam-head')
+        .attr('cx', head.x)
+        .attr('cy', head.y)
+        .attr('r', width * BEAM_HEAD_SCALE)
+        .attr('fill-opacity', fade)
+    })
+  }
+
+  // Gradient ids are unique to this chart, since a dashboard can show several
+  const beamIdRef = useRef(`network-replay-beam-${uuid()}`)
+
+  // While playing, a beam of light runs along each of the period's busiest links over the period's time,
+  // following the nodes if they're still settling or being dragged. A pause holds the beams where they are;
+  // another period, closing the timeline, or reduced motion takes them off.
+  useEffect(() => {
+    cancelAnimationFrame(dotsAnimationRef.current)
+    // A layer from a graph that's since been rebuilt has been removed from the chart
+    const layer = dotsLayerRef.current
+    if (!layer || !chartRef.current?.contains(layer.node())) {
+      return
+    }
+
+    if (!replay || animation.reducedMotion || dotsRef.current.key !== replay.key) {
+      layer.selectAll('*').remove()
+      dotsRef.current = { key: null, progress: 0 }
+      if (!replay || animation.reducedMotion || !animation.isPlaying) {
+        return
+      }
+
+      const linksByKey = new Map(
+        links.map((link) => [getLinkKey(getLinkEndId(link.source), getLinkEndId(link.target)), link]),
+      )
+      const dots = getReplayDots(replay.period).filter((dot) => linksByKey.has(dot.key))
+      const largestWeight = Math.abs(dots[0]?.weight) || 1
+      const beams = dots.map((dot, i) => ({
+        ...dot,
+        link: linksByKey.get(dot.key),
+        width: BEAM_MIN_WIDTH + (BEAM_MAX_WIDTH - BEAM_MIN_WIDTH) * Math.sqrt(Math.abs(dot.weight) / largestWeight),
+        gradientId: `${beamIdRef.current}-${i}`,
+      }))
+
+      // Colors come from the stylesheet, so they follow the theme
+      const defs = layer.append('defs')
+      const headGlow = defs.append('radialGradient').attr('id', `${beamIdRef.current}-head`)
+      headGlow.append('stop').attr('offset', '0%').attr('class', 'network-replay-beam-stop-light')
+      headGlow.append('stop').attr('offset', '35%').attr('class', 'network-replay-beam-stop-color')
+      headGlow.append('stop').attr('offset', '100%').attr('class', 'network-replay-beam-stop-clear')
+      beams.forEach((beam) => {
+        const gradient = defs
+          .append('linearGradient')
+          .attr('id', beam.gradientId)
+          .attr('gradientUnits', 'userSpaceOnUse')
+        gradient.append('stop').attr('offset', '0%').attr('class', 'network-replay-beam-stop-clear')
+        gradient.append('stop').attr('offset', '75%').attr('class', 'network-replay-beam-stop-color')
+        gradient.append('stop').attr('offset', '100%').attr('class', 'network-replay-beam-stop-light')
+      })
+
+      const groups = layer
+        .selectAll('g.network-replay-beam')
+        .data(beams)
+        .enter()
+        .append('g')
+        .attr('class', 'network-replay-beam')
+        .attr('opacity', 0) // CSS opacity: 1 !important keeps it visible in browser; opacity=0 hides it in PNG export
+      groups
+        .append('line')
+        .attr('class', 'network-replay-beam-halo')
+        .attr('stroke', (beam) => `url(#${beam.gradientId})`)
+      groups
+        .append('line')
+        .attr('class', 'network-replay-beam-core')
+        .attr('stroke', (beam) => `url(#${beam.gradientId})`)
+      groups.append('circle').attr('class', 'network-replay-beam-head').attr('fill', `url(#${beamIdRef.current}-head)`)
+      dotsRef.current = { key: replay.key, progress: 0 }
+      drawBeams(layer, 0)
+    }
+
+    if (!animation.isPlaying) {
+      return
+    }
+    const startProgress = dotsRef.current.progress
+    const startTime = performance.now()
+    const step = (now) => {
+      const progress = Math.min(1, startProgress + (now - startTime) / animation.frameInterval)
+      dotsRef.current.progress = progress
+      drawBeams(layer, progress)
+      if (progress < 1) {
+        dotsAnimationRef.current = requestAnimationFrame(step)
+      }
+    }
+    dotsAnimationRef.current = requestAnimationFrame(step)
+    return () => cancelAnimationFrame(dotsAnimationRef.current)
+  }, [replay, links, animation.isPlaying, animation.reducedMotion, animation.frameInterval])
+
+  // The timeline runs along the bottom of the graph, clear of the buttons: the graph spreads out in every
+  // direction, so it keeps the full width
+  const chartWidth = props.width || 600
+  const chartHeight = props.height || 400
+  const buttonX = chartWidth - BUTTON_RIGHT_OFFSET
+  const timelineLayout = getTimelineLayout({
+    isActive: animation.isActive,
+    areaWidth: Math.max(0, buttonX - 10),
+    areaHeight: chartHeight,
+    seriesCount: 1,
+    alwaysBelow: true,
+  })
+  timelineLayoutRef.current = timelineLayout
+
+  // The timeline's line: the weight in each period (or up to it), or the rows with Count
+  const timelineSeries = useMemo(() => {
+    if (!animation.isActive) {
+      return []
+    }
+    const weightColumn =
+      networkColumns.weightColumnIndex === null ? null : props.columns?.[networkColumns.weightColumnIndex]
+    const countFormat = new Intl.NumberFormat(formattingConfig?.languageCode || 'en-US', { maximumFractionDigits: 0 })
+    return [
+      {
+        key: 'network',
+        label: weightColumn ? weightColumn.display_name || weightColumn.name : 'Count',
+        values: getFrameTotals(animation.frames, cumulative, networkColumns),
+        color: getChartColorVars()?.chartColors?.[0] || getThemeValue('accent-color'),
+        formatValue: (value) =>
+          weightColumn
+            ? `${formatElement({ element: value, column: weightColumn, config: formattingConfig })}`
+            : countFormat.format(value),
+      },
+    ]
+  }, [animation.isActive, animation.frames, cumulative, networkColumns, props.columns, formattingConfig])
+
+  const scrimIdRef = useRef(`network-replay-timeline-scrim-${uuid()}`)
+  const renderTimeline = () => {
+    if (!timelineLayout.placement) {
+      return null
+    }
+    const x = 0
+    const y = chartHeight - timelineLayout.height
+    const textColor = getThemeValue('text-color-primary')
+    const background = getThemeValue('background-color-secondary')
+    return (
+      <>
+        {/* The graph fades out under the timeline, so the timeline reads clearly with no hard edge between
+            them. Colors are set inline for the exported PNG; the stylesheet keeps them in step with the theme. */}
+        <defs>
+          <linearGradient id={scrimIdRef.current} x1='0' y1='0' x2='0' y2='1'>
+            {TIMELINE_SCRIM_STOPS.map(({ offset, opacity }) => (
+              <stop
+                key={offset}
+                className='network-replay-timeline-scrim-stop'
+                offset={offset}
+                stopColor={background}
+                stopOpacity={opacity}
+              />
+            ))}
+          </linearGradient>
+        </defs>
+        <rect
+          className='network-replay-timeline-scrim'
+          x={0}
+          y={y - TIMELINE_SCRIM_FADE}
+          width={chartWidth}
+          height={timelineLayout.height + TIMELINE_SCRIM_FADE + TIMELINE_SCRIM_BLEED}
+          fill={`url(#${scrimIdRef.current})`}
+          style={{ pointerEvents: 'none' }}
+        />
+        <TimeAnimationTimeline
+          x={x}
+          y={y}
+          width={timelineLayout.width}
+          height={timelineLayout.height}
+          frames={animation.frames}
+          series={timelineSeries}
+          frameIndex={animation.frameIndex}
+          cumulative={cumulative}
+          textColor={textColor}
+          secondaryTextColor={getThemeValue('text-color-secondary') || textColor}
+          borderColor={getThemeValue('border-color') || '#D8D8D8'}
+          tweenDuration={animation.tweenDuration}
+          ease={animation.ease}
+          periodDuration={animation.periodDuration}
+          onSeek={animation.goToFrame}
+          onClose={animation.exit}
+          axisLabel={animation.column?.display_name || animation.column?.name}
+        />
+      </>
+    )
+  }
 
   // Close dropdown when clicking outside
   useEffect(() => {
@@ -1939,6 +2419,15 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
           />
         )
       })()}
+      {renderTimeline()}
+      <TimeAnimationControl
+        animation={animation}
+        columns={props.columns}
+        x={buttonX}
+        y={PLAY_BUTTON_Y}
+        size={BUTTON_SIZE}
+        chartTooltipID={props.chartTooltipID}
+      />
       {/* Separate tooltip IDs for nodes and links to avoid conflicts with float prop */}
       <Tooltip tooltipId={`${props.chartTooltipID}-links`} float={true} />
     </g>
@@ -1960,6 +2449,9 @@ ChataNetworkGraph.propTypes = {
     weightColumnIndex: PropTypes.number,
   }),
   onNetworkColumnChange: PropTypes.func,
+  // Playing over time saves its settings under `timeAnimation`
+  initialChartControls: PropTypes.shape({ timeAnimation: PropTypes.shape({}) }),
+  onChartControlsChange: PropTypes.func,
 }
 
 ChataNetworkGraph.defaultProps = {

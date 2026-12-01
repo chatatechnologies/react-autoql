@@ -12,19 +12,34 @@ import {
 // Chart-agnostic: turns a date column into an ordered list of frames (one per period), each holding
 // the rows in that period. A chart renders a frame exactly as it renders its full data.
 
-export const TIME_ANIMATION_SPEEDS = [0.5, 1, 2]
+export const TIME_ANIMATION_SPEEDS = [0.25, 0.5, 1, 2, 4]
 // How long each period is shown at 1×
 export const TIME_ANIMATION_BASE_INTERVAL = 700
-// Upper limit on frames, so a fine grouping over a long range can't build thousands of frames
-export const MAX_TIME_ANIMATION_FRAMES = 400
-// The default grouping is the finest one that gives at most this many frames
-const PREFERRED_MAX_FRAMES = 36
+// Upper limit on frames, so a fine grouping over a long range can't build tens of thousands of frames. A
+// day by the minute (1,440) fits.
+export const MAX_TIME_ANIMATION_FRAMES = 1500
 
 // Coarsest last. Enums are read inside functions (see CLAUDE.md), so these are plain strings.
-const GROUPINGS = ['DAY', 'WEEK', 'MONTH', 'QUARTER', 'YEAR']
-const GROUPING_LABELS = { DAY: 'Day', WEEK: 'Week', MONTH: 'Month', QUARTER: 'Quarter', YEAR: 'Year' }
-// Precisions finer than a day can be grouped into any of the groupings
-const SUB_DAY_PRECISIONS = ['DATE_HOUR', 'DATE_MINUTE', 'DATE_SECOND', 'DATE_MILLISECOND']
+const GROUPINGS = ['SECOND', 'MINUTE', 'HOUR', 'DAY', 'WEEK', 'MONTH', 'QUARTER', 'YEAR']
+const GROUPING_LABELS = {
+  SECOND: 'Second',
+  MINUTE: 'Minute',
+  HOUR: 'Hour',
+  DAY: 'Day',
+  WEEK: 'Week',
+  MONTH: 'Month',
+  QUARTER: 'Quarter',
+  YEAR: 'Year',
+}
+// The grouping each sub-day precision steps by (milliseconds step by the second), and back again to label
+// a period with
+const SUB_DAY_PRECISION_GROUPINGS = {
+  DATE_HOUR: 'HOUR',
+  DATE_MINUTE: 'MINUTE',
+  DATE_SECOND: 'SECOND',
+  DATE_MILLISECOND: 'SECOND',
+}
+const SUB_DAY_GROUPING_PRECISIONS = { SECOND: 'DATE_SECOND', MINUTE: 'DATE_MINUTE', HOUR: 'DATE_HOUR' }
 
 // Easings for tweens between frames (d3-ease isn't a direct dependency)
 export const easeLinear = (t) => t
@@ -32,11 +47,13 @@ export const easeCubicInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 
 
 export const getGroupingLabel = (grouping) => GROUPING_LABELS[grouping] ?? grouping
 
+export const prefersReducedMotion = () => !!window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches
+
 const isDateColumn = (column) => column?.type === ColumnTypes.DATE
-const isDateStringColumn = (column) => column?.type === ColumnTypes.DATE_STRING
 
 // Date columns, or with includeNumberColumns number columns too (dates first), since things like a "Round"
-// or "Year" number column can be stepped through. Strings have no order to step through, so never are.
+// or "Year" number column can be stepped through. Date strings (eg. "March", "Monday") are cyclical, so
+// they have no order to step through, and neither do other strings.
 export const getTimeAnimationColumnOptions = (
   columns = [],
   excludedColumnIndices = [],
@@ -45,29 +62,35 @@ export const getTimeAnimationColumnOptions = (
   const visible = columns
     .map((column, index) => ({ column, index }))
     .filter(({ column, index }) => column && column.is_visible !== false && !excludedColumnIndices.includes(index))
-  const isDate = ({ column }) => isDateColumn(column) || isDateStringColumn(column)
-  const dates = visible.filter(isDate)
+  const dates = visible.filter(({ column }) => isDateColumn(column))
   const numbers = includeNumberColumns
-    ? visible.filter((option) => !isDate(option) && isColumnNumberType(option.column))
+    ? visible.filter(({ column }) => !isDateColumn(column) && isColumnNumberType(column))
     : []
   return [...dates, ...numbers].map(({ index }) => index)
 }
 
-// Groupings a column can be bucketed into. Grouped (aggregated) data is locked to the query's own
-// precision: re-bucketing it would add up values like averages that can't be added.
+// Only a date column is stepped through without being picked. A number column (eg. "Round") has to be
+// picked, since most number columns are measures, not points in time.
+export const getDefaultTimeAnimationColumnIndex = (columns = [], columnOptionIndices = []) =>
+  columnOptionIndices.find((index) => isDateColumn(columns[index]))
+
+// The grouping that matches the column's own precision: the finest it can be stepped through, and the
+// default. A date with no precision (or one that isn't known) is taken to be a day.
+const getPrecisionGrouping = (column) => {
+  const precision = column?.precision
+  return SUB_DAY_PRECISION_GROUPINGS[precision] ?? (GROUPINGS.includes(precision) ? precision : PrecisionTypes.DAY)
+}
+
+// Groupings a column can be bucketed into: its own precision and coarser. Grouped (aggregated) data is
+// locked to the query's own precision: re-bucketing it would add up values like averages that can't be added.
 export const getGroupingOptions = (column, isAggregated) => {
   if (!isDateColumn(column)) {
     return []
   }
-  const precision = column.precision
   if (isAggregated) {
-    return GROUPINGS.includes(precision) ? [precision] : []
+    return column.precision ? [getPrecisionGrouping(column)] : []
   }
-  if (!precision || precision === PrecisionTypes.DAY || SUB_DAY_PRECISIONS.includes(precision)) {
-    return GROUPINGS
-  }
-  const precisionRank = GROUPINGS.indexOf(precision)
-  return precisionRank >= 0 ? GROUPINGS.slice(precisionRank) : GROUPINGS
+  return GROUPINGS.slice(GROUPINGS.indexOf(getPrecisionGrouping(column)))
 }
 
 const getRowDate = (row, columnIndex, column) => {
@@ -143,20 +166,22 @@ export const getAvailableGroupings = (data = [], columnIndex, column, isAggregat
   return steppable.length ? steppable : underLimit
 }
 
+// The column's own precision; when that makes too many periods, the closest to it that doesn't
 export const getDefaultGrouping = (data = [], columnIndex, column, isAggregated) => {
   const available = getAvailableGroupings(data, columnIndex, column, isAggregated)
   if (!available.length) {
     return undefined
   }
-  const { minDate, maxDate } = getDateRange(data, columnIndex, column)
-  return (
-    available.find((grouping) => countBuckets(minDate, maxDate, grouping, column) <= PREFERRED_MAX_FRAMES) ??
-    available[available.length - 1]
-  )
+  const precisionGrouping = getPrecisionGrouping(column)
+  return available.includes(precisionGrouping) ? precisionGrouping : available[0]
 }
 
 const formatPeriod = (isoStart, column, grouping, dataFormatting) =>
-  `${formatElement({ element: isoStart, column: { ...column, precision: grouping }, config: dataFormatting })}`
+  `${formatElement({
+    element: isoStart,
+    column: { ...column, precision: SUB_DAY_GROUPING_PRECISIONS[grouping] ?? grouping },
+    config: dataFormatting,
+  })}`
 
 // One frame per period from the first date to the last, including empty periods so time moves at
 // an even pace. Rows with no date belong to no period and are left out.
@@ -201,9 +226,8 @@ const buildDateFrames = ({ data, columnIndex, column, grouping, dataFormatting }
   return frames
 }
 
-// Date strings (eg. "March", "Monday") can't be bucketed, so each distinct value is a frame,
-// in date order when the values parse and first-appearance order when they don't. Any other column
-// works the same way: numbers (eg. a "Round" column) smallest first, anything else in first-appearance order.
+// Each distinct value is a frame: dates that can't be bucketed (eg. grouped data at an hourly precision)
+// in date order, numbers (eg. a "Round" column) smallest first, anything else in first-appearance order.
 const buildValueFrames = ({ data, columnIndex, column, dataFormatting }) => {
   const frameByKey = new Map()
   data.forEach((row) => {
@@ -220,7 +244,7 @@ const buildValueFrames = ({ data, columnIndex, column, dataFormatting }) => {
         rawValue: value,
         rows: [],
         order: frameByKey.size,
-        date: isDateColumn(column) || isDateStringColumn(column) ? getRowDate(row, columnIndex, column) : null,
+        date: isDateColumn(column) ? getRowDate(row, columnIndex, column) : null,
       }
       frameByKey.set(key, frame)
     }

@@ -63,6 +63,16 @@ describe('ChataRoseChart measures mode', () => {
     expect(getWedges(wrapper)).toHaveLength(3)
   })
 
+  // A date string column isn't stepped through, so it doesn't make measures the default
+  test('is not the default with only a date string column', () => {
+    const monthColumn = { name: 'fin.month', display_name: 'Month', type: 'DATE_STRING', is_visible: true }
+    const wrapper = setup({
+      columns: [monthColumn, ...measureColumns],
+      data: data.map((row, i) => [['January', 'February', 'March', 'April'][i], ...row.slice(1)]),
+    })
+    expect(getSettings(wrapper).prop('mode')).toBe('values')
+  })
+
   // Opens on the latest period, since the default scale compares periods
   test('opens on the latest period, on the normalized scale', () => {
     const wrapper = setup()
@@ -365,9 +375,9 @@ describe('ChataRoseChart measures mode', () => {
     expect(getWedges(wrapper)).toHaveLength(2)
   })
 
-  // AQLP-1094: with no date column, the first column that can be stepped through is picked, so the
-  // chart isn't blank until one is picked by hand
-  test('without a date column, steps through the first number column, which can be changed', () => {
+  // With no date column, the measures show their totals until a number column is picked to step through
+  // (this replaces AQLP-1094's picking the first one)
+  test('without a date column, shows the totals until a number column is picked to step through', () => {
     const roundColumn = { name: 'game.round', display_name: 'Round', type: 'QUANTITY', is_visible: true }
     const wrapper = setup({
       columns: [roundColumn, ...measureColumns],
@@ -375,9 +385,16 @@ describe('ChataRoseChart measures mode', () => {
       initialChartControls: { roseMode: 'measures' },
     })
     expect(wrapper.find('text.rose-empty-message').exists()).toBe(false)
+    expect(wrapper.find(TimeAnimationTimeline).exists()).toBe(false)
 
-    const animation = wrapper.find(TimeAnimationControl).prop('animation')
+    let animation = wrapper.find(TimeAnimationControl).prop('animation')
     expect(animation.columnOptionIndices).toEqual([0, 1, 2, 3])
+    expect(animation.settings.columnIndex).toBeUndefined()
+
+    // Picked, it opens on the latest round, as measures do with a date
+    act(() => animation.updateSettings({ columnIndex: 0 }))
+    wrapper.update()
+    animation = wrapper.find(TimeAnimationControl).prop('animation')
     expect(animation.settings.columnIndex).toBe(0)
 
     // Round is what's stepped through, so it's not a measure
@@ -423,29 +440,66 @@ describe('ChataRoseChart measures mode', () => {
     expect(timeline.prop('onClose')).toEqual(expect.any(Function))
   })
 
-  test('Measures is unavailable with fewer than two measures', () => {
+  // One measure is one full-circle wedge: the total, or with time, a period's value growing and shrinking
+  test('works with a single measure', () => {
     const wrapper = setup({
       columns: [dateColumn, { ...measureColumns[0], groupable: false }, { name: 'x', type: 'STRING', groupable: true }],
       data: data.map((row) => [row[0], row[1], 'a']),
       initialChartControls: { roseMode: 'measures' },
     })
+    expect(getSettings(wrapper).prop('mode')).toBe('measures')
+    expect(getSettings(wrapper).prop('measuresDisabledReason')).toBeUndefined()
+    expect(getWedges(wrapper)).toHaveLength(1)
+    expect(wrapper.find('text.rose-empty-message').exists()).toBe(false)
+  })
+
+  test('a single measure can be picked', () => {
+    const wrapper = setup()
+    expect(getMeasurePicker(wrapper).prop('minPathColumns')).toBe(1)
+    act(() => getMeasurePicker(wrapper).prop('onPathChange')([1]))
+    wrapper.update()
+    expect(getWedges(wrapper)).toHaveLength(1)
+  })
+
+  test('Measures is unavailable with no number column', () => {
+    const wrapper = setup({
+      columns: [dateColumn, { name: 'x', type: 'STRING', groupable: true }],
+      data: data.map((row) => [row[0], 'a']),
+      initialChartControls: { roseMode: 'measures' },
+    })
     expect(getSettings(wrapper).prop('mode')).toBe('values')
-    expect(getSettings(wrapper).prop('measuresDisabledReason')).toBe('Needs at least 2 number columns')
+    expect(getSettings(wrapper).prop('measuresDisabledReason')).toBe('Needs a number column')
+  })
+
+  // Still only with three or more, so roses that opened on values before still do
+  test('is not the default with fewer than three measures', () => {
+    const wrapper = setup({
+      columns: [dateColumn, ...measureColumns.slice(0, 2)],
+      data: data.map((row) => row.slice(0, 3)),
+    })
+    expect(getSettings(wrapper).prop('mode')).toBe('values')
   })
 })
 
 describe('ChataRoseChart measures mode with dates that cannot be grouped into periods', () => {
-  // Grouped (aggregated) queries keep the query's own date precision, and only some precisions can be
-  // regrouped into periods. Each distinct date then becomes its own period.
-  test.each([
-    ['grouped by hour', { precision: 'DATE_HOUR', groupable: true }],
-    ['grouped, with no precision', { precision: undefined, groupable: true }],
-  ])('%s: steps through each date value', (_, dateProps) => {
-    const groupedColumns = [{ ...dateColumn, ...dateProps }, ...measureColumns]
+  // Grouped (aggregated) queries keep the query's own date precision. With no precision, each distinct
+  // date is its own period.
+  test('grouped, with no precision: steps through each date value', () => {
+    const groupedColumns = [{ ...dateColumn, precision: undefined, groupable: true }, ...measureColumns]
     const wrapper = setupInPeriod({ columns: groupedColumns })
     expect(wrapper.find('text.rose-empty-message').exists()).toBe(false)
     expect(getWedges(wrapper)).toHaveLength(3)
     expect(wrapper.find(TimeAnimationTimeline).prop('frames')).toHaveLength(4)
+  })
+
+  // By the hour, every hour from the first to the last is a period, empty ones included, so time moves at an
+  // even pace: the four days here span 73 hours
+  test('grouped by hour: steps through every hour', () => {
+    const groupedColumns = [{ ...dateColumn, precision: 'DATE_HOUR', groupable: true }, ...measureColumns]
+    const wrapper = setupInPeriod({ columns: groupedColumns })
+    expect(getWedges(wrapper)).toHaveLength(3)
+    expect(wrapper.find(TimeAnimationTimeline).prop('frames')).toHaveLength(73)
+    expect(wrapper.find(TimeAnimationControl).prop('animation').settings.grouping).toBe('HOUR')
   })
 
   test('with no values in the date column, shows the totals and has nothing to play over', () => {

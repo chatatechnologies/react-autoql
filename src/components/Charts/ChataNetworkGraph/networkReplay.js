@@ -1,0 +1,119 @@
+import { findNetworkColumns } from 'autoql-fe-utils'
+
+// Playing the network over time: each period's links and nodes are drawn in full, everything else is faded,
+// and a dot runs along each of the period's links. The layout is worked out once from all of the data, so
+// nothing moves as the periods change. Kept apart from the chart so it can be tested without a DOM.
+
+// Opacity of the links and nodes with nothing in the period being shown. Nodes stay a little more visible,
+// so the shape of the network can still be made out.
+export const REPLAY_FADED_OPACITY = 0.12
+export const REPLAY_FADED_NODE_OPACITY = 0.22
+// How long links and nodes take to fade in or out, at most (faster playback fades faster)
+export const REPLAY_FADE_DURATION = 300
+// The busiest links in a period get a dot; past this many the rest are only drawn in full
+export const MAX_REPLAY_DOTS = 200
+
+export const getLinkKey = (sourceId, targetId) => `${sourceId}->${targetId}`
+
+export const getLinkEndId = (end) => (typeof end === 'object' && end !== null ? end.id : end)
+
+// The columns the chart draws: picked ones, or the detected ones. A weightColumnIndex of null weights each row
+// as 1 (the Count option, or no number column).
+export const resolveNetworkColumns = (
+  columns = [],
+  { sourceColumnIndex, targetColumnIndex, weightColumnIndex, countAsWeight },
+) => {
+  const detected = findNetworkColumns(columns)
+  const weight = countAsWeight ? null : weightColumnIndex ?? detected.weightColumnIndex
+  return {
+    sourceColumnIndex: sourceColumnIndex ?? detected.sourceColumnIndex,
+    targetColumnIndex: targetColumnIndex ?? detected.targetColumnIndex,
+    weightColumnIndex: weight === -1 ? null : weight,
+  }
+}
+
+// Same node names and weights as the chart's processNetworkData, so a row lands on the link it's drawn as
+const formatNodeName = (name) => (typeof name === 'string' ? name.trim() : String(name || 'Unknown'))
+
+export const getRowEdge = (row, { sourceColumnIndex, targetColumnIndex, weightColumnIndex }) => {
+  if (!row || sourceColumnIndex === -1 || targetColumnIndex === -1) {
+    return null
+  }
+  return {
+    source: formatNodeName(row[sourceColumnIndex]),
+    target: formatNodeName(row[targetColumnIndex]),
+    weight: weightColumnIndex === null || weightColumnIndex === undefined ? 1 : parseFloat(row[weightColumnIndex]) || 1,
+  }
+}
+
+// What happened in some rows: per link, its total weight and row count; per node, what it sent and received,
+// its rows, and who it was connected to
+export const aggregateNetworkRows = (rows = [], networkColumns) => {
+  const links = new Map()
+  const nodes = new Map()
+  const getNode = (id) => {
+    if (!nodes.has(id)) {
+      nodes.set(id, { amountSent: 0, amountReceived: 0, totalTransfers: 0, neighbors: new Set() })
+    }
+    return nodes.get(id)
+  }
+
+  rows.forEach((row) => {
+    const edge = getRowEdge(row, networkColumns)
+    if (!edge) {
+      return
+    }
+    const key = getLinkKey(edge.source, edge.target)
+    const link = links.get(key) ?? { weight: 0, count: 0 }
+    link.weight += edge.weight
+    link.count += 1
+    links.set(key, link)
+
+    const source = getNode(edge.source)
+    source.amountSent += edge.weight
+    source.totalTransfers += 1
+    source.neighbors.add(edge.target)
+    const target = getNode(edge.target)
+    target.amountReceived += edge.weight
+    target.totalTransfers += 1
+    target.neighbors.add(edge.source)
+  })
+
+  return { links, nodes }
+}
+
+// The rows new in a period. A running total's frame holds every earlier row too, in order, so the new ones
+// are the ones past the previous frame's.
+export const getPeriodRows = (frames = [], frameIndex, cumulative) => {
+  const frame = frames[frameIndex]
+  if (!frame) {
+    return []
+  }
+  if (!cumulative) {
+    return frame.rows
+  }
+  return frame.rows.slice(frames[frameIndex - 1]?.rows.length ?? 0)
+}
+
+// The timeline's line: the weight (or rows, with Count) in each period, or up to it for a running total
+export const getFrameTotals = (frames = [], cumulative, networkColumns) => {
+  let runningTotal = 0
+  return frames.map((_, frameIndex) => {
+    const periodTotal = getPeriodRows(frames, frameIndex, cumulative).reduce((sum, row) => {
+      const edge = getRowEdge(row, networkColumns)
+      return edge ? sum + edge.weight : sum
+    }, 0)
+    runningTotal += periodTotal
+    return cumulative ? runningTotal : periodTotal
+  })
+}
+
+// The links that get a dot in a period, busiest first (by size, so a large negative amount counts as busy)
+export const getReplayDots = (periodActivity, max = MAX_REPLAY_DOTS) => {
+  if (!periodActivity) {
+    return []
+  }
+  const dots = Array.from(periodActivity.links.entries()).map(([key, { weight }]) => ({ key, weight }))
+  dots.sort((a, b) => Math.abs(b.weight) - Math.abs(a.weight))
+  return dots.slice(0, max)
+}

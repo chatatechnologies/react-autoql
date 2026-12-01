@@ -331,3 +331,41 @@
     min-height: 0 !important;
   }
 }
+
+// Playing over time. Beams carry opacity=0 as an attribute so they're left out of exported PNGs;
+// `opacity: 1 !important` shows them in the browser. Colors come from the theme as it is now.
+.network-replay-beam {
+  opacity: 1 !important;
+  pointer-events: none;
+
+  line {
+    fill: none;
+    stroke-linecap: round;
+  }
+}
+
+// A wide, faint halo around a thin, bright core makes the glow
+.network-replay-beam-halo {
+  opacity: 0.25;
+}
+
+// Each beam fades from clear at its tail, through the theme's accent, to white light at its head
+.network-replay-beam-stop-clear {
+  stop-color: var(--react-autoql-accent-color);
+  stop-opacity: 0;
+}
+
+.network-replay-beam-stop-color {
+  stop-color: var(--react-autoql-accent-color);
+  stop-opacity: 0.85;
+}
+
+.network-replay-beam-stop-light {
+  stop-color: #fff;
+  stop-opacity: 1;
+}
+
+// The stop color attribute is read once, for the exported PNG; this keeps it in step with the theme
+.network-replay-timeline-scrim-stop {
+  stop-color: var(--react-autoql-background-color-secondary);
+}
