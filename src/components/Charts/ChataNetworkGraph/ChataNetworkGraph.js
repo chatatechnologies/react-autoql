@@ -36,6 +36,8 @@ import {
 } from './networkGrouping'
 import { MAX_PAUSED_LINKS, MAX_PLAYING_LINKS, getBudgetedLinks, getExtraNodePositions } from './networkBudget'
 import { FOCUS_DIMMED_OPACITY, getFocusedElements, getFocusTransfers } from './networkFocus'
+import { NODE_LABEL_FONT_SIZE, placeNodeLabels } from './networkLabels'
+import { PANEL_INSET, clampToWindow, getDefaultPanelOffset, getPanelPosition, getWindowSize } from './networkPanel'
 import {
   MAX_REPLAY_DOTS,
   MAX_REPLAY_FADES,
@@ -99,6 +101,8 @@ const MEMBER_SPACING = 2.4
 const OPEN_GROUP_RING_PADDING = 8
 // The transfers panel's width
 const TRANSFERS_PANEL_WIDTH = 320
+// Node labels keep clear of the control buttons down the right side (to the bottom of the play button)
+const LABEL_BUTTONS_WIDTH = 44
 const NO_OPEN_GROUPS = new Set()
 
 const escapeHtml = (value = '') =>
@@ -225,6 +229,9 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
   const extraPositionsRef = useRef(null)
   const layoutSettledRef = useRef(false)
   const updateVisibilityRef = useRef(null)
+  // The node labels' layer, made with each drawing: `place()` labels the nodes where they are, `clear()` takes the
+  // labels away while the nodes move
+  const nodeLabelsRef = useRef(null)
 
   // Sync with persisted config when it changes from props
   useEffect(() => {
@@ -377,6 +384,9 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
   // Investigating: the focused node or link, and the groups opened into their members. Neither is saved; open
   // groups belong to the grouping they were opened in.
   const [focus, setFocus] = useState(null)
+  // Where the transfers panel was dragged to, from the plot area's top left (see networkPanel). Kept while the
+  // chart is shown, whatever is focused; not saved.
+  const [panelOffset, setPanelOffset] = useState(null)
   const [openGroupsState, setOpenGroupsState] = useState({ groupBy: null, groups: NO_OPEN_GROUPS })
   const openGroups =
     groupBy && isSameGrouping(openGroupsState.groupBy, groupBy) ? openGroupsState.groups : NO_OPEN_GROUPS
@@ -1137,6 +1147,8 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       layoutSettledRef.current = true
       applyReplayRef.current?.()
     }
+    // Labelled once the nodes stop (again after a drag, when the layout stops moving them)
+    nodeLabelsRef.current?.place()
   }
   const settleLayoutRef = useRef(settleLayout)
   settleLayoutRef.current = settleLayout
@@ -1312,6 +1324,8 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       if (moveDistance > 5 && !dragStateRef.current.isDragging) {
         dragStateRef.current.isDragging = true
         simulationRef.current?.alphaTarget(0.4).restart()
+        // The labels would be left behind while the nodes move: they're placed again when the layout stops
+        nodeLabelsRef.current?.clear()
       }
     }
     d.fx = event.x
@@ -1464,6 +1478,8 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
     })
 
     // Don't restart simulation - just hide/show nodes to keep them still
+    // Hidden nodes give up their labels, and shown ones may take them
+    nodeLabelsRef.current?.place()
   }, [showSenders, showReceivers, showBoth])
   updateVisibilityRef.current = updateVisibility
 
@@ -1623,6 +1639,102 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
         )
       }
 
+      // Node names, the same size on screen at any zoom: drawn on screen rather than in the zoomed group (never
+      // scaled, so never `fontSize / k`), as the group counts are. Placed where a zoom ends and when what's drawn
+      // changes, moved as one during a gesture, and only once the layout has stopped moving the nodes. Biggest
+      // first, groups before anything else, and left out where they'd overlap (see placeNodeLabels). Not
+      // interactive, so they never take a click from a node. The color is an attribute for the exported PNG; the
+      // class keeps it in step with the theme in the browser.
+      const nodeLabelLayer = svg.append('g').attr('class', 'network-node-labels').style('pointer-events', 'none')
+      const labelColor = getThemeValue('text-color-primary') || linkColor
+      let labelsTransform = zoomIdentity
+      let labelledNodes = []
+      const clearNodeLabels = () => {
+        labelledNodes.forEach((element) => {
+          element.label = null
+        })
+        labelledNodes = []
+        nodeLabelLayer.attr('transform', null).selectAll('text').remove()
+      }
+      const placeNodeLabelsFor = (transform) => {
+        if (!layoutSettledRef.current) {
+          clearNodeLabels()
+          return
+        }
+        labelsTransform = transform
+        const candidates = []
+        const elementsById = new Map()
+        const addCandidate = (element) => {
+          const d = element.__data__
+          if (!d || element.style.display === 'none' || !Number.isFinite(d.x) || !Number.isFinite(d.y)) {
+            return
+          }
+          elementsById.set(d.id, element)
+          candidates.push({
+            id: d.id,
+            name: d.name ?? d.id,
+            x: transform.applyX(d.x),
+            y: transform.applyY(d.y),
+            r: Math.max(minVisualRadius, (d.originalRadius || 0) * transform.k),
+            size: d.originalRadius || 0,
+            isGroup: !!element.groupDecorations,
+          })
+        }
+        nodeElementsRef.current.forEach(addCandidate)
+        extraElementsRef.current.nodes.forEach(addCandidate)
+        const plotWidth = innerWidth || width
+        const buttons = { left: plotWidth - LABEL_BUTTONS_WIDTH, top: 0, width: LABEL_BUTTONS_WIDTH }
+        const labels = placeNodeLabels(candidates, {
+          width: plotWidth,
+          height: innerHeight || height,
+          reserved: [{ ...buttons, height: PLAY_BUTTON_Y + BUTTON_SIZE + 5 }],
+        })
+        clearNodeLabels()
+        nodeLabelLayer
+          .selectAll('text')
+          .data(labels)
+          .enter()
+          .append('text')
+          .attr('class', (label) => `network-node-label${label.isGroup ? ' network-node-label-group' : ''}`)
+          .attr('x', (label) => label.x)
+          .attr('y', (label) => label.y)
+          .attr('font-size', NODE_LABEL_FONT_SIZE)
+          .attr('font-weight', (label) => (label.isGroup ? 600 : null))
+          .attr('text-anchor', 'middle')
+          .attr('fill', labelColor)
+          .style('pointer-events', 'none')
+          .text((label) => label.text)
+          .each(function (label) {
+            // Dimmed and faded as its node is now; from here on focus and playback change it with the node
+            const node = elementsById.get(label.id)
+            node.label = this
+            labelledNodes.push(node)
+            this.focusDimmed = !!node.focusDimmed
+            if (node.focusDimmed) {
+              this.setAttribute('fill-opacity', FOCUS_DIMMED_OPACITY)
+              this.setAttribute('stroke-opacity', FOCUS_DIMMED_OPACITY)
+            }
+            this.replayOpacity = node.replayOpacity ?? 1
+            if (this.replayOpacity !== 1) {
+              this.setAttribute('opacity', this.replayOpacity)
+            }
+          })
+      }
+      const moveNodeLabels = (transform) => {
+        if (!labelledNodes.length) {
+          return
+        }
+        const k = transform.k / labelsTransform.k
+        nodeLabelLayer.attr(
+          'transform',
+          `translate(${transform.x - labelsTransform.x * k}, ${transform.y - labelsTransform.y * k}) scale(${k})`,
+        )
+      }
+      nodeLabelsRef.current = {
+        place: () => placeNodeLabelsFor(zoomTransform(svgElement)),
+        clear: clearNodeLabels,
+      }
+
       // Store zoom behavior reference for recenter function
       zoomBehaviorRef.current = zoomBehavior
         .scaleExtent([0.001, 32]) // Allow zooming out/in much further to see all networks
@@ -1665,8 +1777,10 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
           // Group counts are drawn on screen, not in the zoomed group: they move with the gesture as one, and
           // are drawn again where it ends
           moveGroupCounts(event.transform)
+          moveNodeLabels(event.transform)
         })
         .on('end.group-counts', (event) => placeGroupCounts(event.transform))
+        .on('end.node-labels', (event) => placeNodeLabelsFor(event.transform))
 
       // Prevent scroll from bubbling to outer window
       svg
@@ -2183,6 +2297,8 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
 
       // A graph rebuilt while something is focused keeps it in focus
       applyFocusRef.current?.()
+      // Opening or closing a group, everything is where it'll stay: labelled now (otherwise once the layout stops)
+      placeNodeLabelsFor(zoomTransform(svgElement))
     })
   }, [
     nodes,
@@ -2608,6 +2724,8 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
 
     // What's new is dimmed or not by what's focused
     applyFocusRef.current?.(true)
+    // Labels for what's drawn now
+    nodeLabelsRef.current?.place()
   }
 
   // Fades the links and nodes with nothing in the period being shown. Restyles the graph in place: it's never
@@ -2652,19 +2770,25 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       current?.reducedMotion || changes.length + extraChanges.count > MAX_REPLAY_FADES
         ? 0
         : Math.min(REPLAY_FADE_DURATION, (current?.frameInterval ?? 0) / 2)
-    changes.forEach(([element, opacity]) => {
-      const selection = select(element).interrupt('replay-fade')
-      // Start from an opacity to fade from: with no attribute there's nothing to fade from, and it jumps
-      if (!element.hasAttribute('opacity')) {
-        element.setAttribute('opacity', element.replayOpacity ?? 1)
-      }
-      element.replayOpacity = opacity
-      if (fadeDuration) {
-        selection.transition('replay-fade').duration(fadeDuration).attr('opacity', opacity)
-      } else {
-        element.setAttribute('opacity', opacity)
-      }
-    })
+    // A node's label fades with it
+    changes.forEach(([node, opacity]) =>
+      [node, node.label].forEach((element) => {
+        if (!element) {
+          return
+        }
+        const selection = select(element).interrupt('replay-fade')
+        // Start from an opacity to fade from: with no attribute there's nothing to fade from, and it jumps
+        if (!element.hasAttribute('opacity')) {
+          element.setAttribute('opacity', element.replayOpacity ?? 1)
+        }
+        element.replayOpacity = opacity
+        if (fadeDuration) {
+          selection.transition('replay-fade').duration(fadeDuration).attr('opacity', opacity)
+        } else {
+          element.setAttribute('opacity', opacity)
+        }
+      }),
+    )
     applyExtraChanges(extraChanges, fadeDuration)
 
     // The tooltip showing now changes with the period
@@ -2733,7 +2857,7 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
     }
     const applyToNode = (element, id) => {
       const dimmed = !!focused && !focused.nodes.has(id) && !focusedExtras.nodes.has(id)
-      ;[element, ...(element.groupDecorations ?? [])].forEach((part) =>
+      ;[element, ...(element.groupDecorations ?? []), ...(element.label ? [element.label] : [])].forEach((part) =>
         setDimmed(part, dimmed, ['fill-opacity', 'stroke-opacity']),
       )
     }
@@ -2952,6 +3076,59 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
   const chartWidth = props.width || 600
   const chartHeight = props.height || 400
   const buttonX = chartWidth - BUTTON_RIGHT_OFFSET
+
+  // The transfers panel opens inside the plot area, and goes where its header is dragged, always within the
+  // window. The library popover puts it where this says, relative to its parent element.
+  const transfersAnchorRef = useRef(null)
+  const transfersPanelRef = useRef(null)
+  const getPanelOffset = () => panelOffset ?? getDefaultPanelOffset(chartWidth, TRANSFERS_PANEL_WIDTH)
+  const panelLocation = useCallback(
+    ({ childRect, popoverRect, parentRect }) => {
+      const offset = panelOffset ?? getDefaultPanelOffset(chartWidth, TRANSFERS_PANEL_WIDTH)
+      const position = getPanelPosition({
+        anchorRect: childRect,
+        panelSize: popoverRect,
+        offset,
+        windowSize: getWindowSize(),
+      })
+      return { left: position.left - parentRect.left, top: position.top - parentRect.top }
+    },
+    [panelOffset, chartWidth],
+  )
+  const startPanelDrag = (event) => {
+    // Its buttons are buttons, not handles
+    if (event.button > 0 || event.target.closest?.('button, .react-autoql-btn')) {
+      return
+    }
+    const panel = transfersPanelRef.current
+    const anchorRect = transfersAnchorRef.current?.getBoundingClientRect()
+    const panelRect = (panel?.closest('.react-tiny-popover-container') ?? panel)?.getBoundingClientRect()
+    if (!anchorRect || !panelRect) {
+      return
+    }
+    event.preventDefault()
+    const windowSize = getWindowSize()
+    const start = getPanelPosition({ anchorRect, panelSize: panelRect, offset: getPanelOffset(), windowSize })
+    const startX = event.clientX
+    const startY = event.clientY
+    const move = (moveEvent) => {
+      const position = clampToWindow(
+        { left: start.left + moveEvent.clientX - startX, top: start.top + moveEvent.clientY - startY },
+        panelRect,
+        getWindowSize(),
+      )
+      setPanelOffset({ x: position.left - anchorRect.left, y: position.top - anchorRect.top })
+    }
+    const end = () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', end)
+      window.removeEventListener('pointercancel', end)
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', end)
+    window.addEventListener('pointercancel', end)
+  }
+
   const timelineLayout = getTimelineLayout({
     isActive: animation.isActive,
     areaWidth: Math.max(0, buttonX - 10),
@@ -3049,8 +3226,13 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       focus.kind === 'link' ? drillDownLink(null, focus.datum) : drillDownNode(null, focus.datum)
 
     return (
-      <div className='network-transfers-panel' style={{ width: TRANSFERS_PANEL_WIDTH, maxHeight: chartHeight }}>
-        <div className='network-transfers-header'>
+      <div
+        className='network-transfers-panel'
+        ref={transfersPanelRef}
+        style={{ width: TRANSFERS_PANEL_WIDTH, maxHeight: Math.max(0, chartHeight - 2 * PANEL_INSET) }}
+      >
+        {/* Dragged by its header to move the panel */}
+        <div className='network-transfers-header' onPointerDown={startPanelDrag}>
           <div className='network-transfers-heading'>
             <div className='network-transfers-title'>{title}</div>
             <div className='network-transfers-subtitle'>{subtitle}</div>
@@ -3580,15 +3762,14 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
           />
         )
       })()}
-      {/* The transfers panel, docked beside the plot area while a node or link is focused */}
+      {/* The transfers panel, in the plot area (or where it was dragged to) while a node or link is focused */}
       <Popover
+        ref={transfersAnchorRef}
         isOpen={!!focus}
         content={renderTransfersPanel}
         parentElement={props.popoverParentElement}
         boundaryElement={props.popoverParentElement}
-        positions={['right', 'left', 'bottom']}
-        align='start'
-        padding={8}
+        contentLocation={panelLocation}
       >
         <rect
           className='network-transfers-anchor'

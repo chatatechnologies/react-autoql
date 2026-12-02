@@ -407,6 +407,12 @@
     stroke: var(--react-autoql-text-color-secondary, var(--react-autoql-text-color-primary));
   }
 
+  // Node names: the fill attribute is for the exported PNG, this keeps them in step with the theme
+  .network-node-label {
+    fill: var(--react-autoql-text-color-primary);
+    user-select: none;
+  }
+
   // A transfer hovered in the panel lights up its link, even out of focus
   .network-link.network-link-lit {
     stroke: var(--react-autoql-accent-color) !important;
@@ -435,6 +441,10 @@
   gap: 8px;
   padding: 10px 12px;
   border-bottom: 1px solid var(--react-autoql-border-color);
+  // Dragged to move the panel (its buttons keep their own cursor)
+  cursor: move;
+  user-select: none;
+  touch-action: none;
 }
 
 .network-transfers-heading {
