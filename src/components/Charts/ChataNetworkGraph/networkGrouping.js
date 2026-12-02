@@ -174,3 +174,48 @@ export const getDrawnEnd = (row, groupId, side, openGroups) => {
   const memberColumnIndex = side === 'source' ? openGroups.sourceColumnIndex : openGroups.targetColumnIndex
   return getMemberNodeId(formatNodeName(row[memberColumnIndex]), openGroups.groupNames)
 }
+
+// Opening a group with a very large membership draws only its largest members, by the weight through them
+export const MAX_OPEN_GROUP_MEMBERS = 200
+
+// A group's `max` largest members by the weight through them (sent and received, by size), and how many it has.
+// `nodeColumns` are the member columns (and the weight); `grouping` the group columns.
+export const getLargestMembers = (rows = [], nodeColumns, grouping, group, max = MAX_OPEN_GROUP_MEMBERS) => {
+  const weights = new Map()
+  const { weightColumnIndex } = nodeColumns
+  const add = (member, row) => {
+    const weight =
+      weightColumnIndex === null || weightColumnIndex === undefined ? 1 : parseFloat(row[weightColumnIndex]) || 1
+    weights.set(member, (weights.get(member) ?? 0) + Math.abs(weight))
+  }
+  rows.forEach((row) => {
+    if (formatNodeName(row[grouping.sourceColumnIndex]) === group) {
+      add(formatNodeName(row[nodeColumns.sourceColumnIndex]), row)
+    }
+    if (formatNodeName(row[grouping.targetColumnIndex]) === group) {
+      add(formatNodeName(row[nodeColumns.targetColumnIndex]), row)
+    }
+  })
+  const members = Array.from(weights.keys())
+  if (members.length > max) {
+    members.sort((a, b) => weights.get(b) - weights.get(a))
+  }
+  return { members: new Set(members.slice(0, max)), total: members.length }
+}
+
+// Whether a row is drawn with groups open: not when one of its ends is a member an open group leaves out (see
+// getLargestMembers; `openGroups.shownMembers` holds each open group's drawn members). `groupColumns` are the
+// group columns.
+export const isDrawnRow = (row, groupColumns, openGroups) => {
+  if (!openGroups?.shownMembers) {
+    return true
+  }
+  const isShown = (groupColumnIndex, memberColumnIndex) => {
+    const shown = openGroups.shownMembers.get(formatNodeName(row[groupColumnIndex]))
+    return !shown || shown.members.has(formatNodeName(row[memberColumnIndex]))
+  }
+  return (
+    isShown(groupColumns.sourceColumnIndex, openGroups.sourceColumnIndex) &&
+    isShown(groupColumns.targetColumnIndex, openGroups.targetColumnIndex)
+  )
+}

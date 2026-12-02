@@ -143,13 +143,14 @@ describe('ChataNetworkGraph: cutting a large network down', () => {
     expect(getNotice(wrapper).textContent).toBe('Nothing matches the filters')
   })
 
-  test('the timeline counts what is drawn', async () => {
+  // A period draws its activity outside the drawn graph too, so a rare transfer to a small wallet still shows
+  test("the timeline covers every row, not only the drawn graph's", async () => {
     const wrapper = await setup({
       initialChartControls: { networkMaxNodes: 100, timeAnimation: { grouping: 'MONTH' } },
     })
     const animation = wrapper.find(TimeAnimationControl).prop('animation')
-    // The 50 largest pairs all send in February, so that's all the timeline covers
-    expect(animation.frames.map((frame) => frame.rows.length)).toEqual([50])
+    // The 50 largest pairs all send in February, but the smaller ones in January are played over too
+    expect(animation.frames.map((frame) => frame.rows.length)).toEqual([150, 150])
   })
 })
 

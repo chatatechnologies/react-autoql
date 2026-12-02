@@ -1,5 +1,6 @@
 import { findNetworkColumns } from 'autoql-fe-utils'
 import { getDrawnEnd } from './networkGrouping'
+import { compareByRarity } from './networkBudget'
 
 // Playing the network over time: each period's links and nodes are drawn in full, everything else is faded,
 // and a dot runs along each of the period's links. The layout is worked out once from all of the data, so
@@ -11,7 +12,7 @@ export const REPLAY_FADED_OPACITY = 0.12
 export const REPLAY_FADED_NODE_OPACITY = 0.22
 // How long links and nodes take to fade in or out, at most (faster playback fades faster)
 export const REPLAY_FADE_DURATION = 300
-// The busiest links in a period get a dot; past this many the rest are only drawn in full
+// The rarest links in a period get a dot; past this many the rest are only drawn in full
 export const MAX_REPLAY_DOTS = 200
 
 export const getLinkKey = (sourceId, targetId) => `${sourceId}->${targetId}`
@@ -151,12 +152,18 @@ export const getFrameTotals = (frames = [], cumulative, networkColumns) => {
   })
 }
 
-// The links that get a dot in a period, busiest first (by size, so a large negative amount counts as busy)
-export const getReplayDots = (periodActivity, max = MAX_REPLAY_DOTS) => {
+// The links that get a dot in a period, rarest first (see compareByRarity: the fewest transfers in the whole
+// result, by `getCount`, then the busiest), only those `include` allows (eg. the ones drawn), up to `max`
+export const getReplayDots = (periodActivity, max = MAX_REPLAY_DOTS, { getCount, include } = {}) => {
   if (!periodActivity) {
     return []
   }
-  const dots = Array.from(periodActivity.links.entries()).map(([key, { weight }]) => ({ key, weight }))
-  dots.sort((a, b) => Math.abs(b.weight) - Math.abs(a.weight))
+  const dots = []
+  periodActivity.links.forEach(({ weight }, key) => {
+    if (!include || include(key)) {
+      dots.push({ key, weight })
+    }
+  })
+  dots.sort(compareByRarity(getCount))
   return dots.slice(0, max)
 }

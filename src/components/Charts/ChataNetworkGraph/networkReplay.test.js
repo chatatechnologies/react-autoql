@@ -128,6 +128,29 @@ describe('getReplayDots', () => {
       { key: 'E->F', weight: 7 },
     ])
   })
+
+  test('gives the rarest links dots first: the fewest transfers in the whole result, then the busiest', () => {
+    const activity = aggregateNetworkRows(
+      [
+        ['A', 'B', 1],
+        ['C', 'D', 30],
+        ['E', 'F', 7],
+        ['G', 'H', 2],
+      ],
+      networkColumns,
+    )
+    const counts = { 'A->B': 1, 'C->D': 50, 'E->F': 4, 'G->H': 1 }
+    expect(getReplayDots(activity, 3, { getCount: (key) => counts[key] })).toEqual([
+      { key: 'G->H', weight: 2 },
+      { key: 'A->B', weight: 1 },
+      { key: 'E->F', weight: 7 },
+    ])
+    // Only links that are drawn get one, still up to the limit
+    expect(getReplayDots(activity, 2, { getCount: (key) => counts[key], include: (key) => key !== 'G->H' })).toEqual([
+      { key: 'A->B', weight: 1 },
+      { key: 'E->F', weight: 7 },
+    ])
+  })
 })
 
 describe('addNetworkActivity', () => {

@@ -3,6 +3,7 @@ import {
   findNodeGroupColumns,
   getGroupingLabel,
   getGroupMembership,
+  getLargestMembers,
   getMemberLabel,
   isSameGrouping,
 } from './networkGrouping'
@@ -167,6 +168,28 @@ describe('getGroupMembership', () => {
     const between = rows.filter((row) => row[4] === from && row[7] === to)
     expect(between.length).toBeGreaterThan(1)
     expect(links.get(`${from}->${to}`).weight).toBe(between.reduce((sum, row) => sum + row[5], 0))
+  })
+})
+
+describe('getLargestMembers', () => {
+  test('an open group draws its largest members by the weight through them, and knows how many it has', () => {
+    const rows = makeRows()
+    const grouping = { sourceColumnIndex: 4, targetColumnIndex: 7 }
+    const weights = new Map()
+    const add = (member, weight) => weights.set(member, (weights.get(member) ?? 0) + Math.abs(weight))
+    rows.forEach((row) => {
+      if (row[4] === 'Acme') add(row[3], row[5])
+      if (row[7] === 'Acme') add(row[6], row[5])
+    })
+    const expected = Array.from(weights.keys())
+      .sort((a, b) => weights.get(b) - weights.get(a))
+      .slice(0, 5)
+    const largest = getLargestMembers(rows, nodeColumns, grouping, 'Acme', 5)
+    expect(largest.total).toBe(20)
+    expect(Array.from(largest.members).sort()).toEqual(expected.sort())
+
+    // A group within the limit draws every member
+    expect(getLargestMembers(rows, nodeColumns, grouping, 'Acme', 200).members.size).toBe(20)
   })
 })
 
