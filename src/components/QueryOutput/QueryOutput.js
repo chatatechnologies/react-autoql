@@ -482,14 +482,19 @@ export class QueryOutput extends React.Component {
       sankeyPathColumnIndices: PropTypes.arrayOf(PropTypes.number),
       sankeyValueColumnIndex: PropTypes.number,
       // Cutting a large network graph down: its largest nodes (null for all), and minimums
+      // 0 (or null, saved before): every node
       networkMaxNodes: PropTypes.number,
       networkMinAmount: PropTypes.number,
       networkMinConnections: PropTypes.number,
-      // Grouping a network graph's nodes by a column that describes them (null: not grouped)
-      networkGroupBy: PropTypes.shape({
-        sourceColumnIndex: PropTypes.number,
-        targetColumnIndex: PropTypes.number,
-      }),
+      // Grouping each side of a network graph by a column (a side not grouped keeps its node column); false (or
+      // null, saved before): not grouped
+      networkGroupBy: PropTypes.oneOfType([
+        PropTypes.oneOf([false]),
+        PropTypes.shape({
+          sourceColumnIndex: PropTypes.number,
+          targetColumnIndex: PropTypes.number,
+        }),
+      ]),
       splitBy: PropTypes.shape({
         columnIndex: PropTypes.number,
         valueColumnIndex: PropTypes.number, // SPLIT_SERIES_COUNT for Count

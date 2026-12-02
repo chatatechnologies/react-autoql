@@ -9,7 +9,7 @@ import { NETWORK_MAX_NODE_OPTIONS, NETWORK_MIN_CONNECTION_OPTIONS } from './netw
 
 const ALL_NODES = 'all'
 const NOT_GROUPED = 'none'
-const getGroupingValue = (grouping) => `${grouping.sourceColumnIndex}-${grouping.targetColumnIndex}`
+const getColumnName = (column) => column?.display_name || column?.name || ''
 
 const NodeFilterButton = (props) => {
   const {
@@ -38,7 +38,8 @@ const NodeFilterButton = (props) => {
     minConnections,
     amountLabel,
     onNetworkFiltersChange,
-    groupings,
+    groupNodeColumns,
+    groupByOptions,
     groupBy,
     onGroupByChange,
   } = props
@@ -118,39 +119,56 @@ const NodeFilterButton = (props) => {
     )
   }
 
-  // Nodes grouped by a column that describes them (see networkGrouping.js), or not
-  const renderGroupBy = () => (
-    <div className='network-filter-setting network-group-by-setting'>
-      <div className='network-filter-setting-label'>Group by</div>
-      <Select
-        size='small'
-        outlined
-        fullWidth
-        value={groupBy ? getGroupingValue(groupBy) : NOT_GROUPED}
-        options={[
-          { value: NOT_GROUPED, label: 'None' },
-          ...groupings.map((grouping) => ({ value: getGroupingValue(grouping), label: grouping.label })),
-        ]}
-        onChange={(value) => {
-          const grouping = groupings.find((option) => getGroupingValue(option) === value)
-          onGroupByChange(
-            grouping
-              ? { sourceColumnIndex: grouping.sourceColumnIndex, targetColumnIndex: grouping.targetColumnIndex }
-              : null,
-          )
-        }}
-      />
-    </div>
-  )
+  // Each side's nodes grouped by a column (see networkGrouping.js), or not. A side that isn't grouped keeps its
+  // node column; with neither grouped, there's no grouping.
+  const groupBySides = [
+    { key: 'sourceColumnIndex', options: groupByOptions?.sourceOptions ?? [] },
+    { key: 'targetColumnIndex', options: groupByOptions?.targetOptions ?? [] },
+  ]
+  const renderGroupBy = ({ key, options }) => {
+    const nodeColumnIndex = groupNodeColumns?.[key]
+    const nodeName = getColumnName(columns[nodeColumnIndex])
+    const current = groupBy ? groupBy[key] : nodeColumnIndex
+    const picked = options.find((option) => option.index === current)
+    return (
+      <div className='network-filter-setting network-group-by-setting' key={key}>
+        <div className='network-filter-setting-label'>Group {nodeName} by</div>
+        <Select
+          size='small'
+          outlined
+          fullWidth
+          value={picked ? `${picked.index}` : NOT_GROUPED}
+          options={[
+            { value: NOT_GROUPED, label: 'None' },
+            ...options.map((option) => ({ value: `${option.index}`, label: getColumnName(columns[option.index]) })),
+          ]}
+          onChange={(value) => {
+            const next = {
+              sourceColumnIndex: groupBy ? groupBy.sourceColumnIndex : groupNodeColumns.sourceColumnIndex,
+              targetColumnIndex: groupBy ? groupBy.targetColumnIndex : groupNodeColumns.targetColumnIndex,
+              [key]: value === NOT_GROUPED ? nodeColumnIndex : Number(value),
+            }
+            const isGrouped =
+              next.sourceColumnIndex !== groupNodeColumns.sourceColumnIndex ||
+              next.targetColumnIndex !== groupNodeColumns.targetColumnIndex
+            onGroupByChange(isGrouped ? next : null)
+          }}
+        />
+        {picked?.splitsNodes && (
+          <div className='network-filter-setting-note'>Some {nodeName} values fall in more than one group</div>
+        )}
+      </div>
+    )
+  }
 
   const renderSettings = () => {
-    const canGroup = !!onGroupByChange && groupings.length > 0
+    const canGroup = !!onGroupByChange && !!groupNodeColumns && groupBySides.some(({ options }) => options.length > 0)
     if (!canGroup && !onNetworkFiltersChange) {
       return null
     }
     return (
       <div className='network-filter-settings' onClick={(e) => e.stopPropagation()}>
-        {canGroup && renderGroupBy()}
+        {canGroup && groupBySides.map(renderGroupBy)}
         {onNetworkFiltersChange && renderSizeFilters()}
       </div>
     )
@@ -165,7 +183,7 @@ const NodeFilterButton = (props) => {
           size='small'
           outlined
           fullWidth
-          value={maxNodes ?? ALL_NODES}
+          value={maxNodes || ALL_NODES}
           options={NETWORK_MAX_NODE_OPTIONS.map((option) => ({
             value: option ?? ALL_NODES,
             label: option ? option.toLocaleString() : 'All',
@@ -275,15 +293,20 @@ NodeFilterButton.propTypes = {
   minConnections: PropTypes.number,
   amountLabel: PropTypes.string,
   onNetworkFiltersChange: PropTypes.func,
-  // Grouping nodes (see networkGrouping.js): the groupings found, with their labels, and the one drawn (null:
-  // none); without onGroupByChange or any groupings there's no Group by setting
-  groupings: PropTypes.arrayOf(
-    PropTypes.shape({
-      sourceColumnIndex: PropTypes.number,
-      targetColumnIndex: PropTypes.number,
-      label: PropTypes.string,
-    }),
-  ),
+  // Grouping nodes (see networkGrouping.js): the node columns, each side's options (findNetworkGroupings), and
+  // the grouping drawn (null: none); without onGroupByChange or any option there's no Group by setting
+  groupNodeColumns: PropTypes.shape({
+    sourceColumnIndex: PropTypes.number,
+    targetColumnIndex: PropTypes.number,
+  }),
+  groupByOptions: PropTypes.shape({
+    sourceOptions: PropTypes.arrayOf(
+      PropTypes.shape({ index: PropTypes.number, describes: PropTypes.bool, splitsNodes: PropTypes.bool }),
+    ),
+    targetOptions: PropTypes.arrayOf(
+      PropTypes.shape({ index: PropTypes.number, describes: PropTypes.bool, splitsNodes: PropTypes.bool }),
+    ),
+  }),
   groupBy: PropTypes.shape({
     sourceColumnIndex: PropTypes.number,
     targetColumnIndex: PropTypes.number,
@@ -297,7 +320,8 @@ NodeFilterButton.defaultProps = {
   minConnections: 1,
   amountLabel: 'amount',
   onNetworkFiltersChange: undefined,
-  groupings: [],
+  groupNodeColumns: undefined,
+  groupByOptions: undefined,
   groupBy: null,
   onGroupByChange: undefined,
 }

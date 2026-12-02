@@ -25,12 +25,11 @@ import RecenterButton from './RecenterButton'
 import { DEFAULT_NETWORK_MAX_NODES, filterNetworkRows } from './networkFilters'
 import {
   findNetworkGroupings,
-  labelGroupings,
   getGroupMembership,
   getLargestMembers,
-  getMemberLabel,
   getDrawnEnd,
   getMemberNodeId,
+  isAvailableGrouping,
   isDrawnRow,
   isSameGrouping,
 } from './networkGrouping'
@@ -323,41 +322,43 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       }),
     [props.columns, selectedSourceColumnIndex, selectedTargetColumnIndex, selectedWeightColumnIndex],
   )
-  // Nodes can be grouped by a column that describes them, eg. each wallet's organization (see
-  // networkGrouping.js). A large network opens grouped; a choice made here is saved with the chart, as column
-  // indices only. A saved grouping that's no longer found falls back to the default, without saving it.
-  const groupingOptions = useMemo(() => {
-    const { groupings, nodeCount } = findNetworkGroupings(props.data || [], props.columns || [], nodeColumns)
-    return {
-      nodeCount,
-      groupings: labelGroupings(props.columns, groupings),
-    }
-  }, [props.data, props.columns, nodeColumns])
+  // Each side's nodes can be grouped by any of the query's other text columns, eg. each wallet's organization
+  // (see networkGrouping.js). A large network opens grouped by the columns that describe its nodes best; a
+  // choice made here is saved with the chart, as column indices only, and no grouping as `false` (not null, which
+  // a host may drop; an older saved null still means no grouping). A saved grouping that can't be drawn any more
+  // falls back to the default, without saving it.
+  const groupingOptions = useMemo(
+    () => findNetworkGroupings(props.data || [], props.columns || [], nodeColumns),
+    [props.data, props.columns, nodeColumns],
+  )
   // undefined until a grouping is picked here
   const [pickedGroupBy, setPickedGroupBy] = useState(undefined)
   const savedGroupBy = props.initialChartControls?.networkGroupBy
   const groupBy = useMemo(() => {
     const choice = pickedGroupBy !== undefined ? pickedGroupBy : savedGroupBy
-    if (choice === null) {
+    if (choice === null || choice === false) {
       return null
     }
-    const found =
-      groupingOptions.groupings.find((grouping) => isSameGrouping(grouping, choice)) ??
-      (groupingOptions.nodeCount > DEFAULT_NETWORK_MAX_NODES ? groupingOptions.groupings[0] : undefined)
+    const found = isAvailableGrouping(choice, groupingOptions, nodeColumns)
+      ? choice
+      : groupingOptions.nodeCount > DEFAULT_NETWORK_MAX_NODES
+      ? groupingOptions.defaultGrouping
+      : null
     return found ? { sourceColumnIndex: found.sourceColumnIndex, targetColumnIndex: found.targetColumnIndex } : null
     // The saved choice by its indices: the host can pass a new controls object on every render
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     groupingOptions,
+    nodeColumns,
     pickedGroupBy,
-    savedGroupBy === null,
+    savedGroupBy === null || savedGroupBy === false,
     savedGroupBy?.sourceColumnIndex,
     savedGroupBy?.targetColumnIndex,
   ])
   const updateGroupBy = (next) => {
     const networkGroupBy = next
       ? { sourceColumnIndex: next.sourceColumnIndex, targetColumnIndex: next.targetColumnIndex }
-      : null
+      : false
     setPickedGroupBy(networkGroupBy)
     props.onChartControlsChange?.({ ...(props.initialChartControls || {}), networkGroupBy })
   }
@@ -377,7 +378,6 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
     () => (groupBy ? getGroupMembership(props.data || [], nodeColumns, groupBy) : null),
     [props.data, nodeColumns, groupBy],
   )
-  const memberLabel = getMemberLabel(props.columns, nodeColumns)
   // For d3, which draws each group's ring and member count when the graph is built
   const groupMembershipRef = useRef(groupMembership)
   groupMembershipRef.current = groupMembership
@@ -425,16 +425,18 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
     networkColumns.weightColumnIndex === null ? null : props.columns?.[networkColumns.weightColumnIndex]
   const amountLabel = weightColumn ? weightColumn.display_name || weightColumn.name : 'Count'
   const savedControls = props.initialChartControls || {}
+  // Every node is saved as 0 (not null, which a host may drop; an older saved null still means every node), and
+  // held here as null
   const [maxNodes, setMaxNodes] = useState(
-    savedControls.networkMaxNodes !== undefined ? savedControls.networkMaxNodes : DEFAULT_NETWORK_MAX_NODES,
+    savedControls.networkMaxNodes !== undefined ? savedControls.networkMaxNodes || null : DEFAULT_NETWORK_MAX_NODES,
   )
   const [minAmount, setMinAmount] = useState(savedControls.networkMinAmount ?? null)
   const [minConnections, setMinConnections] = useState(savedControls.networkMinConnections ?? 1)
   const updateNetworkFilters = (updates) => {
-    const next = { networkMaxNodes: maxNodes, networkMinAmount: minAmount, networkMinConnections: minConnections }
+    const next = { networkMaxNodes: maxNodes || 0, networkMinAmount: minAmount, networkMinConnections: minConnections }
     if ('maxNodes' in updates) {
-      setMaxNodes(updates.maxNodes)
-      next.networkMaxNodes = updates.maxNodes
+      setMaxNodes(updates.maxNodes || null)
+      next.networkMaxNodes = updates.maxNodes || 0
     }
     if ('minAmount' in updates) {
       setMinAmount(updates.minAmount)
@@ -727,9 +729,10 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       const senderLabel = senderColumnName
       const receiverLabel = receiverColumnName
 
-      // A group says how many of the network's own nodes it holds
+      // A group says how many of the network's own nodes it holds. Not named for the node column ("Wallets"):
+      // its name can't be made plural in every language.
       const memberCount = d?.isMember ? undefined : groupMembership?.members.get(d?.id)?.size
-      const membersLine = memberCount ? `${countFmt.format(memberCount)} ${memberLabel}<br/>` : ''
+      const membersLine = memberCount > 1 ? `${countFmt.format(memberCount)} members<br/>` : ''
 
       let tooltipContent = `
        <div>
@@ -780,7 +783,6 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       nodeColumns,
       selectedWeightColumnIndex,
       groupMembership,
-      memberLabel,
     ],
   )
 
@@ -3245,7 +3247,7 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
         : countFormat.format(memberCount)
     const subtitle = [
       replay ? replay.title : null,
-      memberCount ? `${memberCountText} ${memberLabel}` : null,
+      memberCount ? `${memberCountText} members` : null,
       `${countFormat.format(total)} ${total === 1 ? 'transfer' : 'transfers'}`,
     ]
       .filter(Boolean)
@@ -3460,7 +3462,10 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
             classString.includes('amount-dropdown-item') ||
             classString.includes('source-dropdown') ||
             classString.includes('target-dropdown') ||
-            classString.includes('amount-dropdown')
+            classString.includes('amount-dropdown') ||
+            // The menu of a Select in the filter menu (eg. Group by), which opens outside it. Closing the filter
+            // menu here, on mouseup, would take the Select away before its option's click.
+            classString.includes('react-autoql-select-popover-container')
           ) {
             return true
           }
@@ -3556,7 +3561,10 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
             classString.includes('amount-dropdown-item') ||
             classString.includes('source-dropdown') ||
             classString.includes('target-dropdown') ||
-            classString.includes('amount-dropdown')
+            classString.includes('amount-dropdown') ||
+            // The menu of a Select in the filter menu (eg. Group by), which opens outside it. Closing the filter
+            // menu here, on mouseup, would take the Select away before its option's click.
+            classString.includes('react-autoql-select-popover-container')
           ) {
             return true
           }
@@ -3682,7 +3690,8 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
                 classString.includes('filter-dropdown-container') ||
                 classString.includes('amount-dropdown-item') ||
                 classString.includes('amount-dropdown-popover-content') ||
-                classString.includes('amount-dropdown-container')
+                classString.includes('amount-dropdown-container') ||
+                classString.includes('react-autoql-select-popover-container')
               ) {
                 return true
               }
@@ -3767,7 +3776,8 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
             minConnections={minConnections}
             amountLabel={amountLabel}
             onNetworkFiltersChange={updateNetworkFilters}
-            groupings={groupingOptions.groupings}
+            groupNodeColumns={nodeColumns}
+            groupByOptions={groupingOptions}
             groupBy={groupBy}
             onGroupByChange={updateGroupBy}
           />
@@ -3864,14 +3874,19 @@ ChataNetworkGraph.propTypes = {
   // under network*
   initialChartControls: PropTypes.shape({
     timeAnimation: PropTypes.shape({}),
+    // 0 (or null, saved before): every node
     networkMaxNodes: PropTypes.number,
     networkMinAmount: PropTypes.number,
     networkMinConnections: PropTypes.number,
-    // Grouping nodes by a column that describes them (null: not grouped)
-    networkGroupBy: PropTypes.shape({
-      sourceColumnIndex: PropTypes.number,
-      targetColumnIndex: PropTypes.number,
-    }),
+    // Grouping each side's nodes by a column (a side not grouped keeps its node column); false (or null, saved
+    // before): not grouped
+    networkGroupBy: PropTypes.oneOfType([
+      PropTypes.oneOf([false]),
+      PropTypes.shape({
+        sourceColumnIndex: PropTypes.number,
+        targetColumnIndex: PropTypes.number,
+      }),
+    ]),
   }),
   onChartControlsChange: PropTypes.func,
 }

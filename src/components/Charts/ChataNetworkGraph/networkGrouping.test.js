@@ -1,12 +1,11 @@
 import {
   findNetworkGroupings,
   findNodeGroupColumns,
-  getGroupingLabel,
+  getGroupByOptions,
   getGroupMembership,
   getLargestMembers,
-  getMemberLabel,
+  isAvailableGrouping,
   isSameGrouping,
-  labelGroupings,
 } from './networkGrouping'
 import { aggregateNetworkRows } from './networkReplay'
 
@@ -100,52 +99,17 @@ describe('findNodeGroupColumns', () => {
     const hidden = columns.map((col, i) => (i === 4 ? { ...col, is_visible: false } : col))
     expect(findNodeGroupColumns(rows, hidden, 3, [3, 6])).toEqual([])
   })
-
-  test("prefers a column named like the node's, then fewer values", () => {
-    // A region per sender, with fewer values than the organization, but not named like the sender
-    const withRegion = [...columns, column('a0_sender.region', 'Region')]
-    const regionRows = rows.map((row) => [...row, Number(row[3].slice(2)) % 2 ? 'East' : 'West'])
-    expect(findNodeGroupColumns(regionRows, withRegion, 3, [3, 6])).toEqual([4, 9])
-    // Without the shared name, the one with fewer values comes first
-    const unnamed = withRegion.map((col, i) => (i === 4 ? { ...col, display_name: 'Organization' } : col))
-    expect(findNodeGroupColumns(regionRows, unnamed, 3, [3, 6])).toEqual([9, 4])
-  })
 })
 
 describe('findNetworkGroupings', () => {
-  test('pairs the sender and receiver organizations', () => {
-    const { groupings, nodeCount } = findNetworkGroupings(makeRows(), columns, nodeColumns)
-    expect(groupings).toEqual([{ sourceColumnIndex: 4, targetColumnIndex: 7 }])
+  test('groups by the sender and receiver organizations, and counts the nodes', () => {
+    const { defaultGrouping, nodeCount } = findNetworkGroupings(makeRows(), columns, nodeColumns)
+    expect(defaultGrouping).toEqual({ sourceColumnIndex: 4, targetColumnIndex: 7 })
     expect(nodeCount).toBe(80)
   })
 
-  test('a side with nothing to group by keeps its own column', () => {
-    const rows = makeRows().map((row) => [...row.slice(0, 7), row[8], row[8]])
-    expect(findNetworkGroupings(rows, columns, nodeColumns).groupings).toEqual([
-      { sourceColumnIndex: 4, targetColumnIndex: 6 },
-    ])
-  })
-
   test('nothing to group by', () => {
-    expect(findNetworkGroupings(makeRows().slice(0, 40), columns, nodeColumns).groupings).toEqual([])
-    expect(findNetworkGroupings([], columns, nodeColumns).groupings).toEqual([])
-  })
-})
-
-describe('labels', () => {
-  test('one name when both sides group by the same thing', () => {
-    expect(getGroupingLabel(columns, { sourceColumnIndex: 4, targetColumnIndex: 7 })).toBe('Organization')
-  })
-
-  test("both names when they don't", () => {
-    expect(getGroupingLabel(columns, { sourceColumnIndex: 4, targetColumnIndex: 6 })).toBe(
-      'Sender Organization / Receiver Wallet',
-    )
-  })
-
-  test('members are called by what the node columns have in common', () => {
-    expect(getMemberLabel(columns, nodeColumns)).toBe('Wallets')
-    expect(getMemberLabel(columns, { sourceColumnIndex: 3, targetColumnIndex: 4 })).toBe('members')
+    expect(findNetworkGroupings([], columns, nodeColumns).defaultGrouping).toBeNull()
   })
 })
 
@@ -158,47 +122,6 @@ const makeInternalRows = (walletCount = 40) =>
     const org = ORGS[s % 4]
     return ['2024-01-10T00:00:00.000Z', `P ${i % 7}`, org, `S ${s}`, org, 1 + (i % 10), `R ${r}`, org, `event-${i}`]
   })
-
-describe('D1 Group by options', () => {
-  const labelsOf = (rows, cols = columns) =>
-    labelGroupings(cols, findNetworkGroupings(rows, cols, nodeColumns).groupings).map((option) => option.label)
-
-  test('D1 every organization describes every wallet: one option, Sender / Receiver Organization, "Organization"', () => {
-    const { groupings } = findNetworkGroupings(makeInternalRows(), columns, nodeColumns)
-    expect(groupings[0]).toEqual({ sourceColumnIndex: 4, targetColumnIndex: 7 })
-    // Provider Organization with itself, and Receiver with Sender, are named for the other wallets
-    expect(groupings).toEqual([{ sourceColumnIndex: 4, targetColumnIndex: 7 }])
-    expect(labelsOf(makeInternalRows())).toEqual(['Organization'])
-  })
-
-  test('D1 only the best option uses the shared name; the others say both columns', () => {
-    // A region per wallet too, with more values than the organizations, so it comes second
-    const withRegions = [
-      ...columns,
-      column('a0_sender.region', 'Sender Region'),
-      column('a0_receiver.region', 'Receiver Region'),
-    ]
-    const rows = makeRows().map((row) => [
-      ...row,
-      `Region ${Number(row[3].slice(2)) % 5}`,
-      `Region ${Number(row[6].slice(2)) % 5}`,
-    ])
-    expect(findNetworkGroupings(rows, withRegions, nodeColumns).groupings).toEqual([
-      { sourceColumnIndex: 4, targetColumnIndex: 7 },
-      { sourceColumnIndex: 9, targetColumnIndex: 10 },
-    ])
-    const labels = labelsOf(rows, withRegions)
-    expect(labels).toEqual(['Organization', 'Sender Region / Receiver Region'])
-    expect(new Set(labels).size).toBe(labels.length)
-  })
-
-  test('D1 a pairing named for the other wallets is kept when it is the only one', () => {
-    const hidden = columns.map((col, i) => (i === 4 || i === 7 ? { ...col, is_visible: false } : col))
-    expect(findNetworkGroupings(makeInternalRows(), hidden, nodeColumns).groupings).toEqual([
-      { sourceColumnIndex: 2, targetColumnIndex: 2 },
-    ])
-  })
-})
 
 describe('getGroupMembership', () => {
   test('each group knows its wallets, and each wallet its group', () => {
@@ -254,4 +177,75 @@ test('isSameGrouping', () => {
   ).toBe(false)
   expect(isSameGrouping(null, null)).toBe(true)
   expect(isSameGrouping(null, { sourceColumnIndex: 4, targetColumnIndex: 7 })).toBe(false)
+})
+
+describe('H2 getGroupByOptions', () => {
+  test('H2 every visible text column but the node columns, the ones that describe the nodes first', () => {
+    const rows = makeRows()
+    const senders = getGroupByOptions(rows, columns, 3, [3, 6])
+    expect(senders.map((option) => option.index)).toEqual([4, 1, 2, 7, 8])
+    expect(senders.map((option) => option.describes)).toEqual([true, false, false, false, false])
+    // Each says whether some node falls in more than one of its groups
+    expect(senders.map((option) => option.splitsNodes)).toEqual([false, true, true, true, true])
+    expect(getGroupByOptions(rows, columns, 6, [3, 6]).map((option) => option.index)).toEqual([7, 1, 2, 4, 8])
+  })
+
+  test('H2 the default groups each side by its best column, and a side with none keeps its own', () => {
+    expect(findNetworkGroupings(makeRows(), columns, nodeColumns).defaultGrouping).toEqual({
+      sourceColumnIndex: 4,
+      targetColumnIndex: 7,
+    })
+    const rows = makeRows().map((row) => [...row.slice(0, 7), row[8], row[8]])
+    expect(findNetworkGroupings(rows, columns, nodeColumns).defaultGrouping).toEqual({
+      sourceColumnIndex: 4,
+      targetColumnIndex: 6,
+    })
+    expect(findNetworkGroupings(makeRows().slice(0, 40), columns, nodeColumns).defaultGrouping).toBeNull()
+  })
+
+  test('H2 any offered column on either side is a grouping to draw; anything else is not', () => {
+    const options = findNetworkGroupings(makeRows(), columns, nodeColumns)
+    expect(isAvailableGrouping({ sourceColumnIndex: 2, targetColumnIndex: 6 }, options, nodeColumns)).toBe(true)
+    expect(isAvailableGrouping({ sourceColumnIndex: 7, targetColumnIndex: 4 }, options, nodeColumns)).toBe(true)
+    // Not a text column, hidden, gone, or not grouped at all
+    expect(isAvailableGrouping({ sourceColumnIndex: 5, targetColumnIndex: 7 }, options, nodeColumns)).toBe(false)
+    expect(isAvailableGrouping({ sourceColumnIndex: 4, targetColumnIndex: 99 }, options, nodeColumns)).toBe(false)
+    expect(isAvailableGrouping({ sourceColumnIndex: 3, targetColumnIndex: 6 }, options, nodeColumns)).toBe(false)
+  })
+})
+
+describe('H5 ranked by the data, not by words', () => {
+  test('H5 fewer values first, whatever the columns are called', () => {
+    const withRegion = [...columns, column('a0_sender.region', 'Region')]
+    const regionRows = makeRows().map((row) => [...row, Number(row[3].slice(2)) % 2 ? 'East' : 'West'])
+    expect(findNodeGroupColumns(regionRows, withRegion, 3, [3, 6])).toEqual([9, 4])
+  })
+
+  test('H5 a column more consistent within its nodes ranks before one with fewer values', () => {
+    // A region per sender with 2 values, but 1 sender of 40 in both
+    const withRegion = [...columns, column('a0_sender.region', 'Region')]
+    const regionRows = makeRows().map((row, i) => [...row, i === 0 || Number(row[3].slice(2)) % 2 ? 'East' : 'West'])
+    expect(findNodeGroupColumns(regionRows, withRegion, 3, [3, 6])).toEqual([4, 9])
+  })
+
+  test('H5 a shared leading word only breaks a tie: every organization describes every wallet', () => {
+    expect(findNodeGroupColumns(makeInternalRows(), columns, 3, [3, 6])).toEqual([4, 2, 7])
+    expect(findNodeGroupColumns(makeInternalRows(), columns, 6, [3, 6])).toEqual([7, 2, 4])
+    expect(findNetworkGroupings(makeInternalRows(), columns, nodeColumns).defaultGrouping).toEqual({
+      sourceColumnIndex: 4,
+      targetColumnIndex: 7,
+    })
+  })
+
+  test('H5 names with no shared leading word rank by the data alone', () => {
+    const named = columns.map((col, i) => ({ ...col, display_name: `列${i}` }))
+    expect(findNodeGroupColumns(makeInternalRows(), named, 3, [3, 6])).toEqual([2, 4, 7])
+  })
+
+  test('H5 no word-based helpers are left: no member label, no synthesized grouping names', () => {
+    const grouping = require('./networkGrouping')
+    expect(grouping.getMemberLabel).toBeUndefined()
+    expect(grouping.labelGroupings).toBeUndefined()
+    expect(grouping.getGroupingLabel).toBeUndefined()
+  })
 })

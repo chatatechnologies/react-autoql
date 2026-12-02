@@ -390,6 +390,12 @@
   color: var(--react-autoql-text-color-secondary);
 }
 
+// Under a Group by Select whose column puts some nodes in more than one group
+.network-filter-setting-note {
+  font-size: 0.7rem;
+  color: var(--react-autoql-text-color-secondary);
+}
+
 // Says how much of a large network is shown. The fill attribute is for the exported PNG; this follows the theme.
 .network-filter-notice {
   fill: var(--react-autoql-text-color-secondary, var(--react-autoql-text-color-primary));

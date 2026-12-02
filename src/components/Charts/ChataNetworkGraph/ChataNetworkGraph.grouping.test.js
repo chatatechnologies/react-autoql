@@ -151,9 +151,7 @@ describe('ChataNetworkGraph: grouping nodes', () => {
     const wrapper = await setup({ data: small })
     expect(getNodes(wrapper)).toHaveLength(80)
     expect(wrapper.find(NodeFilterButton).prop('groupBy')).toBeNull()
-    expect(wrapper.find(NodeFilterButton).prop('groupings')).toEqual([
-      expect.objectContaining({ ...BY_ORGANIZATION, label: 'Organization' }),
-    ])
+    expect(wrapper.find(NodeFilterButton).prop('groupByOptions').defaultGrouping).toEqual(BY_ORGANIZATION)
   })
 
   test('picking a grouping draws it and saves it with the chart', async () => {
@@ -164,7 +162,7 @@ describe('ChataNetworkGraph: grouping nodes', () => {
     expect(getNodes(wrapper).length).toBeGreaterThan(200)
     expect(getNodes(wrapper).length).toBeLessThanOrEqual(250)
     expect(getNodeNames(wrapper).every((name) => /^[SR] \d+$/.test(name))).toBe(true)
-    expect(onChartControlsChange).toHaveBeenLastCalledWith({ networkMaxNodes: 250, networkGroupBy: null })
+    expect(onChartControlsChange).toHaveBeenLastCalledWith({ networkMaxNodes: 250, networkGroupBy: false })
 
     await changeGroupBy(wrapper, BY_ORGANIZATION, 4)
     expect(getNodeNames(wrapper).sort()).toEqual(ORGS)
@@ -192,7 +190,8 @@ describe('ChataNetworkGraph: grouping nodes', () => {
     const small$ = await setup({
       data: small,
       onChartControlsChange,
-      initialChartControls: { networkGroupBy: { sourceColumnIndex: 2, targetColumnIndex: 7 } },
+      // Grouped by a date column, which isn't offered
+      initialChartControls: { networkGroupBy: { sourceColumnIndex: 0, targetColumnIndex: 7 } },
     })
     expect(getNodes(small$)).toHaveLength(80)
     expect(onChartControlsChange).not.toHaveBeenCalled()
@@ -208,7 +207,7 @@ describe('ChataNetworkGraph: grouping nodes', () => {
     expect(link.__data__.count).toBe(between.length)
 
     // Acme: senders S 0, S 4, ... and receivers R 3, R 7, ...
-    expect(hover(getNode(wrapper, 'Acme'))).toContain('150 Wallets')
+    expect(hover(getNode(wrapper, 'Acme'))).toContain('150 members')
     expect(hover(link)).toContain('Sender Organization → Receiver Organization')
   })
 
@@ -270,7 +269,13 @@ describe('ChataNetworkGraph: grouping nodes', () => {
 })
 
 describe('NodeFilterButton: Group by', () => {
-  const groupings = [{ ...BY_ORGANIZATION, label: 'Organization' }]
+  const groupByOptions = {
+    sourceOptions: [
+      { index: 4, describes: true, splitsNodes: false },
+      { index: 2, describes: false, splitsNodes: true },
+    ],
+    targetOptions: [{ index: 7, describes: true, splitsNodes: false }],
+  }
   const setupButton = (props = {}) =>
     mount(
       <svg>
@@ -293,28 +298,48 @@ describe('NodeFilterButton: Group by', () => {
           buttonY={45}
           buttonSize={30}
           onNetworkFiltersChange={() => {}}
-          groupings={groupings}
+          groupNodeColumns={{ sourceColumnIndex: 3, targetColumnIndex: 6 }}
+          groupByOptions={groupByOptions}
           groupBy={null}
           onGroupByChange={() => {}}
           {...props}
         />
       </svg>,
     )
+  const getSelects = (wrapper) =>
+    wrapper
+      .find('.network-group-by-setting')
+      .hostNodes()
+      .map((setting) => setting.find(Select))
 
-  test('lists None and each grouping, and picking one passes its columns on', () => {
+  test('lists None and each column per side, and picking one passes both sides on', () => {
     const onGroupByChange = jest.fn()
     const wrapper = setupButton({ onGroupByChange })
-    const select = wrapper.find('.network-group-by-setting').find(Select)
-    expect(select.prop('options').map((option) => option.label)).toEqual(['None', 'Organization'])
-    expect(select.prop('value')).toBe(select.prop('options')[0].value)
-    select.prop('onChange')(select.prop('options')[1].value)
-    expect(onGroupByChange).toHaveBeenCalledWith(BY_ORGANIZATION)
-    select.prop('onChange')(select.prop('options')[0].value)
+    const [senders, receivers] = getSelects(wrapper)
+    expect(senders.prop('options').map((option) => option.label)).toEqual([
+      'None',
+      'Sender Organization',
+      'Provider Organization',
+    ])
+    expect(receivers.prop('options').map((option) => option.label)).toEqual(['None', 'Receiver Organization'])
+    expect(senders.prop('value')).toBe(senders.prop('options')[0].value)
+    senders.prop('onChange')(senders.prop('options')[1].value)
+    expect(onGroupByChange).toHaveBeenLastCalledWith({ sourceColumnIndex: 4, targetColumnIndex: 6 })
+    receivers.prop('onChange')(receivers.prop('options')[1].value)
+    expect(onGroupByChange).toHaveBeenLastCalledWith({ sourceColumnIndex: 3, targetColumnIndex: 7 })
+  })
+
+  test('None on the last grouped side is no grouping', () => {
+    const onGroupByChange = jest.fn()
+    const wrapper = setupButton({ onGroupByChange, groupBy: { sourceColumnIndex: 4, targetColumnIndex: 6 } })
+    const [senders] = getSelects(wrapper)
+    expect(senders.prop('value')).toBe('4')
+    senders.prop('onChange')(senders.prop('options')[0].value)
     expect(onGroupByChange).toHaveBeenLastCalledWith(null)
   })
 
   test('with nothing to group by, there is no Group by setting', () => {
-    const wrapper = setupButton({ groupings: [] })
+    const wrapper = setupButton({ groupByOptions: { sourceOptions: [], targetOptions: [] } })
     expect(wrapper.find('.network-group-by-setting').exists()).toBe(false)
   })
 })
