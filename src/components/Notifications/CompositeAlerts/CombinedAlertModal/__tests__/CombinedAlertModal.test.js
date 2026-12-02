@@ -2,6 +2,7 @@ import React from 'react'
 import { mount } from 'enzyme'
 import { act } from 'react-dom/test-utils'
 import CombinedAlertModal from '../CombinedAlertModal'
+import { Select } from '../../../../Select'
 import { fetchDataAlerts, previewDataAlert, createDataAlert, updateDataAlert } from 'autoql-fe-utils'
 
 jest.mock('autoql-fe-utils', () => ({
@@ -200,6 +201,72 @@ describe('CombinedAlertModal', () => {
     expect(dataAlert.id).toBe('composite-1')
     expect(dataAlert.message).toBe('Call them')
     expect(dataAlert.expression.map((term) => term.id)).toEqual(['term-1', 'term-2'])
+  })
+
+  it('asks for a match column when the saved one is gone, instead of swapping one in', async () => {
+    const savedOnGoneColumn = {
+      ...existingComposite,
+      expression: existingComposite.expression.map((term) => ({ ...term, join_columns: ['client_id'] })),
+    }
+    const wrapper = mount(
+      <CombinedAlertModal authentication={authentication} currentDataAlert={savedOnGoneColumn} isVisible />,
+    )
+    await settle(wrapper)
+
+    expect(wrapper.find('.react-autoql-combined-alert-readback').text()).toBe(
+      'Choose what to match High cash drag and Dormant accounts on.',
+    )
+    expect(wrapper.find('.react-autoql-combined-alert-hint.is-warning').text()).toContain(
+      "client_id isn't in these alerts' latest results any more.",
+    )
+    expect(wrapper.find(Select).first().prop('value')).toBeNull()
+
+    const saveButton = findButton(wrapper, 'Save changes')
+    expect(saveButton.hasClass('disabled')).toBe(true)
+    saveButton.simulate('click')
+    await settle(wrapper)
+    expect(updateDataAlert).not.toHaveBeenCalled()
+
+    act(() => {
+      wrapper.find(Select).first().prop('onChange')('household_name|household_name')
+    })
+    wrapper.update()
+    findButton(wrapper, 'Save changes').simulate('click')
+    await settle(wrapper)
+
+    expect(updateDataAlert).toHaveBeenCalledTimes(1)
+    const { dataAlert } = updateDataAlert.mock.calls[0][0]
+    expect(dataAlert.expression.map((term) => term.join_columns[0])).toEqual(['household_name', 'household_name'])
+  })
+
+  it('keeps the selected match column in the menu when it ranks below the first few', async () => {
+    const names = ['alpha', 'bravo', 'charlie', 'delta', 'echo', 'foxtrot', 'golf', 'hotel', 'india']
+    const wideResult = (extraColumns = []) => ({
+      columns: [col('household_name', 'Household'), ...names.map((name) => col(name, name)), ...extraColumns],
+      rows: [['Bennett Trust', ...names.map((name) => `${name} value`), ...extraColumns.map(() => 'J. Lee')]],
+    })
+    const wide = { cash: wideResult(), dormant: wideResult([col('advisor_name', 'Advisor')]) }
+    previewDataAlert.mockImplementation(({ dataAlertId }) =>
+      Promise.resolve({ data: { data: { query_result: { data: wide[dataAlertId] } } } }),
+    )
+    // Saved on a pair that ranks last, below the ten same-name pairs
+    const savedOnLowPair = {
+      ...existingComposite,
+      expression: [
+        { ...existingComposite.expression[0], join_columns: ['household_name'] },
+        { ...existingComposite.expression[1], join_columns: ['advisor_name'] },
+      ],
+    }
+    const wrapper = mount(
+      <CombinedAlertModal authentication={authentication} currentDataAlert={savedOnLowPair} isVisible />,
+    )
+    await settle(wrapper)
+
+    const select = wrapper.find(Select).first()
+    const values = select.prop('options').map((choice) => choice.value)
+    expect(values).toHaveLength(9)
+    expect(values[8]).toBe('household_name|advisor_name')
+    expect(select.prop('value')).toBe('household_name|advisor_name')
   })
 
   it('swaps the order of the two alerts', async () => {

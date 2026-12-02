@@ -116,8 +116,9 @@ const sameText = (a, b) => !!a && !!b && String(a).toLowerCase() === String(b).t
  * Each pair: { key, columnA, columnB, label, isUnique, hasOverlap, score }. isUnique is
  * undefined when either result has no rows to judge by.
  *
- * keepKey (a saved "columnA|columnB" pair) is always kept when both columns exist, so editing
- * an alert never silently swaps its match column for a "better" one.
+ * keepKey (the chosen or saved "columnA|columnB" pair) is kept however it ranks, as long as both
+ * columns can still be matched. When they can't, it's left out, and the modal asks for a new
+ * pair instead of swapping one in.
  */
 export const getSuggestedJoinColumnPairs = (queryResponseA, queryResponseB, { keepKey } = {}) => {
   const columnsA = getMatchableColumns(queryResponseA)
@@ -198,22 +199,31 @@ export const getIntersectionPreview = (queryResponseA, queryResponseB, pair) => 
   return preview
 }
 
+// The only statuses the update API takes. A composite's own status is IDLE.
+const UPDATABLE_STATUSES = ['ACTIVE', 'INACTIVE']
+
 /**
  * The data alert to save for two alerts and a match pair - the shape the composite-alerts
  * service expects: the first term carries the operator (INTERSECTS) and the last term
- * TERMINATOR. Editing keeps the existing term ids and sends the whole alert, since a partial
- * update isn't validated by the API.
+ * TERMINATOR.
+ *
+ * Editing starts from the saved alert and replaces only what this modal edits (title, message
+ * and expression, keeping the term ids). The whole alert goes out as a PUT, so everything else
+ * it stores goes back unchanged. The exception is a status the update API doesn't take, such
+ * as a composite's IDLE, which is left out.
  */
 export const buildCombinedAlert = ({ firstAlert, secondAlert, pair, title, message = '', currentDataAlert }) => {
   const termIds = Array.isArray(currentDataAlert?.expression) ? currentDataAlert.expression.map((term) => term?.id) : []
 
-  const dataAlert = {
+  const saved = currentDataAlert?.id ? { ...currentDataAlert } : null
+  if (saved && !UPDATABLE_STATUSES.includes(String(saved.status ?? '').toUpperCase())) {
+    delete saved.status
+  }
+
+  return {
+    ...(saved ?? { notification_type: 'EVENT', evaluation_mode: 'COMPOSITE', reset_period: null, projects: [] }),
     title: String(title ?? '').trim(),
     message: message ?? '',
-    notification_type: 'EVENT',
-    evaluation_mode: 'COMPOSITE',
-    reset_period: null,
-    projects: [],
     expression: [
       {
         id: termIds[0] || uuid(),
@@ -233,10 +243,4 @@ export const buildCombinedAlert = ({ firstAlert, secondAlert, pair, title, messa
       },
     ],
   }
-
-  if (currentDataAlert?.id) {
-    dataAlert.id = currentDataAlert.id
-  }
-
-  return dataAlert
 }

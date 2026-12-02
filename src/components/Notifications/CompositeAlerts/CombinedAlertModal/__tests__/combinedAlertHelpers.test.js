@@ -194,15 +194,60 @@ describe('buildCombinedAlert', () => {
     expect(dataAlert.expression[0].id).not.toBe(dataAlert.expression[1].id)
   })
 
-  it('keeps the alert id and term ids when editing', () => {
+  it('starts from the saved alert when editing, replacing only what the modal edits', () => {
     const currentDataAlert = {
       id: 'composite-1',
+      title: 'Old name',
+      message: 'Old note',
       evaluation_mode: 'COMPOSITE',
+      notification_type: 'PERIODIC',
+      reset_period: 'WEEK',
+      status: 'INACTIVE',
+      time_zone: 'America/Edmonton',
+      billing_units: 2,
+      description: 'Saved description',
+      project: { id: 'composite' },
+      expression: [term('DATA_ALERT', 'alert-a'), term('DATA_ALERT', 'alert-b')],
+    }
+    const dataAlert = buildCombinedAlert({
+      firstAlert,
+      secondAlert,
+      pair,
+      title: 'New name',
+      message: 'New note',
+      currentDataAlert,
+    })
+
+    expect(dataAlert).toMatchObject({
+      id: 'composite-1',
+      title: 'New name',
+      message: 'New note',
+      evaluation_mode: 'COMPOSITE',
+      notification_type: 'PERIODIC',
+      reset_period: 'WEEK',
+      status: 'INACTIVE',
+      time_zone: 'America/Edmonton',
+      billing_units: 2,
+      description: 'Saved description',
+      project: { id: 'composite' },
+    })
+    // Nothing a new alert would get is added to a saved one
+    expect(dataAlert).not.toHaveProperty('projects')
+    expect(dataAlert.expression.map((t) => t.id)).toEqual(['t-alert-a', 't-alert-b'])
+    expect(dataAlert.expression.map((t) => t.join_columns[0])).toEqual(['household_name', 'household_name'])
+  })
+
+  it("leaves out a status the update API doesn't take, like a composite's IDLE", () => {
+    const currentDataAlert = {
+      id: 'composite-1',
+      status: 'IDLE',
       expression: [term('DATA_ALERT', 'alert-a'), term('DATA_ALERT', 'alert-b')],
     }
     const dataAlert = buildCombinedAlert({ firstAlert, secondAlert, pair, title: 'x', currentDataAlert })
-    expect(dataAlert.id).toBe('composite-1')
-    expect(dataAlert.expression.map((t) => t.id)).toEqual(['t-alert-a', 't-alert-b'])
+
+    expect(dataAlert).not.toHaveProperty('status')
+    // The saved alert itself is left as it was
+    expect(currentDataAlert.status).toBe('IDLE')
   })
 })
 

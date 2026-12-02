@@ -313,9 +313,27 @@ export class CombinedAlertModal extends React.Component {
       return { status: 'unmatched', pairs }
     }
 
-    const pair = pairs.find((candidate) => candidate.key === pairKey) ?? pairs[0]
+    const pair = pairKey ? pairs.find((candidate) => candidate.key === pairKey) : pairs[0]
+    if (!pair) {
+      // The chosen (or saved) match columns aren't in the latest results. Ask for new ones
+      // rather than quietly saving another pair.
+      return { status: 'choose', pairs, missingPairKey: pairKey }
+    }
+
     const preview = getIntersectionPreview(first.queryResponse, second.queryResponse, pair)
     return { status: 'ready', pairs, pair, preview }
+  }
+
+  /** The pairs to offer: the best few, plus the selected one wherever it ranks. */
+  getMatchOptions = ({ pairs, pair }) => {
+    const options = pairs.slice(0, MAX_MATCH_OPTIONS)
+    return pair && !options.some((option) => option.key === pair.key) ? [...options, pair] : options
+  }
+
+  // "a|b" as the column names, for a pair whose columns aren't in the results to label it
+  describePairKey = (pairKey) => {
+    const [columnA, columnB] = String(pairKey ?? '').split('|')
+    return !columnB || columnA === columnB ? columnA : `${columnA} ↔ ${columnB}`
   }
 
   /** Why an option can't be combined with the other chosen alert, when we already know. */
@@ -567,23 +585,26 @@ export class CombinedAlertModal extends React.Component {
         <span className='react-autoql-combined-alert-label' id={labelId}>
           Match on
         </span>
-        {comparison.status === 'ready' ? (
+        {comparison.status === 'ready' || comparison.status === 'choose' ? (
           <>
             <Select
               fullWidth
               outlined
-              value={comparison.pair.key}
+              value={comparison.pair?.key ?? null}
+              placeholder='Choose a column'
               onChange={(pairKey) => this.setState({ pairKey })}
-              options={comparison.pairs.slice(0, MAX_MATCH_OPTIONS).map((pair, i) => ({
+              options={this.getMatchOptions(comparison).map((pair) => ({
                 value: pair.key,
                 label: pair.label,
                 listLabel: pair.label,
-                subtitle: this.describePair(pair, i === 0),
+                subtitle: this.describePair(pair, pair.key === comparison.pairs[0].key),
               }))}
             />
-            <span className='react-autoql-combined-alert-help'>
-              {this.describePair(comparison.pair, comparison.pair.key === comparison.pairs[0].key)}
-            </span>
+            {!!comparison.pair && (
+              <span className='react-autoql-combined-alert-help'>
+                {this.describePair(comparison.pair, comparison.pair.key === comparison.pairs[0].key)}
+              </span>
+            )}
           </>
         ) : (
           <div className='react-autoql-combined-alert-placeholder' aria-labelledby={labelId}>
@@ -675,6 +696,12 @@ export class CombinedAlertModal extends React.Component {
       )
     } else if (comparison.status === 'unmatched') {
       content = "These two alerts can't be combined."
+    } else if (comparison.status === 'choose') {
+      content = (
+        <>
+          Choose what to match {firstTitle} and {secondTitle} on.
+        </>
+      )
     } else {
       const noun = getColumnLabel(comparison.pair.columnA).toLowerCase()
       content = (
@@ -795,6 +822,18 @@ export class CombinedAlertModal extends React.Component {
       )
     }
 
+    if (comparison.status === 'choose') {
+      return (
+        <div className='react-autoql-combined-alert-hint is-warning'>
+          <Icon type='warning' />
+          <span>
+            <strong>{this.describePairKey(comparison.missingPairKey)}</strong>
+            {" isn't in these alerts' latest results any more. Choose what to match on."}
+          </span>
+        </div>
+      )
+    }
+
     const { preview, pair, pairs } = comparison
     const betterPair = pair.isUnique === false ? pairs.find((candidate) => candidate.isUnique) : null
     const noun = getColumnLabel(pair.columnA).toLowerCase()
@@ -898,6 +937,8 @@ export class CombinedAlertModal extends React.Component {
     let note = ''
     if (comparison.status === 'incomplete') {
       note = 'Choose both alerts to continue.'
+    } else if (comparison.status === 'choose') {
+      note = 'Choose what to match on to save it.'
     } else if (comparison.status === 'ready' && !this.getTitleValue().trim()) {
       note = 'Give it a name to save it.'
     }
