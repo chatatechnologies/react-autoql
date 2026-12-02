@@ -8,6 +8,7 @@ import { Tooltip } from '../../Tooltip'
 import { LoadingDots } from '../../LoadingDots'
 import { DataAlertModal } from '../DataAlertModal'
 import { CustomFilteredAlertModal } from '../CompositeAlerts/CustomFilteredAlertModal'
+import { CombinedAlertModal } from '../CompositeAlerts/CombinedAlertModal'
 import DataAlertListItem from './DataAlertListItem/DataAlertListItem'
 import { CustomScrollbars } from '../../CustomScrollbars'
 import { ErrorBoundary } from '../../../containers/ErrorHOC'
@@ -47,6 +48,7 @@ class DataAlerts extends React.Component {
     isEditModalVisible: false,
     startInEditMode: false,
     isCustomFilteredAlertModalVisible: false,
+    isCombinedAlertModalVisible: false,
     activeDataAlert: undefined,
 
     customAlertsList: undefined,
@@ -96,6 +98,10 @@ class DataAlerts extends React.Component {
   onCustomFilteredAlertSave = () => {
     this.getDataAlerts()
     this.setState({ isCustomFilteredAlertModalVisible: false })
+  }
+  onCombinedAlertSave = () => {
+    this.getDataAlerts()
+    this.setState({ isCombinedAlertModalVisible: false })
   }
 
   onDataAlertDeleteClick = (dataAlertDeleteId) => {
@@ -193,6 +199,27 @@ class DataAlerts extends React.Component {
       isCustomFilteredAlertModalVisible: true,
     })
   }
+  openCombinedAlertModal = (activeDataAlert) => {
+    this.setState({
+      activeDataAlert,
+      isCombinedAlertModalVisible: true,
+    })
+  }
+  renderCombinedAlertModal = () => {
+    return (
+      <CombinedAlertModal
+        key={`combined-${this.COMPONENT_KEY}`}
+        authentication={this.props.authentication}
+        isVisible={this.state.isCombinedAlertModalVisible}
+        onClose={() => this.setState({ isCombinedAlertModalVisible: false })}
+        currentDataAlert={this.state.activeDataAlert}
+        dataAlerts={this.state.customAlertsList}
+        onSave={this.onCombinedAlertSave}
+        onErrorCallback={this.props.onErrorCallback}
+        onSuccessAlert={this.props.onSuccessAlert}
+      />
+    )
+  }
   renderNotificationlist = (type, list) => {
     if (type === 'project' && !list?.length) {
       return null
@@ -229,6 +256,7 @@ class DataAlerts extends React.Component {
                   onErrorCallback={this.props.onErrorCallback}
                   openEditModal={this.openEditModal}
                   openCustomFilteredAlertModal={this.openCustomFilteredAlertModal}
+                  openCombinedAlertModal={this.openCombinedAlertModal}
                   onDeleteClick={() => this.onDataAlertDeleteClick(dataAlert?.id)}
                   tooltipID='react-autoql-notification-settings-tooltip'
                   onInitialize={this.getDataAlerts}
@@ -270,6 +298,7 @@ class DataAlerts extends React.Component {
             {this.renderNotificationlist('custom', customAlertsList)}
             {this.renderNotificationEditModal()}
             {this.renderCustomFilteredAlertModal()}
+            {this.renderCombinedAlertModal()}
             {this.renderDeleteDialog()}
             <Tooltip tooltipId='react-autoql-notification-settings-tooltip' delayShow={500} />
           </div>

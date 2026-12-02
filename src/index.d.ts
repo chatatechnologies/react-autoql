@@ -1377,6 +1377,70 @@ export declare const DataAlertModal: React.ComponentType<any>
 export declare const DataAlertDeleteDialog: React.ComponentType<any>
 export declare const DataAlertListItem: React.ComponentType<any>
 export declare const CustomFilteredAlertModal: React.ComponentType<any>
+
+/**
+ * Combines two saved data alerts into one composite alert that notifies when the same value
+ * (a household, an account...) shows up in both. Saved through the end-user data alerts API.
+ */
+export interface CombinedAlertModalProps {
+  authentication?: Authentication
+  dataFormatting?: DataFormatting
+  isVisible?: boolean
+  /** A saved combined alert to edit. */
+  currentDataAlert?: any
+  /** Fills in the first alert, e.g. from an alert's "Combine with…" action. */
+  initialDataAlert?: any
+  /** Alerts the user can choose from. When left out, the user's own alerts are fetched. */
+  dataAlerts?: any[]
+  onSave?: (response?: any) => void
+  onClose?: () => void
+  onOpened?: () => void
+  onClosed?: () => void
+  onErrorCallback?: (message?: string) => void
+  onSuccessAlert?: (message?: string) => void
+}
+export declare const CombinedAlertModal: React.ComponentType<CombinedAlertModalProps>
+
+export interface CombinedAlertJoinColumnPair {
+  key: string
+  columnA: any
+  columnB: any
+  label: string
+  /** undefined when either result has no rows to judge by */
+  isUnique?: boolean
+  hasOverlap: boolean
+  score: number
+}
+/** A composite alert: a custom filtered alert or a combined alert. */
+export declare function isCompositeAlert(dataAlert: any): boolean
+/** A composite whose terms are all saved alerts, as opposed to a custom filtered alert. */
+export declare function isChainedCompositeAlert(dataAlert: any): boolean
+export declare function getSuggestedJoinColumnPairs(
+  queryResponseA: any,
+  queryResponseB: any,
+  options?: { keepKey?: string },
+): CombinedAlertJoinColumnPair[]
+export declare function getIntersectionPreview(
+  queryResponseA: any,
+  queryResponseB: any,
+  pair?: CombinedAlertJoinColumnPair,
+): { columns: any[]; rows: any[][]; matchCount: number; rowCountA: number; rowCountB: number }
+export declare function buildCombinedAlert(args: {
+  firstAlert: any
+  secondAlert: any
+  pair: CombinedAlertJoinColumnPair
+  title: string
+  message?: string
+  currentDataAlert?: any
+}): any
+export declare function parseCombinedAlert(dataAlert: any): {
+  firstAlertId: string
+  secondAlertId: string
+  firstProjectId?: string
+  secondProjectId?: string
+  firstJoinColumn?: string
+  secondJoinColumn?: string
+} | null
 export declare const ScheduleBuilder: React.ComponentType<any>
 export declare const ConditionBuilder: React.ComponentType<any>
 export declare const NotificationIcon: React.ComponentType<any>

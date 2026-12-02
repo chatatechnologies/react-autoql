@@ -7,6 +7,7 @@ import { fetchDataAlerts, authenticationDefault, getAuthentication } from 'autoq
 import { Tooltip } from '../../Tooltip'
 import { DataAlertModal } from '../DataAlertModal'
 import { CustomFilteredAlertModal } from '../CompositeAlerts/CustomFilteredAlertModal'
+import { CombinedAlertModal } from '../CompositeAlerts/CombinedAlertModal'
 import { ErrorBoundary } from '../../../containers/ErrorHOC'
 import { DataAlertDeleteDialog } from '../DataAlertDeleteDialog'
 import DataAlertsList from './DataAlertsList'
@@ -46,6 +47,7 @@ class DataAlertsTabbed extends React.Component {
     isEditModalVisible: false,
     startInEditMode: false,
     isCustomFilteredAlertModalVisible: false,
+    isCombinedAlertModalVisible: false,
     activeDataAlert: undefined,
     activeTab: TAB_MY_ALERTS,
     loading: true,
@@ -104,6 +106,11 @@ class DataAlertsTabbed extends React.Component {
     this.setState({ isCustomFilteredAlertModalVisible: false })
   }
 
+  onCombinedAlertSave = () => {
+    this.getDataAlerts()
+    this.setState({ isCombinedAlertModalVisible: false })
+  }
+
   onDataAlertDeleteClick = (dataAlertDeleteId) => {
     this.setState({ isDeleteDialogOpen: true, dataAlertDeleteId })
   }
@@ -131,6 +138,10 @@ class DataAlertsTabbed extends React.Component {
 
   openCustomFilteredAlertModal = (activeDataAlert) => {
     this.setState({ activeDataAlert, isCustomFilteredAlertModalVisible: true })
+  }
+
+  openCombinedAlertModal = (activeDataAlert) => {
+    this.setState({ activeDataAlert, isCombinedAlertModalVisible: true })
   }
 
   renderModals = () => {
@@ -165,6 +176,17 @@ class DataAlertsTabbed extends React.Component {
           onSave={this.onCustomFilteredAlertSave}
           editView
         />
+        <CombinedAlertModal
+          key={`combined-${this.COMPONENT_KEY}`}
+          authentication={this.props.authentication}
+          onErrorCallback={this.props.onErrorCallback}
+          onSuccessAlert={this.props.onSuccessAlert}
+          isVisible={this.state.isCombinedAlertModalVisible}
+          onClose={() => this.setState({ isCombinedAlertModalVisible: false })}
+          currentDataAlert={this.state.activeDataAlert}
+          dataAlerts={this.state.customAlertsList}
+          onSave={this.onCombinedAlertSave}
+        />
         <DataAlertDeleteDialog
           authentication={this.props.authentication}
           dataAlertId={this.state.dataAlertDeleteId}
@@ -195,6 +217,7 @@ class DataAlertsTabbed extends React.Component {
       onDataAlertStatusChange: this.props.onDataAlertStatusChange,
       openEditModal: this.openEditModal,
       openCustomFilteredAlertModal: this.openCustomFilteredAlertModal,
+      openCombinedAlertModal: this.openCombinedAlertModal,
       onDataAlertDeleteClick: this.onDataAlertDeleteClick,
       onInitialize: this.getDataAlerts,
     }
