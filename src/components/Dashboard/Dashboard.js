@@ -24,6 +24,7 @@ import { ErrorBoundary } from '../../containers/ErrorHOC'
 import { withTheme } from '../../theme'
 import { authenticationType, autoQLConfigType, dataFormattingType, valueActionCallbacksType } from '../../props/types'
 import { buildDashboardSource } from './dashboardSource'
+import { getTileScopedAuthentication, getTileScopedAutoQLConfig } from './tileQueryConfig'
 import { isSm, subscribeToScreenSize } from '../../js/breakpoints'
 
 import './Dashboard.scss'
@@ -256,17 +257,17 @@ class DashboardWithoutTheme extends React.Component {
   }
 
   shouldComponentUpdate = (nextProps, nextState) => {
-    return !deepEqual(this.props, nextProps) || !deepEqual(this.state, nextState)
+    return (
+      // A new getAuthenticationForProject or onTileAuthExpired from the host (multi-project dashboards), such as one
+      // holding a token that has just arrived, must reach the tiles: compared by identity, because deepEqual compares
+      // functions by their source text, so to it the new one would look the same as the old. Tiles whose token hasn't
+      // changed don't draw again (DashboardTile's shouldComponentUpdate).
+      nextProps.getAuthenticationForProject !== this.props.getAuthenticationForProject ||
+      nextProps.onTileAuthExpired !== this.props.onTileAuthExpired ||
+      !deepEqual(this.props, nextProps) ||
+      !deepEqual(this.state, nextState)
+    )
   }
-
-  // Tiles are handed these in place of the host's own functions (multi-project dashboards). deepEqual compares
-  // function props by their source text, so a newer getter from the host, such as one holding a token that has just
-  // arrived, looks unchanged: this dashboard skips the render, and its tiles would keep calling the old getter until
-  // their wait for the token runs out. React updates this.props even when it skips a render, so these always reach the
-  // host's latest functions, without re-rendering anything.
-  getAuthenticationForProject = (projectId) => this.props.getAuthenticationForProject?.(projectId)
-
-  onTileAuthExpired = (projectId) => this.props.onTileAuthExpired?.(projectId)
 
   componentDidUpdate = (prevProps, prevState) => {
     // Dashboard identity changed - clear previous dashboard's tile state so it can't leak into this one.
@@ -1383,6 +1384,15 @@ class DashboardWithoutTheme extends React.Component {
     })
   }
 
+  // The tile the open drilldown came from, while it's still on the dashboard.
+  getDrilldownTile = (tiles) => {
+    const tileId = this.state.activeDrilldownTile
+    if (!tileId) {
+      return undefined
+    }
+    return (tiles || []).find((tile) => tile?.i === tileId || tile?.key === tileId)
+  }
+
   renderEmptyDashboardMessage = () => {
     if (this.props.isEditable && !this.props.isEditing) {
       return (
@@ -1545,10 +1555,8 @@ class DashboardWithoutTheme extends React.Component {
             onQuotaExceeded={this.props.onQuotaExceeded}
             showResetQueryOption={this.props.enableResetQuery}
             projectSelectList={this.props.projectSelectList}
-            getAuthenticationForProject={
-              this.props.getAuthenticationForProject ? this.getAuthenticationForProject : undefined
-            }
-            onTileAuthExpired={this.props.onTileAuthExpired ? this.onTileAuthExpired : undefined}
+            getAuthenticationForProject={this.props.getAuthenticationForProject}
+            onTileAuthExpired={this.props.onTileAuthExpired}
             showProjectIndicator={this.props.showProjectIndicator}
             isProjectDashboard={this.props.isProjectDashboard}
             onExecutionStatusChange={(isExecuting) => this.onTileExecutionStatusChange(tile.key, isExecuting)}
@@ -1564,6 +1572,10 @@ class DashboardWithoutTheme extends React.Component {
     const failedTileKeys = this.getFailedTiles()
 
     const isAnyTileExecuting = this.state.executingTileKeys.size > 0
+
+    // A drilldown is asked on its tile's own project (multi-project dashboards), so the pop-up's own requests (paging,
+    // CSV, further drilldowns) go with that project's authentication and projectId too.
+    const drilldownTile = this.getDrilldownTile(tiles)
 
     return (
       <ErrorBoundary>
@@ -1618,8 +1630,16 @@ class DashboardWithoutTheme extends React.Component {
             {tiles.length ? this.renderTiles(dirtyTileKeys, failedTileKeys) : this.renderEmptyDashboardMessage()}
           </div>
           <DrilldownModal
-            authentication={this.props.authentication}
-            autoQLConfig={this.props.autoQLConfig}
+            authentication={getTileScopedAuthentication({
+              authentication: this.props.authentication,
+              tile: drilldownTile,
+              getAuthenticationForProject: this.props.getAuthenticationForProject,
+            })}
+            autoQLConfig={
+              drilldownTile?.projectId === undefined || drilldownTile?.projectId === null
+                ? this.props.autoQLConfig
+                : getTileScopedAutoQLConfig(this.props.autoQLConfig, drilldownTile)
+            }
             dataFormatting={this.props.dataFormatting}
             isOpen={this.state.isDrilldownModalVisible}
             onClose={this.closeDrilldownModal}

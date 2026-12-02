@@ -653,14 +653,17 @@ describe('Reports', () => {
     expect(screen.queryByTestId('tiles-dialog')).not.toBeInTheDocument()
   })
 
-  it('passes the host’s per-project authentication on to both tiles pickers', async () => {
+  it('passes the host’s per-project authentication on to both tiles pickers and to template previews', async () => {
     const getAuthenticationForProject = jest.fn()
-    setup({ dashboards: [{ id: 'd1', name: 'Book', tiles: [] }], getAuthenticationForProject })
+    const onTileAuthExpired = jest.fn()
+    setup({ dashboards: [{ id: 'd1', name: 'Book', tiles: [] }], getAuthenticationForProject, onTileAuthExpired })
 
-    // New report, which starts a report from a dashboard's tiles.
+    // New report, which starts a report from a dashboard's tiles, or from a template it previews.
     await screen.findByRole('button', { name: 'Open Q3 book' })
     fireEvent.click(screen.getByRole('button', { name: 'New report' }))
     expect(mockDialogs.newReport.getAuthenticationForProject).toBe(getAuthenticationForProject)
+    expect(mockDialogs.newReport.onTileAuthExpired).toBe(onTileAuthExpired)
+    expect(mockDialogs.newReport.previewProps.getAuthenticationForProject).toBe(getAuthenticationForProject)
     act(() => mockDialogs.newReport.onClose())
 
     // An empty Data block's tiles picker.
@@ -670,6 +673,7 @@ describe('Reports', () => {
       mockBuilder.props.pickDashboardTiles()
     })
     expect(mockDialogs.tiles.getAuthenticationForProject).toBe(getAuthenticationForProject)
+    expect(mockDialogs.tiles.onTileAuthExpired).toBe(onTileAuthExpired)
   })
 
   it('offers no tiles picker where the host has no dashboards', async () => {

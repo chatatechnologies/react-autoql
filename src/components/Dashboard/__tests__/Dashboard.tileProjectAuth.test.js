@@ -1,7 +1,12 @@
 import React from 'react'
+import { act } from 'react-dom/test-utils'
 import { mount } from 'enzyme'
 import { Dashboard } from '../Dashboard'
 import { DashboardTile } from '../DashboardTile/DashboardTile'
+import DrilldownModal from '../DrilldownModal'
+import { QueryOutput } from '../../QueryOutput'
+import { OptionsToolbar } from '../../OptionsToolbar'
+import sampleResponses from '../../../../test/responseTestCases'
 
 jest.mock('tabulator-tables', () => require('../../../../test/utils/tabulatorMockFactory')())
 // The grid only places tiles; jsdom has no width for it to measure.
@@ -18,6 +23,7 @@ jest.mock('react-grid-layout', () => {
 const DASHBOARD_AUTH = { apiKey: 'key', domain: 'https://example.test', token: 'p1-token' }
 const P2_AUTH = { apiKey: 'key', domain: 'https://example.test', token: 'p2-token' }
 const OLD_P2_AUTH = { ...P2_AUTH, token: 'old-p2-token' }
+const P3_AUTH = { ...P2_AUTH, token: 'p3-token' }
 const TILE = {
   key: 'tile-1',
   i: 'tile-1',
@@ -44,7 +50,7 @@ const mountDashboard = (props = {}) => {
       {...props}
     />,
   )
-  return { wrapper, dashboard: ref.current, tile: () => wrapper.find(DashboardTile).instance() }
+  return { wrapper, dashboard: ref.current, tile: () => wrapper.find(DashboardTile).first().instance() }
 }
 
 // What a tile's question is sent with, caught before it reaches the network. It never answers.
@@ -108,21 +114,45 @@ describe('Dashboard per-project authentication for its tiles', () => {
     wrapper.unmount()
   })
 
-  it('doesn’t draw the dashboard or its tiles again just because the host passed newer functions', () => {
-    const { wrapper, tile } = mountDashboard({
-      getAuthenticationForProject: getterFor({}),
-      onTileAuthExpired: expiryHandlerFor([], 'first'),
+  it('draws a tile’s answer again with its project’s new token, so the answer’s own requests use it', () => {
+    const { wrapper } = mountDashboard({
+      tiles: [{ ...TILE, queryResponse: sampleResponses[2] }],
+      getAuthenticationForProject: getterFor({ p2: OLD_P2_AUTH }),
     })
-    const tileProps = tile().props
+    expect(wrapper.find(QueryOutput).first().prop('authentication')).toBe(OLD_P2_AUTH)
 
-    wrapper.setProps({
-      getAuthenticationForProject: getterFor({ p2: P2_AUTH }),
-      onTileAuthExpired: expiryHandlerFor([], 'newest'),
+    // The host refreshes the project's token and passes a new getter that has it.
+    wrapper.setProps({ getAuthenticationForProject: getterFor({ p2: P2_AUTH }) })
+    wrapper.update()
+
+    // Paging, sorting, filtering, CSV and drilldowns go out with what these were handed.
+    expect(wrapper.find(QueryOutput).first().prop('authentication')).toBe(P2_AUTH)
+    expect(wrapper.find(OptionsToolbar).first().prop('authentication')).toBe(P2_AUTH)
+
+    wrapper.unmount()
+  })
+
+  it('draws again only the tiles whose project token changed', () => {
+    const { wrapper } = mountDashboard({
+      tiles: [TILE, { ...TILE, key: 'tile-2', i: 'tile-2', x: 6, projectId: 'p3' }],
+      getAuthenticationForProject: getterFor({ p2: OLD_P2_AUTH, p3: P3_AUTH }),
     })
+    // The dashboard's first redraw after mounting redraws every tile anyway (its ref is set by then, and each tile's
+    // aggConfig has been filled in), so get it out of the way.
+    wrapper.setProps({ getAuthenticationForProject: getterFor({ p2: OLD_P2_AUTH, p3: P3_AUTH }) })
+    const [p2Tile, p3Tile] = wrapper.find(DashboardTile).map((node) => node.instance())
+    const p2Draws = jest.spyOn(p2Tile, 'render')
+    const p3Draws = jest.spyOn(p3Tile, 'render')
 
-    // A tile drawn again would have been handed new props.
-    expect(tile().props).toBe(tileProps)
-    expect(tile().getTileAuthentication()).toBe(P2_AUTH)
+    // A new getter with the same tokens.
+    wrapper.setProps({ getAuthenticationForProject: getterFor({ p2: OLD_P2_AUTH, p3: P3_AUTH }) })
+    expect(p2Draws).not.toHaveBeenCalled()
+    expect(p3Draws).not.toHaveBeenCalled()
+
+    // p2's token changes.
+    wrapper.setProps({ getAuthenticationForProject: getterFor({ p2: P2_AUTH, p3: P3_AUTH }) })
+    expect(p2Draws).toHaveBeenCalled()
+    expect(p3Draws).not.toHaveBeenCalled()
 
     wrapper.unmount()
   })
@@ -138,6 +168,38 @@ describe('Dashboard per-project authentication for its tiles', () => {
     // One passed later reaches them.
     wrapper.setProps({ getAuthenticationForProject: getterFor({ p2: P2_AUTH }) })
     expect(tile().getTileAuthentication()).toBe(P2_AUTH)
+
+    wrapper.unmount()
+  })
+})
+
+describe('Dashboard drilldown pop-up on a multi-project dashboard', () => {
+  it('opens a tile’s drilldown with that tile’s project token and projectId', () => {
+    const { wrapper, dashboard } = mountDashboard({ getAuthenticationForProject: getterFor({ p2: P2_AUTH }) })
+
+    act(() => dashboard.onDrilldownStart({ tileId: 'tile-1' }))
+    wrapper.update()
+
+    // Its own requests (paging, CSV, further drilldowns) go out with what it was handed.
+    const modal = wrapper.find(DrilldownModal)
+    expect(modal.prop('authentication')).toBe(P2_AUTH)
+    expect(modal.prop('autoQLConfig')).toMatchObject({ projectId: 'p2' })
+
+    wrapper.unmount()
+  })
+
+  it('keeps the dashboard’s own token and settings for a drilldown from a tile without a project', () => {
+    const { wrapper, dashboard } = mountDashboard({
+      tiles: [{ ...TILE, projectId: undefined }],
+      getAuthenticationForProject: getterFor({ p2: P2_AUTH }),
+    })
+
+    act(() => dashboard.onDrilldownStart({ tileId: 'tile-1' }))
+    wrapper.update()
+
+    const modal = wrapper.find(DrilldownModal)
+    expect(modal.prop('authentication')).toBe(DASHBOARD_AUTH)
+    expect(modal.prop('autoQLConfig')).toStrictEqual({ projectId: 'p1' })
 
     wrapper.unmount()
   })

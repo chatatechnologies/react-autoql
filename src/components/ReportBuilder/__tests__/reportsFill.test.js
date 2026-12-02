@@ -947,11 +947,13 @@ describe('templates, for those who manage them (canManageTemplates)', () => {
 
   it('edits a template from Manage templates in place of the tabs, and goes back to Manage templates after', async () => {
     createReportFromTemplate.mockResolvedValue({ ...stored(), created: true })
+    const getAuthenticationForProject = jest.fn()
     setup({
       canManageTemplates: true,
       autoQLConfig: { enableDrilldowns: true },
       enableApproval: true,
       approverName: 'Dana Lee',
+      getAuthenticationForProject,
     })
     await startFromTemplate()
     act(() => mockBuilder.props.onChange({ ...mockBuilder.props.report, title: 'Q3 review' }))
@@ -972,6 +974,8 @@ describe('templates, for those who manage them (canManageTemplates)', () => {
     // A template is never approved (RW-372): its builder has no approval.
     expect(mockEditor.props.builderProps).not.toHaveProperty('enableApproval')
     expect(mockEditor.props.builderProps).not.toHaveProperty('approverName')
+    // A tile on another project is asked with its own project's token there too.
+    expect(mockEditor.props.builderProps.getAuthenticationForProject).toBe(getAuthenticationForProject)
     // What was waiting in the report shown was saved first.
     await waitFor(() =>
       expect(saveReport).toHaveBeenCalledWith(

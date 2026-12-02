@@ -149,6 +149,13 @@ describe('templateDocumentOf', () => {
 })
 
 describe('TemplateEditor', () => {
+  it('hands its builder the workspace’s per-project authentication, so a tile on another project is asked with its own', async () => {
+    const getAuthenticationForProject = jest.fn()
+    await open({ builderProps: { authentication: AUTH, autoQLConfig: CONFIG, getAuthenticationForProject } })
+    await waitFor(() => expect(mockBuilder.props).not.toBeNull())
+    expect(mockBuilder.props.getAuthenticationForProject).toBe(getAuthenticationForProject)
+  })
+
   it('opens the template in the builder, its questions asked on the admin’s data, read-only until they’re answered', async () => {
     const answers = []
     captureQuestion.mockImplementation(

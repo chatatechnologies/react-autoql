@@ -231,10 +231,12 @@ describe('NewReportDialog', () => {
 
   it('passes the host’s per-project authentication on to the tiles', () => {
     const getAuthenticationForProject = jest.fn()
-    open({ getAuthenticationForProject })
+    const onTileAuthExpired = jest.fn()
+    open({ getAuthenticationForProject, onTileAuthExpired })
     chooseDashboard()
     fireEvent.click(screen.getByRole('button', { name: 'Choose tiles…' }))
     expect(tilesCalls[tilesCalls.length - 1].getAuthenticationForProject).toBe(getAuthenticationForProject)
+    expect(tilesCalls[tilesCalls.length - 1].onTileAuthExpired).toBe(onTileAuthExpired)
   })
 
   it('names each dashboard with how many tiles it has, and passes on the host’s own id', () => {

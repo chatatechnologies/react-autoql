@@ -411,8 +411,11 @@ describe('DashboardTilesDialog', () => {
 
   it('hands the dashboard the host’s per-project authentication, so a tile on another project is asked with its own', () => {
     const getAuthenticationForProject = jest.fn()
-    open({ getAuthenticationForProject })
+    const onTileAuthExpired = jest.fn()
+    open({ getAuthenticationForProject, onTileAuthExpired })
     expect(stub.mounted[0].props.getAuthenticationForProject).toBe(getAuthenticationForProject)
+    // And when that token is turned away, the tile asks the host for a new one and tries again.
+    expect(stub.mounted[0].props.onTileAuthExpired).toBe(onTileAuthExpired)
   })
 
   it('waits for the dashboards, and says when there are none or a dashboard has no tiles', () => {
