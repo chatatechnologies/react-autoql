@@ -157,7 +157,7 @@ const getPanel = () => document.querySelector('.network-transfers-panel')
 const getPanelRows = () => Array.from(document.querySelectorAll('.network-transfers-row'))
 const clickPanelButton = (wrapper, label) => {
   const button = Array.from(getPanel().querySelectorAll('button, .react-autoql-btn')).find(
-    (element) => element.textContent.trim() === label,
+    (element) => element.textContent.trim() === label || element.getAttribute('aria-label') === label,
   )
   act(() => {
     button.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -501,5 +501,148 @@ describe('ChataNetworkGraph: Drill down', () => {
     expect(call.stringColumnIndices).toEqual([3, 7])
     expect(call.rows[0][3]).toBe('S 0')
     expect(call.rows[1][7]).toBe(link.__data__.target.id)
+  })
+})
+
+describe('ChataNetworkGraph: transfers panel buttons', () => {
+  const getPanelButton = (label) =>
+    Array.from(getPanel().querySelectorAll('button')).find(
+      (button) => button.textContent.trim() === label || button.getAttribute('aria-label') === label,
+    )
+  const openGroupIds = (wrapper) =>
+    Array.from(wrapper.getDOMNode().querySelectorAll('circle.network-open-group-ring')).map(
+      (ring) => ring.__data__.group,
+    )
+
+  test('G1 the close button closes the panel and clears focus', async () => {
+    const wrapper = await setup(people)
+    await clickNode(wrapper, 'Alice')
+    expect(getNodes(wrapper).some(isDimmed)).toBe(true)
+    expect(getPanelButton('Close')).toBeDefined()
+    clickPanelButton(wrapper, 'Close')
+    await wait()
+    expect(getPanel()).toBeNull()
+    expect(getNodes(wrapper).some(isDimmed)).toBe(false)
+  })
+
+  test("G2 closing an open group's panel collapses it; a member's leaves it open; other open groups stay open", async () => {
+    const wrapper = await setup(wallets)
+    await clickNode(wrapper, 'Globex')
+    await waitFor(wrapper, () => !getNode(wrapper, 'Globex'))
+    const before = getNodes(wrapper).map((node) => node.__data__)
+    await clickNode(wrapper, 'Acme')
+    await waitFor(wrapper, () => !getNode(wrapper, 'Acme'))
+    expect(openGroupIds(wrapper).sort()).toEqual(['Acme', 'Globex'])
+
+    // A member's panel: the group stays open
+    const member = Array.from(membership.members.get('Acme')).find((id) => getNode(wrapper, id))
+    await clickNode(wrapper, member)
+    expect(getPanel().textContent).toContain(member)
+    clickPanelButton(wrapper, 'Close')
+    await wait(50)
+    wrapper.update()
+    expect(getPanel()).toBeNull()
+    expect(getNode(wrapper, member)).toBeDefined()
+    expect(openGroupIds(wrapper).sort()).toEqual(['Acme', 'Globex'])
+
+    // The open group's own panel: it collapses, back where it was, and Globex stays open
+    await clickNode(wrapper, 'Initech')
+    await waitFor(wrapper, () => !getNode(wrapper, 'Initech'))
+    // Initech is now open and focused; close it from its panel
+    clickPanelButton(wrapper, 'Close')
+    await waitFor(wrapper, () => !!getNode(wrapper, 'Initech'))
+    expect(getPanel()).toBeNull()
+    const initech = before.find((d) => d.id === 'Initech')
+    expect([getNode(wrapper, 'Initech').getAttribute('cx'), getNode(wrapper, 'Initech').getAttribute('cy')]).toEqual([
+      `${initech.x}`,
+      `${initech.y}`,
+    ])
+    membership.members.get('Initech').forEach((id) => expect(getNode(wrapper, id)).toBeUndefined())
+    expect(openGroupIds(wrapper).sort()).toEqual(['Acme', 'Globex'])
+    expect(getNodes(wrapper).some(isDimmed)).toBe(false)
+  })
+
+  test("G3 Drill down, Collapse and Close are library Buttons, and a press on one doesn't start a drag", async () => {
+    const wrapper = await setup({ ...wallets, onChartClick: jest.fn(), chartTooltipID: 'chart-tooltip' })
+    await clickNode(wrapper, 'Acme')
+    await waitFor(wrapper, () => !getNode(wrapper, 'Acme'))
+    const drillDown = getPanelButton('Drill down')
+    const collapse = getPanelButton('Collapse')
+    const close = getPanelButton('Close')
+    ;[drillDown, collapse, close].forEach((button) => {
+      expect(button.getAttribute('data-test')).toBe('react-autoql-btn')
+      expect(button.classList.contains('react-autoql-btn-small')).toBe(true)
+    })
+    expect(drillDown.classList.contains('react-autoql-btn-primary')).toBe(true)
+    expect(collapse.classList.contains('react-autoql-btn-primary')).toBe(false)
+    // Icon only, named and with a tooltip
+    expect(close.classList.contains('icon-only')).toBe(true)
+    expect(close.getAttribute('aria-label')).toBe('Close')
+    expect(close.getAttribute('data-tooltip-html')).toBe('Close')
+    expect(close.querySelector('.react-autoql-icon, svg')).not.toBeNull()
+    expect(close.textContent.trim()).toBe('')
+    // A drag starts by taking the press (preventDefault); a press on a button leaves it alone
+    const press = (target) =>
+      target.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 }))
+    ;[drillDown, collapse, close, close.querySelector('svg') || close].forEach((target) => {
+      let taken
+      act(() => {
+        taken = !press(target)
+      })
+      act(() => {
+        window.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }))
+      })
+      expect(taken).toBe(false)
+    })
+    let headerTaken
+    act(() => {
+      headerTaken = !press(getPanel().querySelector('.network-transfers-header'))
+    })
+    act(() => {
+      window.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }))
+    })
+    expect(headerTaken).toBe(true)
+  })
+
+  test('G4 only the panel draws its outline: the popover around it has no border, shadow or background', async () => {
+    // The real stylesheets, in the order the library loads them (the popover's, then the chart's)
+    // (Compiled by the sass CLI: its API refuses to run in jsdom)
+    const { execFileSync } = require('child_process')
+    const path = require('path')
+    const style = document.createElement('style')
+    style.textContent = ['../../Popover/Popover.scss', './ChataNetworkGraph.scss']
+      .map((file) =>
+        execFileSync(
+          process.execPath,
+          [
+            path.join(__dirname, '../../../../node_modules/sass/sass.js'),
+            '--no-source-map',
+            path.join(__dirname, file),
+          ],
+          {
+            encoding: 'utf8',
+          },
+        ),
+      )
+      .join('\n')
+    document.head.appendChild(style)
+    try {
+      const wrapper = await setup(people)
+      await clickNode(wrapper, 'Alice')
+      const panel = getPanel()
+      const container = panel.closest('.react-tiny-popover-container')
+      const content = panel.closest('.popover-container-content')
+      ;[container, content].forEach((element) => {
+        const computed = window.getComputedStyle(element)
+        ;['Top', 'Right', 'Bottom', 'Left'].forEach((side) =>
+          expect(['', 'none', 'hidden']).toContain(computed[`border${side}Style`]),
+        )
+        expect(['', 'none']).toContain(computed.boxShadow)
+        expect(['', 'transparent', 'rgba(0, 0, 0, 0)']).toContain(computed.backgroundColor)
+      })
+      expect(window.getComputedStyle(panel).borderRadius).toBe('6px')
+    } finally {
+      style.remove()
+    }
   })
 })

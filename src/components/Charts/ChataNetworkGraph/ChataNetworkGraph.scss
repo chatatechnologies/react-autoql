@@ -421,6 +421,20 @@
   }
 }
 
+// The library popover the panel is in draws nothing of its own, so the panel's is the only outline (both drew one,
+// which looked thick, with corners of two radii). Not clipped either, so the panel's shadow shows.
+.react-tiny-popover-container.network-transfers-popover:not(.popover-with-arrow-container) {
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  background-color: transparent;
+  overflow: visible !important;
+
+  .popover-container-content.network-transfers-popover-content {
+    background-color: transparent;
+  }
+}
+
 // The focused node's (or link's) transfers, beside the graph
 .network-transfers-panel {
   display: flex;
@@ -467,7 +481,33 @@
 .network-transfers-actions {
   display: flex;
   flex-shrink: 0;
-  gap: 4px;
+  align-items: center;
+  gap: 6px;
+
+  // Compact and flat, to sit in the header
+  .react-autoql-btn.react-autoql-btn-small {
+    margin: 0;
+    font-size: 0.75rem;
+    font-weight: 500;
+    box-shadow: none;
+  }
+
+  // A plain ×, quiet until hovered
+  .react-autoql-btn.network-transfers-close {
+    width: 1.5rem;
+    height: 1.5rem;
+    margin: 0 -4px 0 0 !important;
+    padding: 0 !important;
+    font-size: 1rem;
+    border-radius: 4px;
+    color: var(--react-autoql-text-color-secondary);
+
+    &:hover {
+      opacity: 1;
+      color: var(--react-autoql-text-color-primary);
+      background: var(--react-autoql-hover-color);
+    }
+  }
 }
 
 .network-transfers-list {

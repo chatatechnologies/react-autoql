@@ -3252,6 +3252,13 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       .join(' · ')
     const drillDown = () =>
       focus.kind === 'link' ? drillDownLink(null, focus.datum) : drillDownNode(null, focus.datum)
+    // Closing the panel clears the focus, and collapses the group it was for (not one a focused member is in)
+    const closePanel = () => {
+      if (isOpenGroup) {
+        closeGroup(focus.id)
+      }
+      setFocus(null)
+    }
 
     return (
       <div
@@ -3276,6 +3283,17 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
                 Drill down
               </Button>
             )}
+            <Button
+              className='network-transfers-close'
+              size='small'
+              icon='close'
+              iconOnly
+              border={false}
+              ariaLabel='Close'
+              tooltip='Close'
+              tooltipID={props.chartTooltipID}
+              onClick={closePanel}
+            />
           </div>
         </div>
         <div className='network-transfers-list'>
@@ -3793,6 +3811,8 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       {/* The transfers panel, in the plot area (or where it was dragged to) while a node or link is focused */}
       <Popover
         ref={transfersAnchorRef}
+        containerClassName='network-transfers-popover'
+        contentClassName='network-transfers-popover-content'
         isOpen={!!focus}
         content={renderTransfersPanel}
         parentElement={props.popoverParentElement}
