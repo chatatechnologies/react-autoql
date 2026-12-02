@@ -94,6 +94,18 @@ const getLink = (wrapper, source, target, className = 'visible-link') =>
   Array.from(wrapper.getDOMNode().querySelectorAll(`line.${className}`)).find(
     (line) => line.__data__.source.id === source && line.__data__.target.id === target,
   )
+// A click on a link focuses it; its transfers panel drills down
+const focusLinkAndDrillDown = (wrapper, source, target) => {
+  act(() => {
+    getLink(wrapper, source, target, 'hover-layer').dispatchEvent(new MouseEvent('click', { bubbles: true }))
+  })
+  const button = Array.from(document.querySelectorAll('.network-transfers-panel .react-autoql-btn')).find(
+    (element) => element.textContent.trim() === 'Drill down',
+  )
+  act(() => {
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+  })
+}
 // Links and nodes fade in and out over a moment
 const waitForFade = async () => {
   await act(async () => {
@@ -409,11 +421,11 @@ describe('ChataNetworkGraph time animation', () => {
     expect(getBeams(wrapper)).toHaveLength(0)
   })
 
-  test('a link clicked while a period is shown drills down into that period', async () => {
+  test('a link drilled into while a period is shown drills down into that period', async () => {
     const onChartClick = jest.fn()
     const wrapper = await setup({ onChartClick })
     act$(wrapper, (animation) => animation.goToFrame(2))
-    getLink(wrapper, 'Bob', 'Carol', 'hover-layer').dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    focusLinkAndDrillDown(wrapper, 'Bob', 'Carol')
     expect(onChartClick).toHaveBeenCalledWith(
       expect.objectContaining({
         stringColumnIndices: [0, 1],
@@ -422,10 +434,10 @@ describe('ChataNetworkGraph time animation', () => {
     )
   })
 
-  test('a link clicked while showing all of the data drills down into all of it', async () => {
+  test('a link drilled into while showing all of the data drills down into all of it', async () => {
     const onChartClick = jest.fn()
     const wrapper = await setup({ onChartClick })
-    getLink(wrapper, 'Bob', 'Carol', 'hover-layer').dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    focusLinkAndDrillDown(wrapper, 'Bob', 'Carol')
     expect(onChartClick).toHaveBeenCalledWith(expect.objectContaining({ extraFilters: undefined }))
   })
 })

@@ -123,6 +123,15 @@ const hover = (element) => {
   })
   return element.getAttribute('data-tooltip-html')
 }
+// Drills down from the focused node's or link's transfers panel
+const clickDrillDown = () => {
+  const button = Array.from(document.querySelectorAll('.network-transfers-panel .react-autoql-btn')).find(
+    (element) => element.textContent.trim() === 'Drill down',
+  )
+  act(() => {
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+  })
+}
 const changeGroupBy = async (wrapper, groupBy, nodeCount) => {
   act(() => {
     wrapper.find(NodeFilterButton).prop('onGroupByChange')(groupBy)
@@ -203,15 +212,18 @@ describe('ChataNetworkGraph: grouping nodes', () => {
     expect(hover(link)).toContain('Sender Organization → Receiver Organization')
   })
 
-  test('clicking an organization drills down on the organization, not the wallet', async () => {
+  test('an organization drills down on the organization, not the wallet', async () => {
     const onChartClick = jest.fn()
     const wrapper = await setup({ onChartClick })
     const node = getNode(wrapper, 'Acme')
+    // A click focuses it; its transfers panel drills down
     act(() => {
       node.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, view: window, button: 0 }))
       window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, view: window, button: 0 }))
     })
     await act(() => new Promise((resolve) => setTimeout(resolve, 10)))
+    expect(onChartClick).not.toHaveBeenCalled()
+    clickDrillDown()
     expect(onChartClick).toHaveBeenCalledWith(expect.objectContaining({ stringColumnIndices: [4, 7] }))
     const { rows } = onChartClick.mock.calls[0][0]
     expect(rows[0][4]).toBe('Acme')
@@ -219,7 +231,10 @@ describe('ChataNetworkGraph: grouping nodes', () => {
 
     onChartClick.mockClear()
     const [from, to] = [large[1][4], large[1][7]]
-    getLink(wrapper, from, to, 'hover-layer').dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    act(() => {
+      getLink(wrapper, from, to, 'hover-layer').dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    clickDrillDown()
     const call = onChartClick.mock.calls[0][0]
     expect(call.stringColumnIndices).toEqual([4, 7])
     expect(call.rows[0][4]).toBe(from)

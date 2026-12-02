@@ -159,3 +159,18 @@ export const getGroupMembership = (rows = [], nodeColumns, grouping) => {
   })
   return { members, groupOf }
 }
+
+// Opening a group draws its members in its place. A member is drawn under its own name, unless that's also the
+// name of a group: then it gets an id of its own, so the two aren't drawn as one node.
+export const getMemberNodeId = (member, groupNames) => (groupNames?.has(member) ? `${member} (member)` : member)
+
+// What one end of a row is drawn as: its group, or with the group open, its member. `openGroups` holds the open
+// groups, the member (node) columns, and every group's name: { groups, sourceColumnIndex, targetColumnIndex,
+// groupNames }.
+export const getDrawnEnd = (row, groupId, side, openGroups) => {
+  if (!openGroups?.groups.size || !openGroups.groups.has(groupId)) {
+    return groupId
+  }
+  const memberColumnIndex = side === 'source' ? openGroups.sourceColumnIndex : openGroups.targetColumnIndex
+  return getMemberNodeId(formatNodeName(row[memberColumnIndex]), openGroups.groupNames)
+}

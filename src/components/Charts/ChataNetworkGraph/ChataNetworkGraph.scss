@@ -394,3 +394,113 @@
 .network-filter-notice {
   fill: var(--react-autoql-text-color-secondary, var(--react-autoql-text-color-primary));
 }
+
+// Investigating the network: group nodes' counts and open groups' dashed rings. Their colors are also set as
+// attributes, for the exported PNG; these keep them in step with the theme in the browser.
+.react-autoql-network-viz {
+  .network-group-count {
+    fill: var(--react-autoql-text-color-secondary, var(--react-autoql-text-color-primary));
+    user-select: none;
+  }
+
+  .network-open-group-ring {
+    stroke: var(--react-autoql-text-color-secondary, var(--react-autoql-text-color-primary));
+  }
+
+  // A transfer hovered in the panel lights up its link, even out of focus
+  .network-link.network-link-lit {
+    stroke: var(--react-autoql-accent-color) !important;
+    stroke-opacity: 1;
+    stroke-width: 3px !important;
+  }
+}
+
+// The focused node's (or link's) transfers, beside the graph
+.network-transfers-panel {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  font-size: 0.75rem;
+  color: var(--react-autoql-text-color-primary);
+  background-color: var(--react-autoql-background-color-secondary);
+  border: 1px solid var(--react-autoql-border-color);
+  border-radius: 6px;
+  box-shadow: 0px 2px 8px var(--react-autoql-box-shadow-color);
+}
+
+.network-transfers-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--react-autoql-border-color);
+}
+
+.network-transfers-heading {
+  min-width: 0;
+}
+
+.network-transfers-title {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.network-transfers-subtitle {
+  margin-top: 2px;
+  color: var(--react-autoql-text-color-secondary);
+}
+
+.network-transfers-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 4px;
+}
+
+.network-transfers-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.network-transfers-row {
+  display: flex;
+  gap: 8px;
+  padding: 4px 12px;
+
+  &:hover {
+    background-color: var(--react-autoql-hover-color);
+  }
+}
+
+.network-transfers-time {
+  white-space: nowrap;
+  color: var(--react-autoql-text-color-secondary);
+}
+
+.network-transfers-counterparty {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.network-transfers-amount {
+  white-space: nowrap;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.network-transfers-empty,
+.network-transfers-footer {
+  padding: 8px 12px;
+  color: var(--react-autoql-text-color-secondary);
+}
+
+.network-transfers-footer {
+  border-top: 1px solid var(--react-autoql-border-color);
+}
