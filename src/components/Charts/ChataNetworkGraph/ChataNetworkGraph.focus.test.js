@@ -274,19 +274,19 @@ describe('ChataNetworkGraph: groups', () => {
     expect(ungrouped.getDOMNode().querySelectorAll('text.network-group-count')).toHaveLength(0)
   })
 
-  test('B4 opening a focused group draws its members and their links, moving nothing else; closing puts it back', async () => {
+  test('B4 D2 one click on a group focuses and opens it, moving nothing else; closing puts it back', async () => {
     const wrapper = await setup(wallets)
     const positionsOf = () =>
       new Map(getNodes(wrapper).map((node) => [node.__data__.id, [node.getAttribute('cx'), node.getAttribute('cy')]]))
 
-    // A first click only focuses
-    await clickNode(wrapper, 'Acme')
-    expect(getNode(wrapper, 'Acme')).toBeDefined()
-
-    // The second opens it. Positions are read off the nodes the moment it's clicked (the layout stops there).
+    // One click opens it, and focuses it. Positions are read off the nodes the moment it's clicked (the layout
+    // stops there).
     const before = getNodes(wrapper).map((node) => node.__data__)
     await clickNode(wrapper, 'Acme')
     await waitFor(wrapper, () => !getNode(wrapper, 'Acme'))
+    expect(getPanel()).not.toBeNull()
+    expect(getPanel().textContent).toContain('Acme')
+    expect(getPanel().textContent).toContain('Collapse')
     const acmeMembers = membership.members.get('Acme')
     const opened = positionsOf()
     expect(opened.has('Acme')).toBe(false)
@@ -306,6 +306,15 @@ describe('ChataNetworkGraph: groups', () => {
     })
     expect(wrapper.getDOMNode().querySelectorAll('circle.network-open-group-ring')).toHaveLength(1)
 
+    // A click on one of its members focuses the member, and leaves the group open
+    const member = Array.from(acmeMembers).find((id) => getNode(wrapper, id))
+    await clickNode(wrapper, member)
+    await wait(30)
+    wrapper.update()
+    expect(getNode(wrapper, 'Acme')).toBeUndefined()
+    expect(getNode(wrapper, member)).toBeDefined()
+    expect(getPanel().textContent).toContain(member)
+
     // Clicking its dashed ring closes it, back where it was
     const ringHit = wrapper.getDOMNode().querySelector('circle.network-open-group-hit')
     act(() => {
@@ -321,9 +330,20 @@ describe('ChataNetworkGraph: groups', () => {
     expect(wrapper.getDOMNode().querySelectorAll('circle.network-open-group-ring')).toHaveLength(0)
   })
 
+  test("D3 an open group's ring draws no focus outline (a square border) when clicked, like the other elements", async () => {
+    const wrapper = await setup(wallets)
+    // However many clicks it takes to open
+    for (let clicks = 0; clicks < 2 && getNode(wrapper, 'Acme'); clicks++) {
+      await clickNode(wrapper, 'Acme')
+      await waitFor(wrapper, () => !getNode(wrapper, 'Acme'))
+    }
+    const ringHit = wrapper.getDOMNode().querySelector('circle.network-open-group-hit')
+    expect(ringHit).not.toBeNull()
+    expect(ringHit.style.outline).toBe('none')
+  })
+
   test('B4 an open group closes from the panel too, and plays over time with beams on its members', async () => {
     const wrapper = await setup({ ...wallets, initialChartControls: { timeAnimation: { grouping: 'MONTH' } } })
-    await clickNode(wrapper, 'Acme')
     await clickNode(wrapper, 'Acme')
     await waitFor(wrapper, () => !getNode(wrapper, 'Acme'))
 
@@ -452,16 +472,16 @@ describe('ChataNetworkGraph: Drill down', () => {
   test('B6 a group drills down on the group column, a member on the member column', async () => {
     const onChartClick = jest.fn()
     const wrapper = await setup({ ...wallets, onChartClick })
+    // One click focuses and opens it; the panel still drills down on the group
     await clickNode(wrapper, 'Acme')
+    await waitFor(wrapper, () => !getNode(wrapper, 'Acme'))
     clickPanelButton(wrapper, 'Drill down')
     let call = onChartClick.mock.calls[onChartClick.mock.calls.length - 1][0]
     expect(call.stringColumnIndices).toEqual([4, 7])
     expect(call.rows[0][4]).toBe('Acme')
     expect(call.rows[1][7]).toBe('Acme')
 
-    // Open, then a sender wallet in it: on the sender wallet column
-    await clickNode(wrapper, 'Acme')
-    await waitFor(wrapper, () => !getNode(wrapper, 'Acme'))
+    // Then a sender wallet in it: on the sender wallet column
     await clickNode(wrapper, 'S 0')
     clickPanelButton(wrapper, 'Drill down')
     call = onChartClick.mock.calls[onChartClick.mock.calls.length - 1][0]

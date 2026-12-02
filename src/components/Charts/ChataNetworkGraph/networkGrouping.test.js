@@ -6,6 +6,7 @@ import {
   getLargestMembers,
   getMemberLabel,
   isSameGrouping,
+  labelGroupings,
 } from './networkGrouping'
 import { aggregateNetworkRows } from './networkReplay'
 
@@ -145,6 +146,57 @@ describe('labels', () => {
   test('members are called by what the node columns have in common', () => {
     expect(getMemberLabel(columns, nodeColumns)).toBe('Wallets')
     expect(getMemberLabel(columns, { sourceColumnIndex: 3, targetColumnIndex: 4 })).toBe('members')
+  })
+})
+
+// Transfers within one organization: the sender, receiver and provider are all its wallets, so every
+// organization column describes every wallet, as on the user's query
+const makeInternalRows = (walletCount = 40) =>
+  Array.from({ length: walletCount * 2 }, (_, i) => {
+    const s = i % walletCount
+    const r = (s + (i < walletCount ? 4 : 8)) % walletCount
+    const org = ORGS[s % 4]
+    return ['2024-01-10T00:00:00.000Z', `P ${i % 7}`, org, `S ${s}`, org, 1 + (i % 10), `R ${r}`, org, `event-${i}`]
+  })
+
+describe('D1 Group by options', () => {
+  const labelsOf = (rows, cols = columns) =>
+    labelGroupings(cols, findNetworkGroupings(rows, cols, nodeColumns).groupings).map((option) => option.label)
+
+  test('D1 every organization describes every wallet: one option, Sender / Receiver Organization, "Organization"', () => {
+    const { groupings } = findNetworkGroupings(makeInternalRows(), columns, nodeColumns)
+    expect(groupings[0]).toEqual({ sourceColumnIndex: 4, targetColumnIndex: 7 })
+    // Provider Organization with itself, and Receiver with Sender, are named for the other wallets
+    expect(groupings).toEqual([{ sourceColumnIndex: 4, targetColumnIndex: 7 }])
+    expect(labelsOf(makeInternalRows())).toEqual(['Organization'])
+  })
+
+  test('D1 only the best option uses the shared name; the others say both columns', () => {
+    // A region per wallet too, with more values than the organizations, so it comes second
+    const withRegions = [
+      ...columns,
+      column('a0_sender.region', 'Sender Region'),
+      column('a0_receiver.region', 'Receiver Region'),
+    ]
+    const rows = makeRows().map((row) => [
+      ...row,
+      `Region ${Number(row[3].slice(2)) % 5}`,
+      `Region ${Number(row[6].slice(2)) % 5}`,
+    ])
+    expect(findNetworkGroupings(rows, withRegions, nodeColumns).groupings).toEqual([
+      { sourceColumnIndex: 4, targetColumnIndex: 7 },
+      { sourceColumnIndex: 9, targetColumnIndex: 10 },
+    ])
+    const labels = labelsOf(rows, withRegions)
+    expect(labels).toEqual(['Organization', 'Sender Region / Receiver Region'])
+    expect(new Set(labels).size).toBe(labels.length)
+  })
+
+  test('D1 a pairing named for the other wallets is kept when it is the only one', () => {
+    const hidden = columns.map((col, i) => (i === 4 || i === 7 ? { ...col, is_visible: false } : col))
+    expect(findNetworkGroupings(makeInternalRows(), hidden, nodeColumns).groupings).toEqual([
+      { sourceColumnIndex: 2, targetColumnIndex: 2 },
+    ])
   })
 })
 

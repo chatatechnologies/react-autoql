@@ -25,7 +25,7 @@ import RecenterButton from './RecenterButton'
 import { DEFAULT_NETWORK_MAX_NODES, filterNetworkRows } from './networkFilters'
 import {
   findNetworkGroupings,
-  getGroupingLabel,
+  labelGroupings,
   getGroupMembership,
   getLargestMembers,
   getMemberLabel,
@@ -321,7 +321,7 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
     const { groupings, nodeCount } = findNetworkGroupings(props.data || [], props.columns || [], nodeColumns)
     return {
       nodeCount,
-      groupings: groupings.map((grouping) => ({ ...grouping, label: getGroupingLabel(props.columns, grouping) })),
+      groupings: labelGroupings(props.columns, groupings),
     }
   }, [props.data, props.columns, nodeColumns])
   // undefined until a grouping is picked here
@@ -1166,10 +1166,10 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       return
     }
     const current = focusRef.current
-    if (current?.kind === 'node' && current.id === d.id) {
-      if (isGroupNode(d) && !openGroups.has(d.id)) {
-        openGroup(d)
-      }
+    // A group opens on the click that focuses it
+    if (isGroupNode(d) && !openGroups.has(d.id)) {
+      openGroup(d)
+    } else if (current?.kind === 'node' && current.id === d.id) {
       return
     }
     setFocus({ kind: 'node', id: d.id, datum: d })
@@ -1916,6 +1916,8 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
         .attr('vector-effect', 'non-scaling-stroke')
         .style('pointer-events', 'stroke')
         .style('cursor', 'pointer')
+        // No focus outline (a square border) on click, as on the nodes and links
+        .style('outline', 'none')
         .attr('data-tooltip-id', props.chartTooltipID)
         .attr('data-tooltip-content', (d) => `Collapse ${d.group}`)
         .on('click', (event, d) => {

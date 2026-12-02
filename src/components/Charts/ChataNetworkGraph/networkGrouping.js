@@ -80,9 +80,21 @@ export const findNodeGroupColumns = (rows = [], columns = [], nodeColumnIndex, e
   return found.map(({ index }) => index)
 }
 
+// Whether a column describing a node column is named for a different one, eg. Receiver Organization describing
+// sender wallets (in transfers within one organization, every organization column describes every wallet)
+const isNamedForOtherColumn = (columns, index, nodeColumnIndex) => {
+  const word = getFirstWord(columns[index])
+  if (!word || word === getFirstWord(columns[nodeColumnIndex])) {
+    return false
+  }
+  return columns.some((column, i) => i !== index && i !== nodeColumnIndex && getFirstWord(column) === word)
+}
+
 // The ways the network can be grouped, best first: the source's and target's best columns together, then their
-// next best, and so on. A side with nothing (left) to group by keeps its own column. Also how many nodes the
-// network has ungrouped, which decides whether it opens grouped.
+// next best, and so on. A side with nothing (left) to group by keeps its own column. A pairing whose two sides
+// are both named for other columns (Provider Organization with itself, or Receiver with Sender Organization,
+// for sender and receiver wallets) is left out when there's any other, as it's not what the user means and
+// looks like the real one. Also how many nodes the network has ungrouped, which decides whether it opens grouped.
 export const findNetworkGroupings = (rows = [], columns = [], { sourceColumnIndex, targetColumnIndex } = {}) => {
   if (!(sourceColumnIndex >= 0) || !(targetColumnIndex >= 0)) {
     return { groupings: [], nodeCount: 0 }
@@ -106,14 +118,23 @@ export const findNetworkGroupings = (rows = [], columns = [], { sourceColumnInde
       groupings.push(grouping)
     }
   }
-  return { groupings, nodeCount: nodeIds.size }
+  const isNamedForOthers = (grouping) =>
+    isNamedForOtherColumn(columns, grouping.sourceColumnIndex, sourceColumnIndex) &&
+    isNamedForOtherColumn(columns, grouping.targetColumnIndex, targetColumnIndex)
+  const named = groupings.filter((grouping) => !isNamedForOthers(grouping))
+  return { groupings: named.length ? named : groupings, nodeCount: nodeIds.size }
 }
 
 export const isSameGrouping = (a, b) =>
   a === b || (!!a && !!b && a.sourceColumnIndex === b.sourceColumnIndex && a.targetColumnIndex === b.targetColumnIndex)
 
-// "Organization" when both sides group by an organization, otherwise both columns' names
-export const getGroupingLabel = (columns = [], { sourceColumnIndex, targetColumnIndex } = {}) => {
+// "Organization" when both sides group by an organization, otherwise both columns' names. `shortName: false`
+// always gives both names.
+export const getGroupingLabel = (
+  columns = [],
+  { sourceColumnIndex, targetColumnIndex } = {},
+  { shortName = true } = {},
+) => {
   const source = columns[sourceColumnIndex]
   const target = columns[targetColumnIndex]
   const sourceName = source?.display_name || source?.name || ''
@@ -122,11 +143,16 @@ export const getGroupingLabel = (columns = [], { sourceColumnIndex, targetColumn
     return sourceName
   }
   const shared = getNameAfterFirstWord(source)
-  if (shared && shared === getNameAfterFirstWord(target)) {
+  if (shortName && shared && shared === getNameAfterFirstWord(target)) {
     return shared
   }
   return `${sourceName} / ${targetName}`
 }
+
+// The Group by options, each with its label. Only the first (best) is called by the name its columns share, so
+// no two read alike; the others say both columns.
+export const labelGroupings = (columns = [], groupings = []) =>
+  groupings.map((grouping, i) => ({ ...grouping, label: getGroupingLabel(columns, grouping, { shortName: i === 0 }) }))
 
 // What a group's members are called: "Wallets" when the source and target are both wallets
 export const getMemberLabel = (columns = [], { sourceColumnIndex, targetColumnIndex } = {}) => {

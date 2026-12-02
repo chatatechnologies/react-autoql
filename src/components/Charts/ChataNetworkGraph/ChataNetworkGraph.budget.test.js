@@ -379,7 +379,6 @@ describe('ChataNetworkGraph: opening a large group', () => {
       wrapper.update()
     }
     await click('Acme')
-    await click('Acme')
     await waitFor(wrapper, () => !getNode(wrapper, 'Acme'))
 
     const members = getNodes(wrapper)
