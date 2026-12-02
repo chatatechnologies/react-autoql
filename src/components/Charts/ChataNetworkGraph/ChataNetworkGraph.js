@@ -521,6 +521,11 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
     }
     return current.getDrilldown()?.filter ?? false
   }
+  // The period shown, for a drilldown done on the rows already loaded (see getFramePeriod), or null
+  const getPeriod = () => {
+    const current = animationRef.current
+    return current?.currentFrame ? current.getPeriod() ?? null : null
+  }
 
   // Suppress ResizeObserver loop errors (harmless warnings)
   useEffect(() => {
@@ -983,17 +988,9 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
         return
       }
 
-      const periodFilter = getPeriodFilter()
-      if (periodFilter === false) {
-        return
-      }
-
       // Special case: node is both sender and receiver - use OR filter
       if (nodeData.isSender && nodeData.isReceiver) {
-        // The OR filter runs on the rows already loaded, so it can't be limited to a period as well
-        if (periodFilter) {
-          return
-        }
+        const period = getPeriod()
         // Create two rows: one for source column, one for target column
         const sourceRow = new Array(props.columns.length).fill(null)
         sourceRow[sourceColumnIndex] = rawNodeValue
@@ -1008,7 +1005,16 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
           columns: props.columns,
           activeKey: `node-${nodeData.id}`,
           useOrLogic: true, // Flag to indicate OR logic should be used
+          // The OR filter runs on the rows already loaded, so while a period is shown it's limited to the period
+          // there, as it can be for any period (even one the backend can't filter on, eg. a running total over a
+          // number column)
+          ...(period ? { period } : {}),
         })
+        return
+      }
+
+      const periodFilter = getPeriodFilter()
+      if (periodFilter === false) {
         return
       }
 
@@ -3253,8 +3259,17 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
     ]
       .filter(Boolean)
       .join(' · ')
-    const drillDown = () =>
-      focus.kind === 'link' ? drillDownLink(null, focus.datum) : drillDownNode(null, focus.datum)
+    // A node on both sides drills down on the rows already loaded, which can be limited to any period. Others go
+    // to the backend, which can't filter on every period (eg. a running total over a number column).
+    const isOrDrilldown = focus.kind !== 'link' && datum.isSender && datum.isReceiver
+    const canDrillDown = isOrDrilldown || getPeriodFilter() !== false
+    // Drilling down pauses playback, so the timeline stays on the period drilled into
+    const drillDown = () => {
+      if (animation.isPlaying) {
+        animation.pause()
+      }
+      return focus.kind === 'link' ? drillDownLink(null, focus.datum) : drillDownNode(null, focus.datum)
+    }
     // Closing the panel clears the focus, and collapses the group it was for (not one a focused member is in)
     const closePanel = () => {
       if (isOpenGroup) {
@@ -3281,11 +3296,25 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
                 Collapse
               </Button>
             )}
-            {props.onChartClick && (
-              <Button size='small' type='primary' onClick={drillDown}>
-                Drill down
-              </Button>
-            )}
+            {props.onChartClick &&
+              (canDrillDown ? (
+                <Button size='small' type='primary' onClick={drillDown}>
+                  Drill down
+                </Button>
+              ) : (
+                // A disabled button takes no pointer events, so its tooltip is on a wrapper
+                <span
+                  className='network-transfers-drilldown-disabled'
+                  data-tooltip-id={props.chartTooltipID}
+                  data-tooltip-html={`${escapeHtml(
+                    replay?.title ?? 'This period',
+                  )} can't be drilled into. Show all data to drill down.`}
+                >
+                  <Button size='small' type='primary' disabled>
+                    Drill down
+                  </Button>
+                </span>
+              ))}
             <Button
               className='network-transfers-close'
               size='small'

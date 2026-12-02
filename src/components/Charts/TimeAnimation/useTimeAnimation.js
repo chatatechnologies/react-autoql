@@ -9,6 +9,7 @@ import {
   getDefaultGrouping,
   getDefaultTimeAnimationColumnIndex,
   getFrameDrilldown,
+  getFramePeriod,
   getTimeAnimationColumnOptions,
   prefersReducedMotion,
   easeLinear,
@@ -229,6 +230,11 @@ export const useTimeAnimation = ({
     getDrilldown: () =>
       currentFrame
         ? getFrameDrilldown({ frames, frameIndex: currentFrameIndex, column, cumulative, isAggregated })
+        : undefined,
+    // The period shown, for picking it out of rows already loaded (see getFramePeriod)
+    getPeriod: () =>
+      currentFrame
+        ? getFramePeriod({ frames, frameIndex: currentFrameIndex, columnIndex: validColumnIndex, column, cumulative })
         : undefined,
   }
 }

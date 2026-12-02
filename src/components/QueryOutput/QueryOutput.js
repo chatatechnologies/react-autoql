@@ -87,6 +87,7 @@ import { ChataTable } from '../ChataTable'
 import { AddColumnBtn } from '../AddColumnBtn'
 import CustomColumnModal from '../AddColumnBtn/CustomColumnModal'
 import { ChataChart } from '../Charts/ChataChart'
+import { isRowInPeriod } from '../Charts/TimeAnimation/timeAnimationHelpers'
 import { ReverseTranslation } from '../ReverseTranslation'
 import ErrorBoundary from '../../containers/ErrorHOC/ErrorHOC'
 import { QueryValidationMessage } from '../QueryValidationMessage'
@@ -2570,10 +2571,15 @@ export class QueryOutput extends React.Component {
     }
   }
 
-  getFilterDrilldownWithOr = ({ stringColumnIndices, rows }) => {
+  getFilterDrilldownWithOr = ({ stringColumnIndices, rows, period }) => {
     try {
+      // eg. the time period a chart is showing while it plays over time, which the rows must also be in
+      const periodColumn = period ? this.state.columns?.[period.columnIndex] : undefined
       // Filter rows where ANY of the column/value pairs match (OR logic)
       const filteredRows = this.tableData?.filter((origRow) => {
+        if (period && !isRowInPeriod(origRow, period, periodColumn)) {
+          return false
+        }
         return stringColumnIndices.some((colIndex, i) => {
           const row = rows[i]
           return `${origRow[colIndex]}` === `${row[colIndex]}`
@@ -2649,6 +2655,7 @@ export class QueryOutput extends React.Component {
               response = this.getFilterDrilldownWithOr({
                 stringColumnIndices: clickedFilter.stringColumnIndices,
                 rows: clickedFilter.rows,
+                period: clickedFilter.period,
               })
               this.props.onDrilldownEnd({
                 response,
@@ -2831,6 +2838,7 @@ export class QueryOutput extends React.Component {
     rows,
     useOrLogic,
     extraFilters,
+    period,
     groupBys: explicitGroupBys,
   }) => {
     const stringCol = columns?.[stringColumnIndex]
@@ -2899,6 +2907,8 @@ export class QueryOutput extends React.Component {
             stringColumnIndices,
             rows,
             useOrLogic: true,
+            // eg. the time period a chart is showing while it plays over time (see getFramePeriod)
+            period,
           },
           useOrLogic: true,
         })

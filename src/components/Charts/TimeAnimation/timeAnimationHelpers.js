@@ -316,3 +316,36 @@ export const getFrameDrilldown = ({ frames, frameIndex, column, cumulative, isAg
   const filter = getFrameFilter({ frames, frame, column, cumulative })
   return filter ? { groupBy: null, filter } : null
 }
+
+// The period a frame shows, for picking it out of rows already loaded (eg. a drilldown done on them rather
+// than by the backend): a date range for a period of dates, or else the values stepped through to reach it
+// (every one up to it for a running total). Unlike the backend's filter, this can be a running total over values.
+export const getFramePeriod = ({ frames, frameIndex, columnIndex, column, cumulative }) => {
+  const frame = frames?.[frameIndex]
+  if (!frame || !column) {
+    return null
+  }
+  if (frame.start) {
+    return { columnIndex, start: cumulative ? frames[0].start : frame.start, end: frame.end }
+  }
+  const periodFrames = cumulative ? frames.slice(0, frameIndex + 1) : [frame]
+  return { columnIndex, values: periodFrames.map((periodFrame) => `${periodFrame.rawValue}`) }
+}
+
+// Whether a row is in a period from getFramePeriod: a date when it falls in the range, as the frames bucket
+// them, or a value when it's one of the period's
+export const isRowInPeriod = (row, period, column) => {
+  if (!period) {
+    return true
+  }
+  if (period.values) {
+    const value = row?.[period.columnIndex]
+    return value !== null && value !== undefined && period.values.includes(`${value}`)
+  }
+  const date = getRowDate(row, period.columnIndex, column)
+  if (!date) {
+    return false
+  }
+  const time = date.valueOf()
+  return time >= Date.parse(period.start) && time <= Date.parse(period.end)
+}
