@@ -1,3 +1,5 @@
+@import '../../../styles/chartPopover';
+
 .react-autoql-sankey-chart {
   user-select: none;
   cursor: grab;
@@ -114,14 +116,14 @@
   }
 }
 
+@include chart-popover;
+
 // Column dropdown styles
 .sankey-column-dropdown-popover-content {
   // Popovers portal to <body>, so without this the text takes the host page's colour.
   color: var(--react-autoql-text-color-primary);
-  background: var(--react-autoql-background-color-secondary);
-  border: 1px solid var(--react-autoql-border-color);
-  border-radius: 4px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+  // The chart popovers' outline (the library popover around it draws none)
+  @include chart-popover-outline;
   max-height: 300px;
   overflow: hidden;
   display: flex;
@@ -181,10 +183,8 @@
 
 .sankey-path-dropdown-popover-content {
   color: var(--react-autoql-text-color-primary);
-  background: var(--react-autoql-background-color-secondary);
-  border: 1px solid var(--react-autoql-border-color);
-  border-radius: 4px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+  // The chart popovers' outline (the library popover around it draws none)
+  @include chart-popover-outline;
   max-height: 460px;
   overflow: hidden;
   display: flex;
@@ -304,10 +304,8 @@
 // Filter dropdown styles
 .sankey-filter-dropdown-popover-content {
   color: var(--react-autoql-text-color-primary);
-  background: var(--react-autoql-background-color-secondary);
-  border: 1px solid var(--react-autoql-border-color);
-  border-radius: 4px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+  // The chart popovers' outline (the library popover around it draws none)
+  @include chart-popover-outline;
   width: 300px;
   max-height: 500px;
   overflow: hidden;

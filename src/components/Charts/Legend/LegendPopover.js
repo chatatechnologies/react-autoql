@@ -283,6 +283,7 @@ export default class LegendPopover extends React.Component {
       <Popover
         id={`legend-popover-${this.COMPONENT_KEY}`}
         isOpen={this.props.isOpen}
+        containerClassName='react-autoql-chart-popover'
         content={this.renderLegendContent}
         onClickOutside={this.handleCancel}
         parentElement={this.props.popoverParentElement}

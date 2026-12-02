@@ -124,6 +124,7 @@ const RoseSettingsControl = ({
     <g className='sankey-path-button-group rose-settings-control'>
       <Popover
         isOpen={showSettings}
+        containerClassName='react-autoql-chart-popover'
         onClickOutside={() => setShowSettings(false)}
         content={renderSettings()}
         positions={['left', 'bottom', 'top']}

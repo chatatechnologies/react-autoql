@@ -1,3 +1,5 @@
+@import '../../../styles/chartPopover';
+
 .recenter-button-rect {
   box-shadow: 0px 2px 3px -2px var(--react-autoql-box-shadow-color);
   stroke-width: 1px;
@@ -182,14 +184,15 @@
   }
 }
 
+@include chart-popover;
+
 .source-dropdown-popover-content,
 .target-dropdown-popover-content,
 .amount-dropdown-popover-content,
 .filter-dropdown-popover-content {
-  background-color: var(--react-autoql-background-color-secondary);
-  border: 1px solid var(--react-autoql-border-color);
-  border-radius: 4px;
-  box-shadow: 0px 2px 8px rgba(0, 0, 0, 0.15);
+  // The chart popovers' outline (the library popover around it draws none)
+  @include chart-popover-outline;
+  overflow: hidden;
   min-width: 180px;
   max-width: 180px;
   display: flex;
@@ -213,8 +216,6 @@
     max-width: 100%;
     width: 100%;
     height: 100%;
-    border-radius: 0;
-    border: none;
     display: flex;
     flex-direction: column;
     flex: 1;
@@ -430,15 +431,7 @@
 // The library popover the panel is in draws nothing of its own, so the panel's is the only outline (both drew one,
 // which looked thick, with corners of two radii). Not clipped either, so the panel's shadow shows.
 .react-tiny-popover-container.network-transfers-popover:not(.popover-with-arrow-container) {
-  border: none;
-  border-radius: 0;
-  box-shadow: none;
-  background-color: transparent;
-  overflow: visible !important;
-
-  .popover-container-content.network-transfers-popover-content {
-    background-color: transparent;
-  }
+  @include chart-popover-container;
 }
 
 // The focused node's (or link's) transfers, beside the graph
@@ -448,10 +441,8 @@
   overflow: hidden;
   font-size: 0.75rem;
   color: var(--react-autoql-text-color-primary);
-  background-color: var(--react-autoql-background-color-secondary);
-  border: 1px solid var(--react-autoql-border-color);
-  border-radius: 6px;
-  box-shadow: 0px 2px 8px var(--react-autoql-box-shadow-color);
+  // The outline every chart popover has
+  @include chart-popover-outline;
 }
 
 .network-transfers-header {

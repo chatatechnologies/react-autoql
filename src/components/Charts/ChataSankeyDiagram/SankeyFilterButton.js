@@ -106,6 +106,7 @@ const SankeyFilterButton = ({
     <g className='sankey-filter-button-group'>
       <Popover
         isOpen={showDropdown}
+        containerClassName='react-autoql-chart-popover'
         onClickOutside={() => setShowDropdown(false)}
         content={
           <div className='sankey-filter-dropdown-popover-content'>

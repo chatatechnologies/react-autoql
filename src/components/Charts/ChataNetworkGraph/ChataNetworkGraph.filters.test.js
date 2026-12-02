@@ -3,6 +3,7 @@ import { mount } from 'enzyme'
 import { act } from 'react-dom/test-utils'
 import ChataNetworkGraph from './ChataNetworkGraph'
 import NodeFilterButton from './NodeFilterButton'
+import ColumnSelector from './ColumnSelector'
 import { Popover } from '../../Popover'
 import { TimeAnimationControl } from '../TimeAnimation'
 
@@ -228,6 +229,36 @@ describe('NodeFilterButton', () => {
     expect(setShowFilterDropdown).toHaveBeenCalledWith(false)
   })
 
+  test('I4 stays open while any popover opened from it is in use, not only a Select', () => {
+    const setShowFilterDropdown = jest.fn()
+    const wrapper = setupButton({ setShowFilterDropdown })
+    const popover = document.createElement('div')
+    popover.className = 'react-tiny-popover-container some-other-popover'
+    const item = document.createElement('div')
+    popover.appendChild(item)
+    document.body.appendChild(popover)
+    wrapper.find(Popover).first().prop('onClickOutside')({ target: item })
+    expect(setShowFilterDropdown).not.toHaveBeenCalled()
+    wrapper.find(Popover).first().prop('onClickOutside')({ target: document.body })
+    expect(setShowFilterDropdown).toHaveBeenCalledWith(false)
+    popover.remove()
+  })
+
+  test('I3 the Senders and Receivers toggles are named as the columns are', () => {
+    const wrapper = setupButton({
+      columns: [
+        { ...sender, display_name: 'Expéditeur' },
+        { ...receiver, display_name: 'Receiver Wallet' },
+        date,
+        amount,
+      ],
+      selectedSourceColumnIndex: 0,
+      selectedTargetColumnIndex: 1,
+    })
+    const labels = wrapper.find('.filter-dropdown-item').map((item) => item.find('span').last().text())
+    expect(labels).toEqual(['Expéditeur', 'Receiver Wallet', 'Both'])
+  })
+
   test('applies a minimum amount when the field is left, not on every key', () => {
     const onNetworkFiltersChange = jest.fn()
     const wrapper = setupButton({ onNetworkFiltersChange, amountLabel: 'Amount' })
@@ -238,4 +269,50 @@ describe('NodeFilterButton', () => {
     getInput().simulate('keydown', { key: 'Enter' })
     expect(onNetworkFiltersChange).toHaveBeenCalledWith({ minAmount: 25 })
   })
+})
+
+describe('I4 a click in a popover opened from the menus keeps them open', () => {
+  const press = (target) => {
+    act(() => {
+      ;['mousedown', 'mouseup', 'click'].forEach((type) =>
+        target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window, button: 0 })),
+      )
+    })
+  }
+  // The chart starts listening for clicks outside a little after a menu opens
+  const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 150)))
+
+  test.each([
+    ['filter', 'rect.filter-button-rect', 'showFilterDropdown'],
+    ['Source column', 'rect.source-button-rect', 'showSourceDropdown'],
+  ])(
+    'I4 the %s menu stays open for a click in another popover, and closes for one outside',
+    async (name, button, open) => {
+      const wrapper = await setup()
+      const isOpen = () => {
+        wrapper.update()
+        return wrapper.find(open === 'showFilterDropdown' ? NodeFilterButton : ColumnSelector).prop(open)
+      }
+      act(() => {
+        wrapper.find(button).simulate('click')
+      })
+      await settle()
+      expect(isOpen()).toBe(true)
+
+      // A popover that isn't a Select, eg. a date picker or a tooltip menu opened from the menu
+      const popover = document.createElement('div')
+      popover.className = 'react-tiny-popover-container some-other-popover'
+      const item = document.createElement('button')
+      popover.appendChild(item)
+      document.body.appendChild(popover)
+      press(item)
+      await settle()
+      expect(isOpen()).toBe(true)
+
+      press(document.body)
+      await settle()
+      expect(isOpen()).toBe(false)
+      popover.remove()
+    },
+  )
 })

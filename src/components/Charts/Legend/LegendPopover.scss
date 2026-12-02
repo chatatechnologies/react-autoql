@@ -1,11 +1,13 @@
+@import '../../../styles/chartPopover';
+
+@include chart-popover;
+
 .legend-popover-wrapper {
   min-width: 200px;
   max-width: 300px;
   color: var(--react-autoql-text-color-primary);
-  background: var(--react-autoql-background-color-secondary);
-  border: 1px solid var(--react-autoql-border-color);
-  border-radius: 4px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+  // The chart popovers' outline (the library popover around it draws none)
+  @include chart-popover-outline;
   overflow: hidden;
   display: flex;
   flex-direction: column;

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import PropTypes from 'prop-types'
 import { MdFilterList } from 'react-icons/md'
 import { Popover } from '../../Popover'
@@ -6,6 +6,7 @@ import { Select } from '../../Select'
 import { Input } from '../../Input'
 import { findNetworkColumns } from 'autoql-fe-utils'
 import { NETWORK_MAX_NODE_OPTIONS, NETWORK_MIN_CONNECTION_OPTIONS } from './networkFilters'
+import { isInsideNetworkMenu } from './networkMenus'
 
 const ALL_NODES = 'all'
 const NOT_GROUPED = 'none'
@@ -44,6 +45,9 @@ const NodeFilterButton = (props) => {
     onGroupByChange,
   } = props
 
+  // The button's group sits in the chart's, beside its graph and other buttons
+  const buttonRef = useRef()
+
   // The minimum amount is applied when the field is left or Enter is pressed, not on every key: each change
   // draws the graph again
   const [minAmountDraft, setMinAmountDraft] = useState(minAmount ?? '')
@@ -73,13 +77,13 @@ const NodeFilterButton = (props) => {
     const filterOptions = [
       {
         key: 'senders',
-        label: `${senderLabel}s`,
+        label: senderLabel,
         isSelected: showSenders,
         onClick: () => setShowSenders(!showSenders),
       },
       {
         key: 'receivers',
-        label: `${receiverLabel}s`,
+        label: receiverLabel,
         isSelected: showReceivers,
         onClick: () => setShowReceivers(!showReceivers),
       },
@@ -222,13 +226,14 @@ const NodeFilterButton = (props) => {
   )
 
   return (
-    <g className='node-filter-button'>
+    <g className='node-filter-button' ref={buttonRef}>
       <Popover
         isOpen={showFilterDropdown}
+        containerClassName='react-autoql-chart-popover'
         content={renderFilterDropdownContent}
         onClickOutside={(e) => {
-          // Not while one of its dropdown menus is in use: they open outside it
-          if (e?.target?.closest?.('.react-autoql-select-popover-container')) {
+          // Not while a popover opened from it is in use (eg. one of its dropdown menus): they open outside it
+          if (isInsideNetworkMenu(e?.target, buttonRef.current?.parentNode)) {
             return
           }
           setShowFilterDropdown(false)

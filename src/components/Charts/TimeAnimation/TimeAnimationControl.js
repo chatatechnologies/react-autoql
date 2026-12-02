@@ -271,6 +271,7 @@ const TimeAnimationControl = ({ animation, columns, x, y, size, chartTooltipID }
       />
       <Popover
         isOpen={showSettings}
+        containerClassName='react-autoql-chart-popover'
         onClickOutside={handleClickOutside}
         content={renderSettings()}
         positions={['left', 'bottom', 'top']}

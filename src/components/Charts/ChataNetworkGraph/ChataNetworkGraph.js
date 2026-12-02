@@ -37,6 +37,7 @@ import { MAX_PAUSED_LINKS, MAX_PLAYING_LINKS, getBudgetedLinks, getExtraNodePosi
 import { FOCUS_DIMMED_OPACITY, getFocusedElements, getFocusTransfers } from './networkFocus'
 import { NODE_LABEL_FONT_SIZE, placeNodeLabels } from './networkLabels'
 import { PANEL_INSET, clampToWindow, getDefaultPanelOffset, getPanelPosition, getWindowSize } from './networkPanel'
+import { isInsideNetworkMenu } from './networkMenus'
 import {
   MAX_REPLAY_DOTS,
   MAX_REPLAY_FADES,
@@ -3422,87 +3423,8 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
         return
       }
 
-      // Check if click is inside the SVG element
-      const clickTarget = event.target
-      const isInsideSVG = svgElement.contains(clickTarget) || svgElement === clickTarget
-
-      // Check if click is inside dropdown
-      const checkElement = (el) => {
-        if (!el) return false
-
-        // Check for SVG elements (filter dropdown)
-        const svgClass = el.getAttribute?.('class') || ''
-        if (svgClass) {
-          if (
-            svgClass.includes('filter-dropdown') ||
-            svgClass.includes('filter-dropdown-item-rect') ||
-            svgClass.includes('filter-dropdown-item-text') ||
-            svgClass.includes('filter-dropdown-background') ||
-            svgClass.includes('filter-button') ||
-            svgClass.includes('node-filter-button') ||
-            svgClass.includes('source-button') ||
-            svgClass.includes('source-dropdown') ||
-            svgClass.includes('target-button') ||
-            svgClass.includes('target-dropdown') ||
-            svgClass.includes('amount-button') ||
-            svgClass.includes('amount-dropdown')
-          ) {
-            return true
-          }
-        }
-
-        // Check for HTML elements (column selection dropdowns inside foreignObject)
-        // Check both className property and class attribute
-        const htmlClass = el.className || el.getAttribute?.('class') || ''
-        if (htmlClass) {
-          const classString = typeof htmlClass === 'string' ? htmlClass : htmlClass.baseVal || ''
-          if (
-            classString.includes('source-dropdown-item') ||
-            classString.includes('target-dropdown-item') ||
-            classString.includes('amount-dropdown-item') ||
-            classString.includes('source-dropdown') ||
-            classString.includes('target-dropdown') ||
-            classString.includes('amount-dropdown') ||
-            // The menu of a Select in the filter menu (eg. Group by), which opens outside it. Closing the filter
-            // menu here, on mouseup, would take the Select away before its option's click.
-            classString.includes('react-autoql-select-popover-container')
-          ) {
-            return true
-          }
-        }
-
-        // Check if element is a foreignObject (which contains the column dropdowns)
-        const tagName = el.tagName?.toLowerCase() || ''
-        if (tagName === 'foreignobject') {
-          return true
-        }
-
-        return false
-      }
-
-      let current = clickTarget
-      let isInsideDropdown = false
-      // Traverse up the DOM tree, checking both parentElement and parentNode
-      // to handle both HTML and SVG elements
-      for (let i = 0; i < 30 && current; i++) {
-        if (checkElement(current)) {
-          isInsideDropdown = true
-          break
-        }
-
-        // Move to parent - try both parentElement (HTML) and parentNode (SVG)
-        const parent = current.parentElement || current.parentNode
-
-        // Stop if we've reached the SVG element or document body
-        if (parent === svgElement || parent === document.body || !parent) {
-          break
-        }
-
-        current = parent
-      }
-
-      // Don't close if clicking inside dropdown or filter button
-      if (isInsideDropdown) {
+      // Don't close if clicking inside a menu (or a popover opened from one) or on a menu button
+      if (isInsideNetworkMenu(event.target, svgElement.parentNode)) {
         mouseDownPos = null
         mouseDownTarget = null
         return
@@ -3525,82 +3447,7 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       const clickTarget = event.target
       const isInsideSVG = svgElement.contains(clickTarget) || svgElement === clickTarget
 
-      // Check if click is inside dropdown
-      const checkElement = (el) => {
-        if (!el) return false
-
-        // Check for SVG elements (filter dropdown)
-        const svgClass = el.getAttribute?.('class') || ''
-        if (svgClass) {
-          if (
-            svgClass.includes('filter-dropdown') ||
-            svgClass.includes('filter-dropdown-item-rect') ||
-            svgClass.includes('filter-dropdown-item-text') ||
-            svgClass.includes('filter-dropdown-background') ||
-            svgClass.includes('filter-button') ||
-            svgClass.includes('node-filter-button') ||
-            svgClass.includes('source-button') ||
-            svgClass.includes('source-dropdown') ||
-            svgClass.includes('target-button') ||
-            svgClass.includes('target-dropdown') ||
-            svgClass.includes('amount-button') ||
-            svgClass.includes('amount-dropdown')
-          ) {
-            return true
-          }
-        }
-
-        // Check for HTML elements (column selection dropdowns inside foreignObject)
-        // Check both className property and class attribute
-        const htmlClass = el.className || el.getAttribute?.('class') || ''
-        if (htmlClass) {
-          const classString = typeof htmlClass === 'string' ? htmlClass : htmlClass.baseVal || ''
-          if (
-            classString.includes('source-dropdown-item') ||
-            classString.includes('target-dropdown-item') ||
-            classString.includes('amount-dropdown-item') ||
-            classString.includes('source-dropdown') ||
-            classString.includes('target-dropdown') ||
-            classString.includes('amount-dropdown') ||
-            // The menu of a Select in the filter menu (eg. Group by), which opens outside it. Closing the filter
-            // menu here, on mouseup, would take the Select away before its option's click.
-            classString.includes('react-autoql-select-popover-container')
-          ) {
-            return true
-          }
-        }
-
-        // Check if element is a foreignObject (which contains the column dropdowns)
-        const tagName = el.tagName?.toLowerCase() || ''
-        if (tagName === 'foreignobject') {
-          return true
-        }
-
-        return false
-      }
-
-      let current = clickTarget
-      let isInsideDropdown = false
-      // Traverse up the DOM tree, checking both parentElement and parentNode
-      // to handle both HTML and SVG elements
-      for (let i = 0; i < 30 && current; i++) {
-        if (checkElement(current)) {
-          isInsideDropdown = true
-          break
-        }
-
-        // Move to parent - try both parentElement (HTML) and parentNode (SVG)
-        const parent = current.parentElement || current.parentNode
-
-        // Stop if we've reached the SVG element or document body
-        if (parent === svgElement || parent === document.body || !parent) {
-          break
-        }
-
-        current = parent
-      }
-
-      if (!isInsideDropdown && isInsideSVG) {
+      if (isInsideSVG && !isInsideNetworkMenu(clickTarget, svgElement.parentNode)) {
         setShowFilterDropdown(false)
         setShowSourceDropdown(false)
       setShowTargetDropdown(false)
@@ -3645,88 +3492,7 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
         }}
         onClick={(e) => {
           // Close dropdown when clicking on the graph (but not on buttons or dropdown)
-          const target = e.target
-          const tagName = target.tagName?.toLowerCase()
-          const className = target.getAttribute?.('class') || ''
-
-          // Helper function to check if element is inside a dropdown or button
-          const checkElement = (el) => {
-            if (!el) return false
-
-            // Check tag name first
-            const elTagName = el.tagName?.toLowerCase() || ''
-            if (elTagName === 'foreignobject') {
-              return true
-            }
-
-            // Check for SVG elements - be more specific about button rects
-            const svgClass = el.getAttribute?.('class') || ''
-            if (svgClass) {
-              // Only consider it "inside" if it's actually a button rect, not just a button group
-              if (
-                svgClass.includes('filter-button-rect') ||
-                svgClass.includes('recenter-button-rect') ||
-                svgClass.includes('source-button-rect') ||
-                svgClass.includes('target-button-rect') ||
-                svgClass.includes('amount-button-rect')
-              ) {
-                return true
-              }
-            }
-
-            // Check for HTML elements (popover content)
-            const htmlClass = el.className || el.getAttribute?.('class') || ''
-            if (htmlClass) {
-              const classString = typeof htmlClass === 'string' ? htmlClass : htmlClass.baseVal || ''
-              if (
-                classString.includes('source-dropdown-item') ||
-                classString.includes('target-dropdown-item') ||
-                classString.includes('filter-dropdown-item') ||
-                classString.includes('source-dropdown-popover-content') ||
-                classString.includes('target-dropdown-popover-content') ||
-                classString.includes('filter-dropdown-popover-content') ||
-                classString.includes('source-dropdown-container') ||
-                classString.includes('target-dropdown-container') ||
-                classString.includes('filter-dropdown-container') ||
-                classString.includes('amount-dropdown-item') ||
-                classString.includes('amount-dropdown-popover-content') ||
-                classString.includes('amount-dropdown-container') ||
-                classString.includes('react-autoql-select-popover-container')
-              ) {
-                return true
-              }
-            }
-
-            return false
-          }
-
-          // Check if we're clicking on a button rect specifically - if so, don't close (let button handle it)
-          const isButtonRect =
-            tagName === 'rect' &&
-            (className.includes('source-button-rect') ||
-              className.includes('target-button-rect') ||
-              className.includes('amount-button-rect') ||
-              className.includes('filter-button-rect') ||
-              className.includes('recenter-button-rect'))
-
-          // Check if we're inside a button or popover by walking up the parent chain
-          let current = target
-          let isInsideButtonOrDropdown = false
-          for (let i = 0; i < 30 && current; i++) {
-            if (checkElement(current)) {
-              isInsideButtonOrDropdown = true
-              break
-            }
-            const parent = current.parentElement || current.parentNode
-            if (parent === chartRef.current || !parent || parent === document.body) {
-              break
-            }
-            current = parent
-          }
-
-          // Close popovers if clicking on SVG background or graph elements, but not on buttons/popovers
-          // Always close when clicking on the SVG itself (background) or graph elements
-          if (!isButtonRect && !isInsideButtonOrDropdown) {
+          if (!isInsideNetworkMenu(e.target, chartRef.current?.parentNode)) {
             setShowFilterDropdown(false)
             setShowSourceDropdown(false)
             setShowTargetDropdown(false)
