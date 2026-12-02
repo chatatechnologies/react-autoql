@@ -462,17 +462,34 @@ export class DashboardToolbarWithoutRef extends React.Component {
         <ConfirmModal
           isVisible={this.state.isConfirmDeleteModalVisible}
           onClose={() => this.setState({ isConfirmDeleteModalVisible: false })}
-          confirmText='Delete Dashboard'
+          confirmText={this.props.isProjectDashboard ? 'Delete for everyone' : 'Delete Dashboard'}
           onConfirm={() => {
             this.props.onDeleteClick()
             this.setState({ isConfirmDeleteModalVisible: false })
           }}
         >
-          <h3 style={{ fontSize: '1rem', fontWeight: 600, margin: '0 0 0.5rem 0' }}>Are you sure you want to delete this Dashboard?</h3>
-          <p style={{ fontSize: '0.9375rem', margin: 0 }}>
-            This will permanently delete this Dashboard and all Tiles housed within it. This action cannot be undone. Do
-            you wish to continue?
-          </p>
+          {this.props.isProjectDashboard ? (
+            // A project Dashboard is shared: deleting it takes it away from everyone who can see it, so say so.
+            <>
+              <h3 style={{ fontSize: '1rem', fontWeight: 600, margin: '0 0 0.5rem 0' }}>
+                Delete this Dashboard for everyone?
+              </h3>
+              <p style={{ fontSize: '0.9375rem', margin: 0 }}>
+                It’s a shared Dashboard, so deleting it removes it for everyone who can see it, along with all its
+                Tiles. This can’t be undone.
+              </p>
+            </>
+          ) : (
+            <>
+              <h3 style={{ fontSize: '1rem', fontWeight: 600, margin: '0 0 0.5rem 0' }}>
+                Are you sure you want to delete this Dashboard?
+              </h3>
+              <p style={{ fontSize: '0.9375rem', margin: 0 }}>
+                This will permanently delete this Dashboard and all Tiles housed within it. This action cannot be
+                undone. Do you wish to continue?
+              </p>
+            </>
+          )}
         </ConfirmModal>
         {this.renderRenameModal()}
         <Tooltip tooltipId={this.props.tooltipID} positionStrategy='fixed' />
