@@ -1239,6 +1239,12 @@ export interface ReportsProps {
   batchLimit?: number | null
   // Told when a batch of reports starts (true) and once it's over (false): ask before leaving while one runs.
   onBatchRunningChange?: (running: boolean) => void
+  // A tile's own project's authentication (multi-project dashboards), for each report's ReportBuilder (a template's
+  // preview and editor too) and for the dashboard tiles pickers: a tile on another project is asked with that project's
+  // token, as on its dashboard. onTileAuthExpired(projectId) is called when a tile in a tiles picker has that token
+  // turned away (401), for the host to get a new one; the tile then tries again with it.
+  getAuthenticationForProject?: (projectId: string | number) => Authentication | undefined
+  onTileAuthExpired?: (projectId: string | number) => void
   // Passed on to each report's ReportBuilder.
   branding?: ReportBranding
   enableBranding?: boolean
@@ -1247,7 +1253,6 @@ export interface ReportsProps {
   enableAnalysis?: boolean
   enableRunReport?: boolean
   fontStylesheetUrl?: string | null
-  getAuthenticationForProject?: (projectId: string | number) => Authentication | undefined
   onRunComplete?: (summary: ReportRunSummary) => void
   onErrorCallback?: (error: any) => void
   className?: string
