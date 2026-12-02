@@ -131,8 +131,8 @@ const drillDownOnNode = async (wrapper, onChartClick, id) => {
   return onChartClick.mock.calls[onChartClick.mock.calls.length - 1]?.[0]
 }
 
-// Hands the chart's drilldown to QueryOutput holding the same rows, and returns the rows it drilled down into
-const drillDownThroughQueryOutput = async (payload) => {
+// Hands the chart's drilldown to QueryOutput holding the same rows, and returns what it ended with
+const drillDownEndThroughQueryOutput = async (payload) => {
   const onDrilldownEnd = jest.fn()
   const queryResponse = transformQueryResponse({
     data: {
@@ -166,8 +166,11 @@ const drillDownThroughQueryOutput = async (payload) => {
   }
   // An OR drilldown is done on the rows already loaded, never sent to the backend
   expect(queryFn).not.toHaveBeenCalled()
-  return onDrilldownEnd.mock.calls[0][0].response.data.data.rows
+  return onDrilldownEnd.mock.calls[0][0]
 }
+// The rows it drilled down into
+const drillDownThroughQueryOutput = async (payload) =>
+  (await drillDownEndThroughQueryOutput(payload)).response.data.data.rows
 
 describe('ChataNetworkGraph: Drill down while playing over time', () => {
   test("J1 a node that sends and receives drills down into the period's rows involving it", async () => {
@@ -302,5 +305,71 @@ describe('ChataNetworkGraph: Drill down while playing over time', () => {
       extraFilters: [getAnimation(wrapper).getDrilldown().filter],
       activeKey: 'link-Alice-Bob',
     })
+  })
+})
+
+describe('ChataNetworkGraph: what a drilldown on a node on both sides says it is filtered by', () => {
+  test('K3 the node on both sides and the period shown', async () => {
+    const onChartClick = jest.fn()
+    const wrapper = await setup({ onChartClick, initialChartControls: byMonth })
+    showPeriod(wrapper, 2)
+    const payload = await drillDownOnNode(wrapper, onChartClick, 'Bob')
+    const { drilldownFilters } = await drillDownEndThroughQueryOutput(payload)
+    expect(drilldownFilters).toEqual([
+      expect.objectContaining({ name: 'tx.sender', operator: '=', value: 'Bob', columnName: 'Sender' }),
+      expect.objectContaining({ name: 'tx.receiver', operator: '=', value: 'Bob', columnName: 'Receiver' }),
+      expect.objectContaining({
+        name: 'tx.date',
+        operator: 'between',
+        value: `${payload.period.start},${payload.period.end}`,
+        column_type: 'DATE',
+        columnName: 'Date',
+      }),
+    ])
+    // The period is March
+    expect(payload.period.start.startsWith('2024-03')).toBe(true)
+  })
+
+  test('K3 showing all of the data, only the node', async () => {
+    const onChartClick = jest.fn()
+    const wrapper = await setup({ onChartClick, initialChartControls: byMonth })
+    const { drilldownFilters } = await drillDownEndThroughQueryOutput(
+      await drillDownOnNode(wrapper, onChartClick, 'Bob'),
+    )
+    expect(drilldownFilters).toEqual([
+      expect.objectContaining({ name: 'tx.sender', operator: '=', value: 'Bob' }),
+      expect.objectContaining({ name: 'tx.receiver', operator: '=', value: 'Bob' }),
+    ])
+  })
+
+  test('K3 a running total over values: every value so far', async () => {
+    const onChartClick = jest.fn()
+    const wrapper = await setup({ onChartClick, initialChartControls: byBatchSoFar })
+    showPeriod(wrapper, 1)
+    const { drilldownFilters } = await drillDownEndThroughQueryOutput(
+      await drillDownOnNode(wrapper, onChartClick, 'Bob'),
+    )
+    expect(drilldownFilters).toHaveLength(3)
+    expect(drilldownFilters[2]).toEqual(expect.objectContaining({ name: 'tx.batch', operator: 'in', value: '1,2' }))
+  })
+
+  test("K3 they describe rows filtered here, so a request from the drilldown's answer doesn't send them", async () => {
+    const onChartClick = jest.fn()
+    const wrapper = await setup({ onChartClick, initialChartControls: byMonth })
+    showPeriod(wrapper, 2)
+    const { drilldownFilters, response } = await drillDownEndThroughQueryOutput(
+      await drillDownOnNode(wrapper, onChartClick, 'Bob'),
+    )
+    // The drilldown's answer, shown with them as a host shows it
+    const answer = mount(
+      <QueryOutputWithoutTheme
+        queryResponse={response}
+        queryFn={jest.fn(() => Promise.resolve({}))}
+        autoQLConfig={{ enableDrilldowns: true }}
+        drilldownFilters={drilldownFilters}
+      />,
+    )
+    mounted.push(answer)
+    expect(answer.instance().getCombinedFilters()).toEqual([])
   })
 })

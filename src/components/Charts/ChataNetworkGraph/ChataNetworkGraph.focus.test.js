@@ -153,6 +153,10 @@ const isDimmed = (element) =>
     ? element.hasAttribute('fill-opacity') && Number(element.getAttribute('fill-opacity')) < 1
     : element.hasAttribute('stroke-opacity') && Number(element.getAttribute('stroke-opacity')) < 1
 
+// The groups open now, by their dashed rings
+const getOpenGroupIds = (wrapper) =>
+  Array.from(wrapper.getDOMNode().querySelectorAll('circle.network-open-group-ring')).map((ring) => ring.__data__.group)
+
 const getPanel = () => document.querySelector('.network-transfers-panel')
 const getPanelRows = () => Array.from(document.querySelectorAll('.network-transfers-row'))
 const clickPanelButton = (wrapper, label) => {
@@ -330,6 +334,93 @@ describe('ChataNetworkGraph: groups', () => {
     expect(wrapper.getDOMNode().querySelectorAll('circle.network-open-group-ring')).toHaveLength(0)
   })
 
+  test('K1 opening a group closes any other open group, back where it was; nothing else moves', async () => {
+    const wrapper = await setup(wallets)
+    const before = new Map(getNodes(wrapper).map((node) => [node.__data__.id, node.__data__]))
+    const placeOf = (id) => [getNode(wrapper, id).getAttribute('cx'), getNode(wrapper, id).getAttribute('cy')]
+    const placeBefore = (id) => [`${before.get(id).x}`, `${before.get(id).y}`]
+    await clickNode(wrapper, 'Globex')
+    await waitFor(wrapper, () => !getNode(wrapper, 'Globex'))
+    expect(getOpenGroupIds(wrapper)).toEqual(['Globex'])
+
+    await clickNode(wrapper, 'Acme')
+    await waitFor(wrapper, () => !getNode(wrapper, 'Acme') && !!getNode(wrapper, 'Globex'))
+    // Only Acme is open, Globex is back where it was, and nothing else has moved
+    expect(getOpenGroupIds(wrapper)).toEqual(['Acme'])
+    expect(placeOf('Globex')).toEqual(placeBefore('Globex'))
+    ;['Initech', 'Umbrella'].forEach((org) => expect(placeOf(org)).toEqual(placeBefore(org)))
+    const acmeMembers = membership.members.get('Acme')
+    membership.members.get('Globex').forEach((id) => {
+      if (!acmeMembers.has(id)) {
+        expect(getNode(wrapper, id)).toBeUndefined()
+      }
+    })
+    expect(getNodes(wrapper).some((node) => acmeMembers.has(node.__data__.id))).toBe(true)
+    expect(getPanel().textContent).toContain('Acme')
+  })
+
+  test('K2 clicking a link between two groups opens both (closing others), focuses it and lists the transfers between their members', async () => {
+    const wrapper = await setup(wallets)
+    const before = new Map(getNodes(wrapper).map((node) => [node.__data__.id, node.__data__]))
+    const placeOf = (id) => [getNode(wrapper, id).getAttribute('cx'), getNode(wrapper, id).getAttribute('cy')]
+    const placeBefore = (id) => [`${before.get(id).x}`, `${before.get(id).y}`]
+    await clickNode(wrapper, 'Initech')
+    await waitFor(wrapper, () => !getNode(wrapper, 'Initech'))
+
+    // A link between two other organizations
+    const link = Array.from(wrapper.getDOMNode().querySelectorAll('line.hover-layer')).find((line) => {
+      const { source, target } = line.__data__
+      return (
+        source.id !== target.id &&
+        ['Acme', 'Globex', 'Umbrella'].includes(source.id) &&
+        ['Acme', 'Globex', 'Umbrella'].includes(target.id)
+      )
+    })
+    expect(link).toBeDefined()
+    const source = link.__data__.source.id
+    const target = link.__data__.target.id
+    const other = ['Acme', 'Globex', 'Umbrella'].find((org) => org !== source && org !== target)
+    clickLink(wrapper, source, target)
+    await waitFor(
+      wrapper,
+      () => !getNode(wrapper, source) && !getNode(wrapper, target) && !!getNode(wrapper, 'Initech'),
+    )
+
+    // Both ends are open, Initech is closed back where it was, and the other organization hasn't moved
+    expect(getOpenGroupIds(wrapper).sort()).toEqual([source, target].sort())
+    expect(placeOf('Initech')).toEqual(placeBefore('Initech'))
+    expect(placeOf(other)).toEqual(placeBefore(other))
+
+    // The link stays focused: the panel lists the transfers from the one's members to the other's
+    const expected = wallets.data.filter((row) => row[4] === source && row[7] === target)
+    expect(expected.length).toBeGreaterThan(0)
+    expect(document.querySelector('.network-transfers-title').textContent).toBe(`${source} → ${target}`)
+    expect(document.querySelector('.network-transfers-subtitle').textContent).toContain(`${expected.length} transfer`)
+    const rows = getPanelRows()
+    expect(rows).toHaveLength(Math.min(expected.length, 200))
+    const targetMembers = membership.members.get(target)
+    rows.forEach((row) => {
+      const counterparty = row.querySelector('.network-transfers-counterparty').textContent
+      expect(counterparty.startsWith('→ ')).toBe(true)
+      expect(targetMembers.has(counterparty.slice(2))).toBe(true)
+    })
+    // What's between them stays bright; the other organization dims
+    expect(isDimmed(getNode(wrapper, other))).toBe(true)
+    const between = Array.from(wrapper.getDOMNode().querySelectorAll('line.visible-link')).filter(
+      (line) =>
+        membership.members.get(source).has(line.__data__.source.id) && targetMembers.has(line.__data__.target.id),
+    )
+    expect(between.length).toBeGreaterThan(0)
+    between.forEach((line) => expect(isDimmed(line)).toBe(false))
+
+    // The panel's close collapses both, back where they were
+    clickPanelButton(wrapper, 'Close')
+    await waitFor(wrapper, () => !!getNode(wrapper, source) && !!getNode(wrapper, target))
+    expect(getPanel()).toBeNull()
+    expect(getOpenGroupIds(wrapper)).toEqual([])
+    ;[source, target, 'Initech', other].forEach((org) => expect(placeOf(org)).toEqual(placeBefore(org)))
+  })
+
   test("D3 an open group's ring draws no focus outline (a square border) when clicked, like the other elements", async () => {
     const wrapper = await setup(wallets)
     // However many clicks it takes to open
@@ -361,6 +452,46 @@ describe('ChataNetworkGraph: groups', () => {
     await waitFor(wrapper, () => !!getNode(wrapper, 'Acme'))
     expect(getNodes(wrapper)).toHaveLength(4)
   })
+})
+
+describe('ChataNetworkGraph: beams while something is focused', () => {
+  const getBeamKeys = (wrapper) =>
+    Array.from(wrapper.getDOMNode().querySelectorAll('g.network-replay-beam')).map((beam) => beam.__data__.key)
+
+  test("K12 beams run only on the focused node's links, and on every link again once focus is cleared", async () => {
+    // Played slowly (a period every 2.8s), so the period doesn't move on while it's checked
+    const wrapper = await setup({
+      ...people,
+      initialChartControls: { timeAnimation: { grouping: 'MONTH', speed: 0.25 } },
+    })
+    // Played from February on into March: Bob → Carol and Dan → Erin
+    act(() => getAnimation(wrapper).goToFrame(1))
+    act(() => getAnimation(wrapper).play())
+    for (let waited = 0; waited < 8000 && getAnimation(wrapper).frameIndex !== 2; waited += 25) {
+      await wait()
+      wrapper.update()
+    }
+    wrapper.update()
+    await wait(50)
+    expect(getAnimation(wrapper).frameIndex).toBe(2)
+    expect(getBeamKeys(wrapper).sort()).toEqual(['Bob->Carol', 'Dan->Erin'])
+
+    // Focusing Dan part way through the period: only his link keeps its beam, straight away
+    await clickNode(wrapper, 'Dan')
+    await wait(50)
+    expect(getAnimation(wrapper).frameIndex).toBe(2)
+    expect(getBeamKeys(wrapper)).toEqual(['Dan->Erin'])
+
+    // Focus cleared: the other link's beam is back
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    wrapper.update()
+    await wait(50)
+    expect(getAnimation(wrapper).frameIndex).toBe(2)
+    expect(getBeamKeys(wrapper).sort()).toEqual(['Bob->Carol', 'Dan->Erin'])
+    act(() => getAnimation(wrapper).pause())
+  }, 30000)
 })
 
 describe('ChataNetworkGraph: transfers panel', () => {
@@ -525,14 +656,12 @@ describe('ChataNetworkGraph: transfers panel buttons', () => {
     expect(getNodes(wrapper).some(isDimmed)).toBe(false)
   })
 
-  test("G2 closing an open group's panel collapses it; a member's leaves it open; other open groups stay open", async () => {
+  test("G2 closing an open group's panel collapses it; a member's leaves it open", async () => {
     const wrapper = await setup(wallets)
-    await clickNode(wrapper, 'Globex')
-    await waitFor(wrapper, () => !getNode(wrapper, 'Globex'))
     const before = getNodes(wrapper).map((node) => node.__data__)
     await clickNode(wrapper, 'Acme')
     await waitFor(wrapper, () => !getNode(wrapper, 'Acme'))
-    expect(openGroupIds(wrapper).sort()).toEqual(['Acme', 'Globex'])
+    expect(openGroupIds(wrapper)).toEqual(['Acme'])
 
     // A member's panel: the group stays open
     const member = Array.from(membership.members.get('Acme')).find((id) => getNode(wrapper, id))
@@ -543,12 +672,12 @@ describe('ChataNetworkGraph: transfers panel buttons', () => {
     wrapper.update()
     expect(getPanel()).toBeNull()
     expect(getNode(wrapper, member)).toBeDefined()
-    expect(openGroupIds(wrapper).sort()).toEqual(['Acme', 'Globex'])
+    expect(openGroupIds(wrapper)).toEqual(['Acme'])
 
-    // The open group's own panel: it collapses, back where it was, and Globex stays open
+    // The open group's own panel: it collapses, back where it was (opening Initech closed Acme)
     await clickNode(wrapper, 'Initech')
-    await waitFor(wrapper, () => !getNode(wrapper, 'Initech'))
-    // Initech is now open and focused; close it from its panel
+    await waitFor(wrapper, () => !getNode(wrapper, 'Initech') && !!getNode(wrapper, 'Acme'))
+    expect(openGroupIds(wrapper)).toEqual(['Initech'])
     clickPanelButton(wrapper, 'Close')
     await waitFor(wrapper, () => !!getNode(wrapper, 'Initech'))
     expect(getPanel()).toBeNull()
@@ -558,8 +687,28 @@ describe('ChataNetworkGraph: transfers panel buttons', () => {
       `${initech.y}`,
     ])
     membership.members.get('Initech').forEach((id) => expect(getNode(wrapper, id)).toBeUndefined())
-    expect(openGroupIds(wrapper).sort()).toEqual(['Acme', 'Globex'])
+    expect(openGroupIds(wrapper)).toEqual([])
     expect(getNodes(wrapper).some(isDimmed)).toBe(false)
+  })
+
+  test('K11 Drill down closes the panel, keeping the focus; a click on the node opens it again', async () => {
+    const onChartClick = jest.fn()
+    const wrapper = await setup({ ...people, onChartClick })
+    await clickNode(wrapper, 'Alice')
+    expect(getPanel()).not.toBeNull()
+    clickPanelButton(wrapper, 'Drill down')
+    await wait(50)
+    wrapper.update()
+    expect(onChartClick).toHaveBeenCalledTimes(1)
+    // The drilldown opens with no panel over it
+    expect(getPanel()).toBeNull()
+    // Alice is still focused
+    ;['Alice', 'Bob', 'Carol'].forEach((id) => expect(isDimmed(getNode(wrapper, id))).toBe(false))
+    ;['Dan', 'Erin'].forEach((id) => expect(isDimmed(getNode(wrapper, id))).toBe(true))
+
+    await clickNode(wrapper, 'Alice')
+    expect(getPanel()).not.toBeNull()
+    expect(getPanel().textContent).toContain('Alice')
   })
 
   test("G3 Drill down, Collapse and Close are library Buttons, and a press on one doesn't start a drag", async () => {

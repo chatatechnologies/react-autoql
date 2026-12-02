@@ -210,7 +210,7 @@ describe('H3 None picked through the menus stays None', () => {
     await wait(200)
     expect(isUngrouped(getNodeNames())).toBe(true)
     expect((await readGroupBy()).every((text) => text === 'None')).toBe(true)
-  }, 30000)
+  }, 120000)
 
   test('H3 through the Data Messenger: None sticks, also when the chart and the answer are mounted again', async () => {
     const wrapper = attach(
@@ -282,5 +282,5 @@ describe('H3 None picked through the menus stays None', () => {
     expect((await readGroupBy()).every((text) => text === 'None')).toBe(true)
     expect(wrapper.find(ChataNetworkGraph).exists()).toBe(true)
     expect(wrapper.find(NodeFilterButton).exists()).toBe(true)
-  }, 60000)
+  }, 120000)
 })

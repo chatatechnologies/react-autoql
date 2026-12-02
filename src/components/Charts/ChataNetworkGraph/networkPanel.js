@@ -20,8 +20,17 @@ export const clampToWindow = ({ left, top }, { width, height }, windowSize) => (
   top: Math.max(0, Math.min(top, windowSize.height - height)),
 })
 
-// Its place on screen, for the plot area's place on screen (`anchorRect`), the panel's size and its offset
-export const getPanelPosition = ({ anchorRect, panelSize, offset, windowSize }) =>
-  clampToWindow({ left: anchorRect.left + offset.x, top: anchorRect.top + offset.y }, panelSize, windowSize)
+// Its place on screen, for the plot area's place on screen (`anchorRect`), the panel's size and its offset.
+// Once the chart has been resized since the panel was dragged (`withinAnchor`), it's also kept within the plot
+// area, so a smaller chart doesn't leave it outside.
+export const getPanelPosition = ({ anchorRect, panelSize, offset, windowSize, withinAnchor = false }) => {
+  let left = anchorRect.left + offset.x
+  let top = anchorRect.top + offset.y
+  if (withinAnchor) {
+    left = Math.max(anchorRect.left, Math.min(left, anchorRect.left + anchorRect.width - panelSize.width))
+    top = Math.max(anchorRect.top, Math.min(top, anchorRect.top + anchorRect.height - panelSize.height))
+  }
+  return clampToWindow({ left, top }, panelSize, windowSize)
+}
 
 export const getWindowSize = () => ({ width: window.innerWidth, height: window.innerHeight })

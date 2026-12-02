@@ -2598,6 +2598,34 @@ export class QueryOutput extends React.Component {
     }
   }
 
+  // What a client-side OR drilldown is filtered by, for the host to show: each column's value, and the period
+  // it's limited to. Only a description of rows filtered here (see getFilterDrilldownWithOr), so they're never
+  // sent with a request from the drilldown's answer (see getCombinedFilters).
+  getOrDrilldownFilters = ({ stringColumnIndices, rows, period }) => {
+    try {
+      const describe = (column, filter) => ({
+        ...filter,
+        columnName: column?.title,
+        ...(column?.type ? { column_type: column.type } : {}),
+        isClientSideFilter: true,
+      })
+      const filters = stringColumnIndices.map((columnIndex, i) => {
+        const column = this.state.columns[columnIndex]
+        return describe(column, { ...this.constructFilter({ column, value: rows[i][columnIndex] }), useOrLogic: true })
+      })
+      const periodColumn = period ? this.state.columns?.[period.columnIndex] : undefined
+      if (periodColumn) {
+        const value = period.values ? period.values.join(',') : `${period.start},${period.end}`
+        const operator = period.values ? (period.values.length === 1 ? '=' : 'in') : 'between'
+        filters.push(describe(periodColumn, { name: periodColumn.name, operator, value }))
+      }
+      return filters
+    } catch (error) {
+      console.error(error)
+      return []
+    }
+  }
+
   cancelCurrentRequest = () => {
     this.axiosSource?.cancel(REQUEST_CANCELLED_ERROR)
   }
@@ -2660,7 +2688,7 @@ export class QueryOutput extends React.Component {
               this.props.onDrilldownEnd({
                 response,
                 originalQueryID: this.queryID,
-                drilldownFilters: [],
+                drilldownFilters: this.getOrDrilldownFilters(clickedFilter),
               })
             }, 800)
           } else {
@@ -2723,9 +2751,13 @@ export class QueryOutput extends React.Component {
     const tableFilters = this.formattedTableParams?.filters || []
     const allFilters = [...tableFilters]
 
-    // Include the drilldown filters if they exist
+    // Include the drilldown filters if they exist (not those describing rows filtered here, which the backend
+    // can't apply: see getOrDrilldownFilters)
     if (this.props.drilldownFilters && this.props.drilldownFilters.length > 0) {
       this.props.drilldownFilters.forEach((drilldownFilter) => {
+        if (drilldownFilter?.isClientSideFilter) {
+          return
+        }
         const existingDrilldownFilterIndex = allFilters.findIndex((filter) => filter.name === drilldownFilter.name)
         if (existingDrilldownFilterIndex >= 0) {
           // Filter already exists, overwrite existing filter with drilldown value

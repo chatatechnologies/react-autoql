@@ -3,6 +3,8 @@ import { mount } from 'enzyme'
 import { act } from 'react-dom/test-utils'
 import ChataNetworkGraph from './ChataNetworkGraph'
 import NodeFilterButton from './NodeFilterButton'
+import RecenterButton from './RecenterButton'
+import { zoomTransform } from 'd3-zoom'
 import { TimeAnimationControl } from '../TimeAnimation'
 import { REPLAY_FADE_DURATION, REPLAY_FADED_OPACITY } from './networkReplay'
 import { getGroupMembership } from './networkGrouping'
@@ -390,5 +392,27 @@ describe('ChataNetworkGraph: opening a large group', () => {
     const label = `200 of ${total}`
     expect(document.querySelector('.network-transfers-subtitle').textContent).toContain(label)
     expect(wrapper.getDOMNode().querySelector('text.network-open-group-count').textContent).toBe(label)
+  })
+})
+
+describe('ChataNetworkGraph: fitting to screen while playing', () => {
+  test('K4 Fit to screen includes the nodes drawn outside the drawn graph', async () => {
+    const wrapper = await setup()
+    // January: Big 0's 700 small wallets are drawn around it
+    await run(wrapper, (animation) => animation.goToFrame(0))
+    const extras = Array.from(wrapper.getDOMNode().querySelectorAll('g.network-extra-nodes circle.node'))
+    expect(extras.length).toBe(SMALL_COUNT)
+
+    act(() => wrapper.find(RecenterButton).prop('onRecenter')())
+    wrapper.update()
+    const transform = zoomTransform(wrapper.getDOMNode().querySelector('svg.react-autoql-network-viz'))
+    // Every node, drawn or extra, is on screen
+    getNodes(wrapper).forEach((node) => {
+      const { x, y } = node.__data__
+      expect(transform.applyX(x)).toBeGreaterThanOrEqual(0)
+      expect(transform.applyX(x)).toBeLessThanOrEqual(700)
+      expect(transform.applyY(y)).toBeGreaterThanOrEqual(0)
+      expect(transform.applyY(y)).toBeLessThanOrEqual(400)
+    })
   })
 })

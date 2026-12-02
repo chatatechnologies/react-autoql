@@ -193,8 +193,9 @@
   // The chart popovers' outline (the library popover around it draws none)
   @include chart-popover-outline;
   overflow: hidden;
-  min-width: 180px;
-  max-width: 180px;
+  // Wide enough for the Group by Selects to show typical column names (eg. "Sender Organization")
+  min-width: 260px;
+  max-width: 260px;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -384,6 +385,30 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+
+// The Minimum amount Input takes the menu's width and no more: no side padding of its own, and nothing in it
+// kept wider than the menu by its content
+.network-filter-setting {
+  .react-autoql-input-and-label-container {
+    padding-left: 0;
+    padding-right: 0;
+    min-width: 0;
+  }
+
+  .react-autoql-input-container {
+    min-width: 0;
+  }
+
+  .react-autoql-input-and-icon {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .react-autoql-input {
+    box-sizing: border-box;
+    min-width: 0;
+  }
 }
 
 .network-filter-setting-label {

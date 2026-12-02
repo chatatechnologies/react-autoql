@@ -21,7 +21,7 @@ describe('getNodeLabelText', () => {
 })
 
 describe('E3 labels never overlap: the smaller node is left out', () => {
-  test('two groups whose labels would overlap: only the bigger one is labelled', () => {
+  test("two groups whose labels would overlap: the bigger one's label is under it, the smaller's goes elsewhere", () => {
     const labels = placeNodeLabels(
       [
         node('Small Org', 300, 200, 8, { isGroup: true }),
@@ -30,7 +30,20 @@ describe('E3 labels never overlap: the smaller node is left out', () => {
       ],
       bounds,
     )
-    expect(labels.map((label) => label.text).sort()).toEqual(['Big Org', 'Far Org'])
+    expect(labels.map((label) => label.text).sort()).toEqual(['Big Org', 'Far Org', 'Small Org'])
+    const big = labels.find((label) => label.id === 'Big Org')
+    const small = labels.find((label) => label.id === 'Small Org')
+    expect(big.x).toBe(330)
+    expect(big.top).toBeGreaterThan(204)
+    expect(boxesOverlap(big, small)).toBe(false)
+  })
+
+  test("two groups with no room for the smaller one's label: only the bigger one is labelled", () => {
+    const labels = placeNodeLabels(
+      [node('Small Org', 300, 200, 4, { isGroup: true }), node('Big Org', 306, 202, 20, { isGroup: true })],
+      bounds,
+    )
+    expect(labels.map((label) => label.text)).toEqual(['Big Org'])
   })
 
   test('groups are labelled before individual nodes, then biggest first', () => {
@@ -79,5 +92,47 @@ describe('E4 an individual node is labelled only when its label fits', () => {
     const [bigger] = placeNodeLabels([node('Wallet 7', 300, 200, 40)], bounds)
     expect(bigger.width).toBe(label.width)
     expect(bigger.height).toBe(label.height)
+  })
+})
+
+describe('K8 every group is labelled where there is room for its label', () => {
+  test('a group with no room under it is labelled above it, or else beside it', () => {
+    // Each top group has another right under it, too close for a label between them
+    const candidates = [
+      node('Acme', 200, 150, 10, { isGroup: true }),
+      node('Globex', 200, 178, 10, { isGroup: true }),
+      node('Initech', 400, 150, 10, { isGroup: true }),
+      node('Umbrella', 400, 178, 10, { isGroup: true }),
+    ]
+    const labels = placeNodeLabels(candidates, bounds)
+    expect(labels.map((label) => label.id).sort()).toEqual(['Acme', 'Globex', 'Initech', 'Umbrella'])
+    const acme = labels.find((label) => label.id === 'Acme')
+    expect(acme.top + acme.height).toBeLessThanOrEqual(150 - 10)
+    // Under its node where there's room, as before
+    const globex = labels.find((label) => label.id === 'Globex')
+    expect(globex.top).toBeGreaterThanOrEqual(178 + 10)
+    expect(globex.x).toBe(200)
+
+    // No room above either: beside it
+    const [beside] = placeNodeLabels([node('Acme', 200, 150, 10, { isGroup: true })], {
+      ...bounds,
+      reserved: [
+        { left: 150, top: 100, width: 100, height: 40 },
+        { left: 150, top: 160, width: 100, height: 40 },
+      ],
+    })
+    expect(beside.left >= 210 || beside.left + beside.width <= 190).toBe(true)
+  })
+
+  test('labels keep clear of obstacles such as member counts, and of each other', () => {
+    const count = { left: 190, top: 165, width: 20, height: 12 }
+    const labels = placeNodeLabels([node('Acme', 200, 150, 10, { isGroup: true })], { ...bounds, obstacles: [count] })
+    expect(labels).toHaveLength(1)
+    expect(boxesOverlap(labels[0], count)).toBe(false)
+  })
+
+  test('an individual node is still only labelled under it', () => {
+    const labels = placeNodeLabels([node('Wallet 1', 200, 150, 10), node('Wallet 2', 200, 178, 10)], bounds)
+    expect(labels.map((label) => label.id)).toEqual(['Wallet 2'])
   })
 })

@@ -3,7 +3,7 @@ import { mount } from 'enzyme'
 import { act } from 'react-dom/test-utils'
 import { zoomTransform } from 'd3-zoom'
 import ChataNetworkGraph from './ChataNetworkGraph'
-import { TimeAnimationControl } from '../TimeAnimation'
+import { TimeAnimationControl, TimeAnimationTimeline } from '../TimeAnimation'
 import { REPLAY_FADED_NODE_OPACITY } from './networkReplay'
 import { FOCUS_DIMMED_OPACITY } from './networkFocus'
 import { NODE_LABEL_FONT_SIZE, boxesOverlap } from './networkLabels'
@@ -77,10 +77,23 @@ const wallets = {
   stringColumnIndices: [3, 6],
 }
 
+// The same wallets in six organizations
+const ORGS6 = ['Acme', 'Globex', 'Initech', 'Umbrella', 'Hooli', 'Stark']
+const sixOrgs = {
+  ...wallets,
+  data: wallets.data.map((row) => {
+    const s = Number(row[3].split(' ')[1])
+    const r = Number(row[6].split(' ')[1])
+    return [row[0], row[1], row[2], row[3], ORGS6[s % 6], row[5], row[6], ORGS6[(r + 1) % 6], row[8]]
+  }),
+}
+
 // jsdom doesn't implement SVG geometry, which d3-zoom reads for the size of the graph's viewport, or layout,
 // which the panel is placed from: the plot area is at (40, 60) on the page, and the panel is 320 × 300
 const ANCHOR = { left: 40, top: 60, width: 700, height: 400 }
 const PANEL = { width: 320, height: 300 }
+// Where the plot area is now: a test that resizes the chart moves it
+let anchor = ANCHOR
 const toRect = ({ left, top, width, height }) => ({
   left,
   top,
@@ -111,7 +124,7 @@ beforeAll(() => {
   Element.prototype.getBoundingClientRect = function () {
     const className = this.getAttribute?.('class') || ''
     if (className.includes('network-transfers-anchor')) {
-      return toRect(ANCHOR)
+      return toRect(anchor)
     }
     if (className.includes('react-tiny-popover-container') || className.includes('network-transfers-panel')) {
       return toRect({ left: 0, top: 0, ...PANEL })
@@ -127,7 +140,10 @@ afterAll(() => {
 })
 
 const mounted = []
-afterEach(() => mounted.splice(0).forEach((wrapper) => wrapper.unmount()))
+afterEach(() => {
+  mounted.splice(0).forEach((wrapper) => wrapper.unmount())
+  anchor = ANCHOR
+})
 
 const wait = (ms = 25) => act(() => new Promise((resolve) => setTimeout(resolve, ms)))
 
@@ -373,8 +389,9 @@ describe('ChataNetworkGraph: node labels', () => {
       Alice: [100, 100],
       Bob: [300, 100],
       Carol: [500, 100],
-      Dan: [100, 300],
-      Erin: [500, 300],
+      // Clear of the timeline, which labels keep off
+      Dan: [100, 220],
+      Erin: [500, 220],
     })
     const isFocusDimmed = (id) => Number(getLabel(wrapper, id).getAttribute('fill-opacity') ?? 1) < 1
     expect(getLabelLayer(wrapper).style.pointerEvents).toBe('none')
@@ -404,5 +421,128 @@ describe('ChataNetworkGraph: node labels', () => {
     act(() => getAnimation(wrapper).exit())
     await wait(400)
     expect(Number(getLabel(wrapper, 'Dan').getAttribute('opacity') ?? 1)).toBe(1)
+  })
+})
+
+// A label's box (see placeNodeLabels), and a member count's: its x is its left, its y the baseline
+const getLabelBoxes = (wrapper) => getLabels(wrapper).map((label) => label.__data__)
+const getCountBoxes = (wrapper) =>
+  Array.from(getSvg(wrapper).querySelectorAll('text.network-group-count')).map((count) => {
+    const size = Number(count.getAttribute('font-size'))
+    return {
+      left: Number(count.getAttribute('x')),
+      top: Number(count.getAttribute('y')) - size,
+      width: count.textContent.length * size * 0.6,
+      height: size,
+    }
+  })
+
+describe('ChataNetworkGraph: labels keep clear of what else is drawn', () => {
+  test('K5 no label sits on the "Showing X of Y" notice or on the timeline', async () => {
+    // The ring's transfers over three months, cut to 4 of its 6 wallets
+    const months = ['2024-01-10T00:00:00.000Z', '2024-02-10T00:00:00.000Z', '2024-03-10T00:00:00.000Z']
+    const wrapper = await setupSettled({
+      ...ringWallets,
+      data: ringWallets.data.map(([from, to, , value], i) => [from, to, months[i % 3], value]),
+      initialChartControls: { timeAnimation: { grouping: 'MONTH' }, networkMaxNodes: 4 },
+    })
+    const notice = getSvg(wrapper).parentNode.querySelector('text.network-filter-notice')
+    expect(notice.textContent).toBe('Showing 4 of 6 nodes')
+    const noticeBox = {
+      left: Number(notice.getAttribute('x')),
+      top: Number(notice.getAttribute('y')) - NODE_LABEL_FONT_SIZE,
+      width: notice.textContent.length * NODE_LABEL_FONT_SIZE * 0.6,
+      height: NODE_LABEL_FONT_SIZE + 3,
+    }
+    const shown = getNodes(wrapper).map((node) => node.__data__.id)
+    expect(shown).toHaveLength(4)
+    // One node right under the notice, one low down where the timeline goes, the others out of the way
+    await placeNodes(wrapper, {
+      [shown[0]]: [50, 2],
+      [shown[1]]: [300, 340],
+      [shown[2]]: [300, 120],
+      [shown[3]]: [500, 120],
+    })
+    getLabelBoxes(wrapper).forEach((box) => expect(boxesOverlap(box, noticeBox)).toBe(false))
+    expect(getLabel(wrapper, shown[2])).toBeDefined()
+
+    // The timeline opens over the bottom of the graph: the labels move off it, without a zoom
+    expect(getLabel(wrapper, shown[1])).toBeDefined()
+    act(() => getAnimation(wrapper).goToFrame(0))
+    await wait(400)
+    wrapper.update()
+    const timelineTop = wrapper.find(TimeAnimationTimeline).prop('y')
+    expect(timelineTop).toBeLessThan(360)
+    getLabelBoxes(wrapper).forEach((box) => expect(box.top + box.height).toBeLessThanOrEqual(timelineTop))
+    // And placed again with the timeline open
+    await zoom(wrapper, -1)
+    getLabelBoxes(wrapper).forEach((box) => {
+      expect(box.top + box.height).toBeLessThanOrEqual(timelineTop)
+      expect(boxesOverlap(box, noticeBox)).toBe(false)
+    })
+  })
+
+  test('K8 every group gets a label where there is room for one, and no label sits on a member count', async () => {
+    const wrapper = await setupSettled(sixOrgs)
+    const radius = (id) => getNode(wrapper, id).__data__.originalRadius * zoomTransform(getSvg(wrapper)).k
+    // Two rows: each top-row group has another right under it, too close for a label between them, and plenty
+    // of room around them
+    const columnsX = [120, 330, 540]
+    const places = {}
+    ORGS6.slice(0, 3).forEach((top, i) => {
+      const bottom = ORGS6[i + 3]
+      places[top] = [columnsX[i], 150]
+      places[bottom] = [columnsX[i], 150 + radius(top) + radius(bottom) + 8]
+    })
+    await placeNodes(wrapper, places)
+    expect(
+      getLabels(wrapper)
+        .map((label) => label.textContent)
+        .sort(),
+    ).toEqual(ORGS6.slice().sort())
+    const labels = getLabelBoxes(wrapper)
+    const counts = getCountBoxes(wrapper)
+    expect(counts).toHaveLength(6)
+    labels.forEach((label, i) => {
+      counts.forEach((count) => expect(boxesOverlap(label, count)).toBe(false))
+      labels.slice(i + 1).forEach((other) => expect(boxesOverlap(label, other)).toBe(false))
+    })
+  })
+})
+
+describe('ChataNetworkGraph: the transfers panel after a resize', () => {
+  const Sized = ({ width, height }) => (
+    <svg>
+      <ChataNetworkGraph width={width} height={height} chartTooltipID='chart-tooltip' {...people} />
+    </svg>
+  )
+
+  test('K6 a dragged panel is back within the chart once the chart is made smaller', async () => {
+    let wrapper
+    act(() => {
+      wrapper = mount(<Sized width={700} height={400} />)
+    })
+    mounted.push(wrapper)
+    await waitFor(wrapper, () => wrapper.getDOMNode().querySelector('circle.node'))
+    await clickNode(wrapper, 'Alice')
+    const start = await waitForPanelAt(wrapper, () => true)
+    // Dragged to the chart's bottom right corner: (420, 160) on the page
+    await dragHeader(wrapper, [start.left + 100, start.top + 10], [520, 170])
+    expect(await waitForPanelAt(wrapper, ({ left }) => left !== start.left)).toEqual({ left: 420, top: 160 })
+
+    // The chart becomes 400 × 300: the panel is moved back inside it
+    anchor = { ...ANCHOR, width: 400, height: 300 }
+    act(() => {
+      wrapper.setProps({ width: 400, height: 300 })
+    })
+    const { left, top } = await waitForPanelAt(wrapper, ({ left }) => left !== 420)
+    expect(left).toBeGreaterThanOrEqual(anchor.left)
+    expect(top).toBeGreaterThanOrEqual(anchor.top)
+    expect(left + PANEL.width).toBeLessThanOrEqual(anchor.left + anchor.width)
+    expect(top + PANEL.height).toBeLessThanOrEqual(anchor.top + anchor.height)
+
+    // It's still dragged from where it is now
+    await dragHeader(wrapper, [left + 100, top + 10], [left + 90, top + 20])
+    expect(await waitForPanelAt(wrapper, (at) => at.left !== left)).toEqual({ left: left - 10, top: top + 10 })
   })
 })

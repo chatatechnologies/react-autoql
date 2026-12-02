@@ -271,6 +271,74 @@ describe('NodeFilterButton', () => {
   })
 })
 
+describe('K9 the filter menu is wide enough for its settings', () => {
+  // The real stylesheets (compiled by the sass CLI: its API refuses to run in jsdom). jsdom does no layout, so
+  // this checks the rules that size the menu and keep the Input inside it.
+  const compile = (file) => {
+    const { execFileSync } = require('child_process')
+    const path = require('path')
+    return execFileSync(
+      process.execPath,
+      [path.join(__dirname, '../../../../node_modules/sass/sass.js'), '--no-source-map', path.join(__dirname, file)],
+      { encoding: 'utf8' },
+    )
+  }
+
+  test('K9 the menu is at least 260px wide, and the Minimum amount Input fits within it', () => {
+    const style = document.createElement('style')
+    style.textContent = ['../../Input/Input.scss', './ChataNetworkGraph.scss'].map(compile).join('\n')
+    document.head.appendChild(style)
+    try {
+      const wrapper = mount(
+        <svg>
+          <NodeFilterButton
+            columns={columns}
+            showSenders
+            showReceivers
+            showBoth
+            setShowSenders={() => {}}
+            setShowReceivers={() => {}}
+            setShowBoth={() => {}}
+            showFilterDropdown
+            setShowFilterDropdown={() => {}}
+            setShowSourceDropdown={() => {}}
+            setShowTargetDropdown={() => {}}
+            setShowAmountDropdown={() => {}}
+            chartTooltipID='chart-tooltip'
+            chartWidth={700}
+            buttonX={663}
+            buttonY={45}
+            buttonSize={30}
+            amountLabel='Amount Sent'
+            onNetworkFiltersChange={() => {}}
+          />
+        </svg>,
+      )
+      mounted.push(wrapper)
+      const content = document.querySelector('.filter-dropdown-popover-content')
+      const contentStyle = window.getComputedStyle(content)
+      expect(parseFloat(contentStyle.minWidth)).toBeGreaterThanOrEqual(260)
+      expect(parseFloat(contentStyle.maxWidth)).toBeGreaterThanOrEqual(260)
+
+      // Every box from the Input out to the menu takes no more than the width it's given: no side padding
+      // outside the input's own box, and nothing kept wider than its container by its content
+      const input = content.querySelector('.network-filter-settings input')
+      expect(input).not.toBeNull()
+      const inputStyle = window.getComputedStyle(input)
+      expect(inputStyle.boxSizing).toBe('border-box')
+      expect(parseFloat(inputStyle.minWidth)).toBe(0)
+      const field = input.closest('.react-autoql-input-and-label-container')
+      expect(parseFloat(window.getComputedStyle(field).paddingLeft)).toBe(0)
+      expect(parseFloat(window.getComputedStyle(field).paddingRight)).toBe(0)
+      for (let box = input.parentNode; box !== field.parentNode; box = box.parentNode) {
+        expect(parseFloat(window.getComputedStyle(box).minWidth)).toBe(0)
+      }
+    } finally {
+      style.remove()
+    }
+  })
+})
+
 describe('I4 a click in a popover opened from the menus keeps them open', () => {
   const press = (target) => {
     act(() => {
