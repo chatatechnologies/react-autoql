@@ -120,6 +120,28 @@ describe('TimeAnimationControl keys', () => {
     expect(animation.togglePlay).not.toHaveBeenCalled()
   })
 
+  // A chart with nothing to play leaves space to scroll the page, even with the pointer over it
+  test('with nothing to play, space scrolls the page as usual', () => {
+    const pressSpaceOverChart = (animation) => {
+      setup([animation])
+      const svg = container.querySelector('svg')
+      svg.matches = (selector) => selector === ':hover'
+      const event = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })
+      act(() => {
+        document.body.dispatchEvent(event)
+      })
+      mounted.splice(0).forEach((wrapper) => wrapper.unmount())
+      return event
+    }
+    const unavailable = getAnimation({ isAvailable: false })
+    expect(pressSpaceOverChart(unavailable).defaultPrevented).toBe(false)
+    expect(unavailable.togglePlay).not.toHaveBeenCalled()
+    // With something to play, space plays it instead of scrolling
+    const available = getAnimation()
+    expect(pressSpaceOverChart(available).defaultPrevented).toBe(true)
+    expect(available.togglePlay).toHaveBeenCalledTimes(1)
+  })
+
   test('the play button can be reached with the keyboard and says what it does', () => {
     setup([getAnimation()])
     expect(getPlayButton().getAttribute('tabindex')).toBe('0')

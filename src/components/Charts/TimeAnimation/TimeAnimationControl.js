@@ -45,12 +45,18 @@ const TimeAnimationControl = ({ animation, columns, x, y, size, chartTooltipID }
   }
   const togglePlayRef = useRef(togglePlay)
   togglePlayRef.current = togglePlay
+  const isAvailableRef = useRef(animation.isAvailable)
+  isAvailableRef.current = animation.isAvailable
 
   // The space bar plays and pauses the chart under the pointer, or the one with focus, so only one chart
-  // on a dashboard answers it. A key held down toggles once.
+  // on a dashboard answers it. A key held down toggles once. With nothing to play, space is left to scroll
+  // the page.
   useEffect(() => {
     const handleKeyDown = (event) => {
       if (event.key !== ' ' || event.repeat || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) {
+        return
+      }
+      if (!isAvailableRef.current) {
         return
       }
       const svg = getChartSvg(controlRef.current)

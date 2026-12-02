@@ -143,6 +143,39 @@ describe('ChataNetworkGraph: cutting a large network down', () => {
     expect(getNotice(wrapper).textContent).toBe('Nothing matches the filters')
   })
 
+  // Nothing of the graph drawn before stays on screen to be clicked, or drilled into with filters that exclude it
+  test('nothing matching clears the graph, and relaxing the filters draws it again', async () => {
+    const wrapper = await setup()
+    const getLinkCount = () => wrapper.getDOMNode().querySelectorAll('line.visible-link').length
+    const isPanelOpen = () =>
+      wrapper
+        .find(Popover)
+        .filterWhere((popover) => popover.find('rect.network-transfers-anchor').length > 0)
+        .prop('isOpen')
+    // Focus a node, which opens its transfers panel
+    const node = wrapper.getDOMNode().querySelector('circle.node')
+    act(() => {
+      node.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, view: window, button: 0 }))
+      window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, view: window, button: 0 }))
+    })
+    await act(() => new Promise((resolve) => setTimeout(resolve, 10)))
+    wrapper.update()
+    expect(isPanelOpen()).toBe(true)
+
+    await changeFilters(wrapper, { minConnections: 2 }, 0)
+    expect(getNotice(wrapper).textContent).toBe('Nothing matches the filters')
+    expect(getNodeCount(wrapper)).toBe(0)
+    expect(getLinkCount()).toBe(0)
+    expect(isPanelOpen()).toBe(false)
+    // A frame later, nothing has come back
+    await act(() => new Promise((resolve) => setTimeout(resolve, 100)))
+    expect(getNodeCount(wrapper)).toBe(0)
+
+    await changeFilters(wrapper, { minConnections: 1 })
+    expect(getNodeCount(wrapper)).toBeGreaterThan(0)
+    expect(getLinkCount()).toBeGreaterThan(0)
+  })
+
   // A period draws its activity outside the drawn graph too, so a rare transfer to a small wallet still shows
   test("the timeline covers every row, not only the drawn graph's", async () => {
     const wrapper = await setup({

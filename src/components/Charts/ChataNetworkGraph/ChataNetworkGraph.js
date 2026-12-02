@@ -213,6 +213,8 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
   const dotsLayerRef = useRef(null)
   const dotsRef = useRef({ key: null, progress: 0, beams: [] })
   const dotsAnimationRef = useRef(null)
+  // The frame the graph is drawn on (see createNetworkVisualization)
+  const drawFrameRef = useRef(null)
   const applyReplayRef = useRef(null)
   // The dimming for what's focused (called again when the graph is rebuilt)
   const applyFocusRef = useRef(null)
@@ -1491,8 +1493,10 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       return
     }
 
-    // Use requestAnimationFrame to ensure DOM is ready (like pie chart)
-    requestAnimationFrame(() => {
+    // Use requestAnimationFrame to ensure DOM is ready (like pie chart). Kept, so it can be cancelled if
+    // the filters leave nothing to draw before it runs.
+    cancelAnimationFrame(drawFrameRef.current)
+    drawFrameRef.current = requestAnimationFrame(() => {
       // Remove any existing visualization
       destroyVisualization()
 
@@ -2450,6 +2454,28 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
     networkColumns,
   ])
 
+  // Nothing to draw (eg. the filters leave nothing): the graph drawn before is taken away, with its labels,
+  // beams and the elements drawn outside it, so nothing stale stays on screen to be clicked or drilled into.
+  // What was focused and the open groups go with it; the next graph is laid out afresh.
+  const clearVisualization = () => {
+    cancelAnimationFrame(drawFrameRef.current)
+    cancelAnimationFrame(dotsAnimationRef.current)
+    destroyVisualization()
+    nodeSelectionRef.current = null
+    linkSelectionRef.current = null
+    nodeElementsRef.current = new Map()
+    linkElementsRef.current = new Map()
+    extraLayersRef.current = null
+    extraElementsRef.current = { links: new Map(), nodes: new Map() }
+    extraPositionsRef.current = null
+    appliedReplayRef.current = null
+    nodeLabelsRef.current = null
+    dotsLayerRef.current = null
+    dotsRef.current = { key: null, progress: 0, beams: [] }
+    setFocus(null)
+    setOpenGroupsState((state) => (state.groups.size ? { ...state, groups: NO_OPEN_GROUPS } : state))
+  }
+
   // Create visualization when nodes/links change
   useEffect(() => {
     if (nodes.length > 0 && links.length > 0) {
@@ -2491,6 +2517,8 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       }
 
       createNetworkVisualization()
+    } else {
+      clearVisualization()
     }
   }, [nodes, links, createNetworkVisualization])
 
