@@ -24,6 +24,7 @@ import { Icon } from '../../../Icon'
 import { Switch } from '../../../Switch'
 
 import { authenticationType } from '../../../../props/types'
+import { isChainedCompositeAlert } from '../../CompositeAlerts/CombinedAlertModal/combinedAlertHelpers'
 
 import './DataAlertListItem.scss'
 import { isMobile } from 'react-device-detect'
@@ -49,6 +50,7 @@ export default class DataAlertListItem extends React.Component {
   }
   static propTypes = {
     authentication: authenticationType,
+    dataAlert: PropTypes.object,
     onErrorCallback: PropTypes.func,
     onSuccessAlert: PropTypes.func,
     onDeleteClick: PropTypes.func,
@@ -62,6 +64,9 @@ export default class DataAlertListItem extends React.Component {
     shouldRenderStatusHeaderTitle: PropTypes.bool,
     shouldDisplaySwitchText: PropTypes.bool,
     shouldRenderCreateCustomFilteredAlert: PropTypes.bool,
+    // Opens the editor for a combined alert (two alerts joined). Without it, a combined alert
+    // has no settings action: the custom filtered alert editor would misread it.
+    openCombinedAlertModal: PropTypes.func,
   }
 
   static defaultProps = {
@@ -141,12 +146,20 @@ export default class DataAlertListItem extends React.Component {
     e.stopPropagation()
 
     if (this.props.dataAlert.type === CUSTOM_TYPE) {
+      if (isChainedCompositeAlert(this.props.dataAlert)) {
+        this.openCombinedAlertModal()
+        return
+      }
       if (this.props.dataAlert?.project?.id === 'composite') {
         this.openCustomFilteredAlertModal()
         return
       }
       this.openEditModal(step)
     }
+  }
+  canEdit = () => !isChainedCompositeAlert(this.props.dataAlert) || !!this.props.openCombinedAlertModal
+  openCombinedAlertModal = () => {
+    this.props.openCombinedAlertModal?.(this.getDataAlertObj())
   }
   onCustomFilteredAlertClick = (e) => {
     e.stopPropagation()
@@ -467,13 +480,15 @@ export default class DataAlertListItem extends React.Component {
               </div>
 
               <div className='data-alert-section-content'>
-                <div
-                  className='react-autoql-notification-action-btn'
-                  data-tooltip-id={this.props.tooltipID}
-                  data-tooltip-content='Open Data Alert settings'
-                >
-                  <Icon type='settings' onClick={this.onEditClick} />
-                </div>
+                {this.canEdit() && (
+                  <div
+                    className='react-autoql-notification-action-btn'
+                    data-tooltip-id={this.props.tooltipID}
+                    data-tooltip-content='Open Data Alert settings'
+                  >
+                    <Icon type='settings' onClick={this.onEditClick} />
+                  </div>
+                )}
                 <div
                   className='react-autoql-notification-action-btn react-autoql-notification-action-btn-delete'
                   data-tooltip-id={this.props.tooltipID}
