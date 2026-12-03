@@ -358,6 +358,58 @@ describe('the cover, edited on its page', () => {
     expect('cover' in lastReport()).toBe(false)
   })
 
+  describe('in a template (isTemplate, RW-400), whose lines each report started from it fills in', () => {
+    it('shows its lines as a report would, and doesn’t take typing in them', () => {
+      setup(report(), { isTemplate: true })
+      const preparedFor = screen.getByTestId('report-cover-preparedFor')
+      expect(preparedFor).toHaveTextContent('Brown Family')
+      expect(preparedFor).not.toHaveAttribute('data-placeholder')
+      expect(preparedFor).toHaveAttribute('title', 'Each report started from this template fills this in')
+      expect(screen.getByTestId('report-cover-preparedBy')).toHaveTextContent('Dana Okafor')
+      expect(screen.queryByRole('textbox', { name: 'Prepared for' })).toBeNull()
+      expect(screen.queryByRole('textbox', { name: 'Prepared by' })).toBeNull()
+      // The rest of the cover is typed in as a report's is.
+      expect(screen.getByTestId('report-cover-title')).toHaveValue('Q3 review')
+      expect(screen.getByTestId('report-cover-text')).toBeTruthy()
+    })
+
+    it('says what goes in a line with nothing to show yet', () => {
+      setup(withCover(createEmptyReport({ title: 'Q3 review' })), { isTemplate: true, userName: undefined })
+      expect(screen.getByTestId('report-cover-preparedFor')).toHaveTextContent('Who it’s for')
+      expect(screen.getByTestId('report-cover-preparedFor')).toHaveAttribute('data-placeholder')
+      expect(screen.getByTestId('report-cover-preparedBy')).toHaveTextContent('Who prepared it')
+    })
+
+    it('says so in the panel, and still takes a line off the cover and puts it back', () => {
+      const { lastReport } = setup(report(), { isTemplate: true })
+      fireEvent.mouseDown(screen.getByTestId('report-builder-cover-sheet'))
+      expect(within(panel()).getByText('Each report started from this template shows what it’s for.')).toBeTruthy()
+      expect(
+        within(panel()).getByText('Each report started from this template shows the name of whoever prepares it.'),
+      ).toBeTruthy()
+      expect(
+        within(panel()).getByText('Click the title, the text under it and the disclosure on the cover to edit them.'),
+      ).toBeTruthy()
+      expect(within(panel()).queryByText(/until you type over it/)).toBeNull()
+
+      fireEvent.click(within(panel()).getByRole('switch', { name: 'Prepared by' }))
+      expect(lastReport().cover).toStrictEqual({ preparedBy: null })
+      expect(screen.queryByTestId('report-cover-preparedBy')).toBeNull()
+      fireEvent.click(within(panel()).getByRole('switch', { name: 'Prepared by' }))
+      expect('cover' in lastReport()).toBe(false)
+      expect(screen.getByTestId('report-cover-preparedBy')).toHaveTextContent('Dana Okafor')
+    })
+
+    it('shows a line typed over some other way as typed, until its default is put back', () => {
+      const { lastReport } = setup(withCover(report(), { preparedFor: 'The Smith Family' }), { isTemplate: true })
+      expect(screen.getByTestId('report-cover-preparedFor')).toHaveTextContent('The Smith Family')
+      fireEvent.mouseDown(screen.getByTestId('report-builder-cover-sheet'))
+      fireEvent.click(within(panel()).getByRole('button', { name: 'Use “Brown Family”' }))
+      expect('cover' in lastReport()).toBe(false)
+      expect(screen.getByTestId('report-cover-preparedFor')).toHaveTextContent('Brown Family')
+    })
+  })
+
   it('takes a hero image dropped where one goes, or pasted while it’s selected', async () => {
     readImageFile.mockResolvedValueOnce(IMAGE).mockResolvedValueOnce(OTHER)
     const { lastReport } = setup(report())

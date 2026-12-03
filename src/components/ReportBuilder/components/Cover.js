@@ -85,6 +85,23 @@ const CoverLineField = ({ line, cover, defaults, onPartChange }) => {
   )
 }
 
+// A template's line (edit.isTemplate, RW-400), which isn't typed in: each report started from the template says what
+// it's for and who prepared it, so the line shows what this one would say. One typed over some other way shows what
+// was typed, until its default is put back in the panel.
+const CoverLineFixed = ({ line, cover, defaults }) => {
+  const text = coverLineText(cover, line, defaults)
+  return (
+    <span
+      className={`${RB}-cover-line-value`}
+      data-placeholder={text ? undefined : ''}
+      title={C.templateLine}
+      data-test={`report-cover-${line}`}
+    >
+      {text || LINE_PLACEHOLDERS[line]}
+    </span>
+  )
+}
+
 // The text under the title, or the disclosure, formatted as a Text block's words are, with the formatting bar on top
 // of it while it has the caret.
 const CoverRichField = ({ part, cover, placeholder, label, edit }) => {
@@ -152,7 +169,7 @@ const CoverHero = ({ image, edit }) => {
 }
 
 // `edit`, in the editor: { onTitleChange, onPartChange(part, value), onImageFile(file), imageWork, richEditor,
-// richBlockId, onFormattingLeave }.
+// richBlockId, onFormattingLeave, isTemplate (its lines aren't typed in: CoverLineFixed) }.
 export const CoverDetails = ({
   title,
   branding,
@@ -198,7 +215,9 @@ export const CoverDetails = ({
             {lines.map((line) => (
               <div key={line} className={`${RB}-cover-line`} data-line={line}>
                 <span className={`${RB}-cover-line-label`}>{LINE_LABELS[line]}</span>
-                {editing ? (
+                {editing && edit.isTemplate ? (
+                  <CoverLineFixed line={line} cover={cover} defaults={defaults} />
+                ) : editing ? (
                   <CoverLineField line={line} cover={cover} defaults={defaults} onPartChange={edit.onPartChange} />
                 ) : (
                   <span className={`${RB}-cover-line-value`} data-test={`report-cover-${line}`}>

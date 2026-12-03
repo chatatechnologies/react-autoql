@@ -107,6 +107,19 @@ describe('an Image block', () => {
     )
   })
 
+  it('says why an image wasn’t kept: in a template, or in a report (RW-400)', () => {
+    const refused = new ReportsApiError({ status: 422, code: 'INVALID_REPORT', details: { reason: 'image_invalid' } })
+    expect(describeReportError(refused, 'saveTemplate').reason).toBe(
+      'one of its images can’t be kept in a template — replace it, then try again',
+    )
+    expect(describeReportError(refused, 'editTemplate').reason).toBe(
+      'one of its images can’t be kept in a template — replace it, then try again',
+    )
+    expect(describeReportError(refused, 'save').reason).toBe(
+      'one of its images can’t be saved — replace it, then try again',
+    )
+  })
+
   it('starts empty, and keeps its image, caption and width', () => {
     expect(createBlock('image')).toMatchObject({ type: 'image', width: 'full', image: null, caption: '' })
     const block = { id: 'i', type: 'image', image: IMAGE, caption: 'Allocation', width: 'half' }
@@ -165,6 +178,11 @@ describe('reading an image file (run/imageFile)', () => {
     expect(svgSize("<svg width='300px' height='150'>")).toStrictEqual({ width: 300, height: 150 })
     expect(svgSize('<svg width="100%" height="50%">')).toBeNull()
     expect(svgSize('<div>')).toBeNull()
+  })
+
+  it('never makes an SVG’s side less than 1, which the report service wouldn’t keep (RW-400)', () => {
+    expect(svgSize('<svg viewBox="0 0 0.4 0.3">')).toStrictEqual({ width: 1, height: 1 })
+    expect(svgSize('<svg width="0.4" height="2.6">')).toStrictEqual({ width: 1, height: 3 })
   })
 
   it('turns away a file that isn’t an image it can keep', async () => {

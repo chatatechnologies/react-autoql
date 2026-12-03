@@ -864,6 +864,11 @@ $warn-rule: #f0dcb0;
     line-height: 1.35;
     color: $ink;
     overflow-wrap: anywhere;
+
+    // A template's line with nothing to show yet says what goes there, as a placeholder would (RW-400).
+    &[data-placeholder] {
+      color: #a4a8ad;
+    }
   }
 
   .#{$rb}-cover-end {

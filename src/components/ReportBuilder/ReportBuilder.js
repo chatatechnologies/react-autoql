@@ -228,6 +228,10 @@ export class ReportBuilderWithoutTheme extends React.Component {
     enableCoverAndImages: PropTypes.bool,
     // With enableCoverAndImages: the signed-in user's name, who a cover says prepared the report until it's typed over.
     userName: PropTypes.string,
+    // The report is a template, edited in Manage templates (RW-400). Its cover's lines aren't typed over: each report
+    // started from it says what it's for and who prepared it, so a template never carries one client's name. AutoQL's
+    // report service keeps a line taken off, and leaves out one typed over (RW-392).
+    isTemplate: PropTypes.bool,
     className: PropTypes.string,
   }
 
@@ -263,6 +267,7 @@ export class ReportBuilderWithoutTheme extends React.Component {
     reportId: undefined,
     enableCoverAndImages: false,
     userName: undefined,
+    isTemplate: false,
     className: undefined,
   }
 
@@ -1642,6 +1647,7 @@ export class ReportBuilderWithoutTheme extends React.Component {
                   richEditor: this.state.richEditor,
                   richBlockId: this.state.richBlockId,
                   onFormattingLeave: this.onFormattingBarLeave,
+                  isTemplate: !!this.props.isTemplate,
                 }}
               />
             ) : null}
@@ -1725,6 +1731,7 @@ export class ReportBuilderWithoutTheme extends React.Component {
               imageWork={selected ? imageWork[selected.id] : undefined}
               coverSelected={coverSelected}
               coverDefaults={defaults}
+              isTemplate={!!this.props.isTemplate}
               coverImageWork={imageWork[COVER_ID]}
               onCoverImageFile={this.onCoverImageFile}
               onCoverPart={this.onCoverPart}

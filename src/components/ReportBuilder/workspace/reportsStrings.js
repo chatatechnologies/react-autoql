@@ -106,6 +106,9 @@ export const REPORTS_STRINGS = {
     noDataSource: 'this data source is no longer available',
     tooLarge: 'the report is too large (over 5 MB) — remove a block, or show fewer rows',
     titleTooLong: (max) => `report titles can be up to ${max} characters`,
+    // An image AutoQL's report service won't keep (RW-392): in a template, or in a report.
+    templateImageInvalid: 'one of its images can’t be kept in a template — replace it, then try again',
+    imageInvalid: 'one of its images can’t be saved — replace it, then try again',
     otherDataSource: 'the report belongs to another data source',
     unreachable: 'couldn’t reach the server',
     serverFailed: 'the server had a problem',

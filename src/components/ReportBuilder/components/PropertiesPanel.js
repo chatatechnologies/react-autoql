@@ -669,14 +669,17 @@ const ImageProperties = ({ block, imageWork, onImageFile, onBlockChange }) => (
 )
 
 // A line on the cover, on or off: off takes it off the cover. It says where its words come from, and puts its default
-// back after it's been typed over.
-const CoverLine = ({ line, cover, defaults, onCoverPart }) => {
+// back after it's been typed over. A template's lines (isTemplate, RW-400) are each report's own, so they aren't
+// typed over on its cover.
+const CoverLine = ({ line, cover, defaults, isTemplate, onCoverPart }) => {
   const on = hasCoverLine(cover, line)
   const fallback = (defaults?.[line] || '').trim()
   const typed = isCoverLineTyped(cover, line)
   let note
   if (typed) {
     note = P.coverLineTyped
+  } else if (isTemplate) {
+    note = line === 'preparedFor' ? P.preparedForTemplate : P.preparedByTemplate
   } else if (line === 'preparedFor') {
     note = fallback ? P.preparedForDefault(fallback) : P.preparedForNone
   } else {
@@ -711,8 +714,9 @@ const CoverLine = ({ line, cover, defaults, onCoverPart }) => {
   )
 }
 
-// The cover, selected (RW-391): its image, and which lines it has. Its words are typed in on the page.
-const CoverProperties = ({ report, coverDefaults, coverImageWork, onCoverImageFile, onCoverPart }) => (
+// The cover, selected (RW-391): its image, and which lines it has. Its words are typed in on the page, except a
+// template's lines (isTemplate, RW-400).
+const CoverProperties = ({ report, coverDefaults, coverImageWork, onCoverImageFile, onCoverPart, isTemplate }) => (
   <>
     <SectionLabel>{STRINGS.cover.label}</SectionLabel>
     <ImageField
@@ -727,10 +731,17 @@ const CoverProperties = ({ report, coverDefaults, coverImageWork, onCoverImageFi
     <Divider />
     <SectionLabel>{P.coverLines}</SectionLabel>
     {COVER_LINES.map((line) => (
-      <CoverLine key={line} line={line} cover={report.cover} defaults={coverDefaults} onCoverPart={onCoverPart} />
+      <CoverLine
+        key={line}
+        line={line}
+        cover={report.cover}
+        defaults={coverDefaults}
+        isTemplate={isTemplate}
+        onCoverPart={onCoverPart}
+      />
     ))}
     <Divider />
-    <Note>{P.coverNote}</Note>
+    <Note>{isTemplate ? P.coverNoteTemplate : P.coverNote}</Note>
   </>
 )
 
