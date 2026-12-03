@@ -287,6 +287,13 @@ export interface DashboardProps {
   onTileAuthExpired?: (projectId: string | number) => void
   showProjectIndicator?: boolean
   isProjectDashboard?: boolean
+  /** Text for the Options menu's delete item and its confirmation. Fields left out keep the default text. */
+  deleteDashboardText?: {
+    menuItem?: string
+    title?: string
+    body?: string
+    confirmButton?: string
+  }
   [key: string]: any
 }
 
