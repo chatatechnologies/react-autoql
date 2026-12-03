@@ -1286,8 +1286,10 @@ export default class RuleSimple extends React.Component {
   getQueryFiltersText = () => {
     const rtArray = constructRTArray(this.props.queryResponse?.data?.data?.parsed_interpretation)
 
+    // No interpretation means no filter wording to add. The caller already shows the query text,
+    // so returning it here would print the query twice.
     if (!rtArray) {
-      return this.props.queryResponse?.data?.data?.text ?? this.props.initialData?.expression?.[0]?.term_value
+      return ''
     }
 
     const filters = this.state.queryFilters
