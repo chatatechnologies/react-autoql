@@ -1,4 +1,5 @@
 import React from 'react'
+import PropTypes from 'prop-types'
 import { mount } from 'enzyme'
 import { act } from 'react-dom/test-utils'
 import CombinedAlertModal from '../CombinedAlertModal'
@@ -84,6 +85,56 @@ const option = (wrapper, title) =>
   wrapper
     .find('button.react-autoql-combined-alert-option')
     .filterWhere((button) => button.find('.react-autoql-combined-alert-option-title').text() === title)
+const slot = (wrapper, index) => wrapper.find('button.react-autoql-combined-alert-slot').at(index)
+const slotStatus = (wrapper, index) => slot(wrapper, index).find('.react-autoql-combined-alert-slot-meta').text()
+
+// Previews the test finishes itself, one by one, while "High cash drag" loads right away. Failing one
+// runs the modal's handler at once (a Promise would wait a tick), so a test can fail it at an exact point.
+// It fails the way a timed-out request does: fe-utils rejects with no response body.
+const controlledPreviews = () => {
+  const requests = []
+  previewDataAlert.mockImplementation(({ dataAlertId }) => {
+    if (dataAlertId === 'cash') {
+      return Promise.resolve({ data: { data: { query_result: { data: results.cash } } } })
+    }
+
+    const handlers = {}
+    const request = {
+      then: (onSuccess) => {
+        handlers.onSuccess = onSuccess
+        return request
+      },
+      catch: (onFailure) => {
+        handlers.onFailure = onFailure
+        return request
+      },
+    }
+    requests.push({ dataAlertId, fail: () => act(() => handlers.onFailure(undefined)) })
+    return request
+  })
+  return requests
+}
+
+// Calls onCommit from componentDidUpdate. As the modal's earlier sibling, it runs before the modal's own.
+class CommitHook extends React.Component {
+  static propTypes = { onCommit: PropTypes.func.isRequired }
+
+  componentDidUpdate() {
+    this.props.onCommit()
+  }
+
+  render() {
+    return null
+  }
+}
+
+const ModalAfterCommitHook = ({ onCommit, ...props }) => (
+  <>
+    <CommitHook onCommit={onCommit} />
+    <CombinedAlertModal {...props} />
+  </>
+)
+ModalAfterCommitHook.propTypes = { onCommit: PropTypes.func.isRequired }
 
 describe('CombinedAlertModal', () => {
   beforeEach(() => {
@@ -335,6 +386,70 @@ describe('CombinedAlertModal', () => {
 
     expect(previewDataAlert).toHaveBeenCalledTimes(1)
     expect(previewDataAlert).toHaveBeenCalledWith(expect.objectContaining({ dataAlertId: 'dormant' }))
+  })
+
+  it("waits on the shown alert's own results, not on an alert picked before it", async () => {
+    // A preview can run for 90 s and then fail. While it runs the user may pick other alerts: a
+    // failure for one of those must leave the shown alert loading, and its own failure must end it.
+    const requests = controlledPreviews()
+    const wrapper = mount(<CombinedAlertModal authentication={authentication} initialDataAlert={cashDrag} isVisible />)
+    await settle(wrapper)
+
+    option(wrapper, 'Dormant accounts').simulate('click')
+    slot(wrapper, 1).simulate('click')
+    option(wrapper, 'Monthly fee revenue').simulate('click')
+    requests[0].fail() // Dormant accounts fails while Monthly fee revenue is shown
+    wrapper.update()
+    slot(wrapper, 1).simulate('click')
+    option(wrapper, 'Dormant accounts').simulate('click') // choosing it again runs it again
+    requests[1].fail() // Monthly fee revenue fails, but it isn't shown any more
+    wrapper.update()
+
+    expect(requests.map((request) => request.dataAlertId)).toEqual(['dormant', 'fees', 'dormant'])
+    expect(slotStatus(wrapper, 1)).toBe('Loading latest results… · Change')
+
+    requests[2].fail()
+    wrapper.update()
+
+    expect(slotStatus(wrapper, 1)).toBe("Couldn't load its latest results · Change")
+    expect(wrapper.find('.react-autoql-combined-alert-hint.is-error').text()).toContain(
+      "Couldn't load the latest results for Dormant accounts.",
+    )
+  })
+
+  it("isn't left loading when a preview fails as the modal opens", async () => {
+    // In the app (React 18) a click that opens the modal renders before a failure that came in just
+    // before it, so the failure is still queued while the modal resets for the open. Failing the
+    // request in an earlier sibling's componentDidUpdate gives the same order under React 16.
+    const requests = controlledPreviews()
+    let onCommit = () => {}
+    const wrapper = mount(
+      <ModalAfterCommitHook
+        onCommit={() => onCommit()}
+        authentication={authentication}
+        dataAlerts={[cashDrag, dormant]}
+        currentDataAlert={existingComposite}
+        isVisible
+      />,
+    )
+    await settle(wrapper)
+    wrapper.setProps({ isVisible: false })
+
+    onCommit = () => {
+      onCommit = () => {}
+      requests[0].fail()
+    }
+    wrapper.setProps({ isVisible: true })
+    wrapper.update()
+
+    // Opening again may run it again; whatever is still running fails too
+    requests.slice(1).forEach((request) => request.fail())
+    wrapper.update()
+
+    expect(slotStatus(wrapper, 1)).toBe("Couldn't load its latest results · Change")
+    expect(wrapper.find('.react-autoql-combined-alert-hint.is-error').text()).toContain(
+      "Couldn't load the latest results for Dormant accounts.",
+    )
   })
 
   it('does not call the API without authentication', async () => {

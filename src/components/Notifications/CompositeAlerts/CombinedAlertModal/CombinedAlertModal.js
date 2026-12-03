@@ -116,8 +116,10 @@ export class CombinedAlertModal extends React.Component {
 
     if (opened || alertChanged) {
       // Previews are kept between opens: each one is a query run, and the refresh button
-      // re-runs them on request.
-      this.setState(this.getInitialState(this.props, this.state.previews), this.onOpen)
+      // re-runs them on request. Start from the latest previews, not this render's: under React 18
+      // a preview that finishes as the user opens the modal is applied after the click's render, so
+      // copying this render's previews would put it back to loading with no request to finish it.
+      this.setState((state, props) => this.getInitialState(props, state.previews), this.onOpen)
     }
   }
 
