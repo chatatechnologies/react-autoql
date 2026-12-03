@@ -175,8 +175,52 @@ export const STRINGS = {
     both: 'Starts with a cover page and a table of contents, made from the report’s title and headings.',
     cover: 'Starts with a cover page, made from the report’s title.',
     toc: 'Starts with a table of contents, made from the report’s headings.',
+    // With the cover drawn as the editor's first page (enableCoverAndImages, RW-391).
+    tocAfterCover: 'A table of contents comes before this page, made from the report’s headings.',
     preview: 'Preview',
     settings: 'Settings',
+  },
+
+  // A report's cover (enableCoverAndImages, RW-391): the editor's first page while the report has one, edited where
+  // its words sit.
+  cover: {
+    label: 'Cover page',
+    titleLabel: 'Report title',
+    textLabel: 'Text under the title',
+    textPlaceholder: 'Add a line or two under the title',
+    preparedFor: 'Prepared for',
+    preparedBy: 'Prepared by',
+    preparedForPlaceholder: 'Who it’s for',
+    preparedByPlaceholder: 'Who prepared it',
+    disclosureLabel: 'Disclosure',
+    disclosurePlaceholder: 'Add a disclosure, such as a safe-harbour statement',
+    imageLabel: 'Cover image',
+    addImage: 'Add a cover image…',
+  },
+
+  // An Image block, and a cover's image (enableCoverAndImages, RW-391).
+  image: {
+    emptyTitle: 'Add an image',
+    choose: 'Choose an image…',
+    replace: 'Replace…',
+    remove: 'Remove',
+    dropHint: 'or drop or paste one here',
+    reading: 'Reading the image…',
+    captionLabel: 'Caption',
+    captionPlaceholder: 'Add a caption',
+    // Read out for a picture with no caption.
+    alt: 'Image',
+    // An Image block with no image where images can't be added (enableCoverAndImages off): in the editor only.
+    none: 'No image here yet.',
+    errors: {
+      type: 'Use a PNG, JPEG, GIF, WebP or SVG image.',
+      'too-large': 'That image is too large to keep in a report. Try a smaller one.',
+      unreadable: 'That image couldn’t be read. Try another one.',
+      'report-full':
+        'That image would make the report too large to save. Use a smaller one, or take another image out.',
+    },
+    // Over the report, for an image pasted or dropped that couldn't be added as a new Image block.
+    notAdded: (why) => `That image wasn’t added. ${why}`,
   },
 
   headingPlaceholder: 'Heading',
@@ -298,6 +342,19 @@ export const STRINGS = {
     frontMatter: 'Front matter',
     coverPage: 'Cover page',
     tableOfContents: 'Table of contents',
+    // The cover, selected (enableCoverAndImages, RW-391).
+    coverImageNote: 'A PNG, JPEG, GIF, WebP or SVG image. A large one is made smaller to keep in the report.',
+    coverLines: 'Lines',
+    coverLineTyped: 'As typed on the cover.',
+    preparedForDefault: (lock) => `Shows what the report is for, ${lock}, until you type over it on the cover.`,
+    preparedForNone: 'Type who it’s for on the cover.',
+    preparedByDefault: (name) => `Shows your name, ${name}, until you type over it on the cover.`,
+    preparedByNone: 'Type who prepared it on the cover.',
+    useDefault: (value) => `Use “${value}”`,
+    coverNote: 'Click the title, the text under it, the lines and the disclosure on the cover to edit them.',
+    imageNote:
+      'Choose another image, drop one on the block, or paste one while it’s selected. A large one is made smaller to keep in the report.',
+    captionNote: 'Click under the image on the page to write its caption.',
     nothingSelected: 'Select a block to change it. Blocks follow the theme until you override them.',
 
     level: 'Level',

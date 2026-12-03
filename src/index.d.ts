@@ -597,6 +597,37 @@ export interface ReportPageBreakBlock {
   type: 'pagebreak'
 }
 
+// An image a report keeps (RW-391): a data: URL (PNG, JPEG, WebP or SVG), made smaller before it's kept, and its size
+// in pixels, which a page is laid out with before the image has loaded.
+export interface ReportImage {
+  url: string
+  width: number
+  height: number
+}
+
+// A picture (enableCoverAndImages): its image, or null until one is chosen, and a caption under it.
+export interface ReportImageBlock {
+  id: string
+  type: 'image'
+  image: ReportImage | null
+  caption: string
+  width?: ReportBlockWidth
+}
+
+// A report's cover (enableCoverAndImages, RW-391), printed when its page setup has a cover page. Only what's been set
+// is kept.
+export interface ReportCover {
+  image?: ReportImage
+  // A few lines under the title: Markdown, as a Text block's words are.
+  text?: string
+  // Who it's prepared for, as typed. Left out, it's the report's filter lock (its household); null takes the line off.
+  preparedFor?: string | null
+  // Who prepared it, as typed. Left out, it's the signed-in user (userName); null takes the line off.
+  preparedBy?: string | null
+  // Small print at its foot (a safe-harbour statement, say): Markdown.
+  disclosure?: string
+}
+
 // Auto Analyze's wording about one Data block (`target`), as written — Markdown — and edited since.
 export interface ReportAnalysisBlock {
   id: string
@@ -620,6 +651,7 @@ export type ReportBlock =
   | ReportTextBlock
   | ReportDataBlock
   | ReportAnalysisBlock
+  | ReportImageBlock
   | ReportPageBreakBlock
 
 // Paper is always US Letter.
@@ -664,6 +696,8 @@ export interface Report {
   sessionFilterLocks?: ReportFilterLock[]
   // With enableApproval: the report's approval, kept in the report itself.
   approval?: ReportApproval
+  // Its cover's image and words (enableCoverAndImages).
+  cover?: ReportCover
   blocks: ReportBlock[]
 }
 
@@ -786,6 +820,15 @@ export interface ReportBuilderProps {
   // With enableApproval: the report's id where you keep it. An approval holds for this report only, as it was
   // approved: a copy of it, or the report changed anywhere, is a draft.
   reportId?: string
+  // Images, and a cover that's edited on its page (RW-391). Image blocks hold a picture chosen, dropped or pasted, with a
+  // caption; an image pasted or dropped anywhere else on the report becomes one. With Cover page on, the cover is the
+  // editor's first page: a hero image, the title with a few lines under it, who the report is prepared for (its filter
+  // lock, until typed over) and by (userName, until typed over), and a disclosure. Images are kept in the report, made
+  // smaller first. A template keeps them only where AutoQL's report service does, so it's off by default; a report
+  // that has them shows and prints them either way.
+  enableCoverAndImages?: boolean
+  // With enableCoverAndImages: the signed-in user's name, who a cover says prepared the report until it's typed over.
+  userName?: string
   className?: string
 }
 
@@ -1241,6 +1284,10 @@ export interface ReportsProps {
   // signed-in user's name. Templates, and reports started from them, start as drafts. Off by default.
   enableApproval?: boolean
   approverName?: string
+  // Images, and a cover edited on its page, in every report and template (RW-391; see ReportBuilder's
+  // enableCoverAndImages), with userName the signed-in user's name. Off by default.
+  enableCoverAndImages?: boolean
+  userName?: string
   // With enableFilterLocks: the most reports one batch from a template may make (a report for each household), so it
   // can differ by role; null for no limit. 50 by default (RW-371).
   batchLimit?: number | null

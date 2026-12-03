@@ -60,24 +60,10 @@ export const madeForBatch = (createdAt, { startedAt, since = null }) => {
   return since ? made - new Date(since) >= -CLOCK_SLACK_MS : made.toDateString() === new Date(startedAt).toDateString()
 }
 
-// The service keeps a report of up to 5 MiB, serialized. Adding blocks stops short of that, so a full report can
-// still be edited and saved.
-export const REPORT_ADD_MAX_BYTES = 4.5 * 1024 * 1024
+// How big a report is as the service counts it, and how big adding to one may make it (model/size.js).
+export { REPORT_ADD_MAX_BYTES, reportBytes, utf8Length } from '../model/size'
 
 const isObject = (value) => !!value && typeof value === 'object' && !Array.isArray(value)
-
-// A string's length in UTF-8, counted by hand: TextEncoder isn't there in every environment a host tests in.
-export const utf8Length = (text) => {
-  let bytes = 0
-  for (const char of text) {
-    const code = char.codePointAt(0)
-    bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4
-  }
-  return bytes
-}
-
-// How big a report (or part of one) is as the service counts it: its JSON in UTF-8.
-export const reportBytes = (value) => utf8Length(JSON.stringify(value) ?? '')
 
 // A deep copy without any `queryResponse`, wherever it sits.
 export const stripQueryResponses = (value) => {
@@ -256,6 +242,8 @@ export const describeReportError = (error, action) => {
     reason = E.categoryGone
   } else if (code === 'REPORT_CATEGORY_NAME_EXISTS') {
     reason = E.categoryNameTaken
+  } else if (code === 'REPORT_TEMPLATE_CONTAINS_DATA' && details.reason === 'unknown_block_type') {
+    reason = E.templateBlockUnknown
   } else if (code === 'REPORT_TEMPLATE_CONTAINS_DATA') {
     reason = E.templateHasData
   } else if (code === 'REPORT_TEMPLATE_BLOCK_NOT_PORTABLE') {

@@ -313,7 +313,12 @@ $warn-rule: #f0dcb0;
     color: $warn-ink;
   }
 
-  textarea.#{$rb}-heading {
+  // The words typed in where they sit on the page: a heading, and a cover's title and lines and an image's caption
+  // (RW-391), which look as they print.
+  textarea.#{$rb}-heading,
+  textarea.#{$rb}-cover-title,
+  textarea.#{$rb}-cover-line-value,
+  textarea.#{$rb}-image-caption {
     width: 100%;
     resize: none;
     overflow: hidden;
@@ -327,6 +332,71 @@ $warn-rule: #f0dcb0;
       color: #a4a8ad;
       opacity: 1;
     }
+  }
+
+  // ---------------------------------------------------------------- images (RW-391)
+
+  // An Image block's picture, as wide as the block in its own shape, and its caption under it. Together they're no
+  // taller than the page leaves them (--react-autoql-report-builder-image-max, which the paper sets): the picture gives
+  // up its height for the caption, keeping its shape, centred, so however long the caption, the block fits on a page.
+  .#{$rb}-image {
+    display: flex;
+    flex-direction: column;
+    max-height: var(--react-autoql-report-builder-image-max, 8in);
+    margin: 0;
+    padding: 0;
+
+    > * {
+      flex: none;
+    }
+  }
+
+  .#{$rb}-image .#{$rb}-image-frame {
+    flex: 0 1 auto;
+    min-height: 0;
+    width: 100%;
+    overflow: hidden;
+  }
+
+  .#{$rb}-image-picture {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+  }
+
+  .#{$rb}-image-caption {
+    display: block;
+    margin: 0;
+    padding: 4pt 0 0;
+    font-family: inherit;
+    font-size: 8pt;
+    line-height: 1.4;
+    color: $ink-3;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .#{$rb}-image-status {
+    font-size: 8pt;
+    color: $ink-3;
+  }
+
+  // Where an image goes, in the editor only: it shows where one dragged over it would land.
+  .#{$rb}-image-drop {
+    &[data-compact] {
+      padding: 10pt 12pt;
+    }
+    &[data-over] {
+      border-color: var(--react-autoql-accent-color, #26a7e9);
+      background: #e8f5fd;
+    }
+  }
+
+  .#{$rb}-image[data-over] .#{$rb}-image-frame,
+  .#{$rb}-cover-hero[data-over] {
+    outline: 2pt dashed var(--react-autoql-accent-color, #26a7e9);
+    outline-offset: -2pt;
   }
 
   // ---------------------------------------------------------------- data blocks
@@ -704,6 +774,107 @@ $warn-rule: #f0dcb0;
     padding: 8pt 0 0;
     border-top: 1.5pt solid $ink;
     font-size: 7.5pt;
+    color: $ink-3;
+  }
+
+  // The cover RW-391 adds (components/Cover.js), top down: the lockup, a hero image, the title with a few lines under
+  // it, who it's for and by, and at the bottom a disclosure over the foot. Without a hero image, the title sits where
+  // the plain cover's does. The hero image gives up its height first where the words need the room.
+  .#{$rb}-cover[data-details] {
+    position: relative;
+    justify-content: flex-start;
+
+    > .#{$rb}-cover-middle {
+      margin: 2.4in 0 0;
+      padding: 0;
+    }
+    &[data-hero] > .#{$rb}-cover-middle {
+      margin-top: 20pt;
+    }
+
+    // Where a hero image goes, in the editor only, over the room above the title: it takes none of the page's.
+    > .#{$rb}-image-drop {
+      position: absolute;
+      top: 0.75in;
+      left: 0;
+      right: 0;
+    }
+  }
+
+  .#{$rb}-cover-hero {
+    position: relative;
+    flex: 0 1 46%;
+    min-height: 1.5in;
+    margin: 16pt 0 0;
+    overflow: hidden;
+    border-radius: 2pt;
+  }
+
+  .#{$rb}-cover-hero-picture {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  textarea.#{$rb}-cover-title {
+    display: block;
+    margin: 0 0 8pt;
+  }
+
+  .#{$rb}-cover-text {
+    padding: 0 0 10pt;
+    font-size: 12pt;
+    line-height: 1.45;
+    color: $ink-2;
+  }
+
+  // Who it's prepared for and by, label and words in two columns, then when its data is from.
+  .#{$rb}-cover-lines {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    align-items: baseline;
+    gap: 3pt 10pt;
+    padding: 2pt 0 0;
+
+    > .#{$rb}-cover-sub {
+      grid-column: 1 / -1;
+      padding: 5pt 0 0;
+    }
+  }
+
+  .#{$rb}-cover-line {
+    display: contents;
+  }
+
+  .#{$rb}-cover-line-label {
+    font-size: 7.5pt;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: $ink-3;
+  }
+
+  .#{$rb}-cover-line-value {
+    display: block;
+    margin: 0;
+    padding: 0;
+    font-family: inherit;
+    font-size: 11pt;
+    line-height: 1.35;
+    color: $ink;
+    overflow-wrap: anywhere;
+  }
+
+  .#{$rb}-cover-end {
+    margin-top: auto;
+    padding: 14pt 0 0;
+  }
+
+  .#{$rb}-cover-disclosure {
+    padding: 0 0 8pt;
+    font-size: 7pt;
+    line-height: 1.45;
     color: $ink-3;
   }
 
