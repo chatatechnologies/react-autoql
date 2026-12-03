@@ -8,6 +8,7 @@ $rb: 'react-autoql-report-builder';
 $ink: #16181c;
 $ink-2: #454b52;
 $ink-3: #6e767d;
+$placeholder: #a4a8ad;
 $rule: #d9dad5;
 $rule-soft: #efefec;
 $rule-strong: #bcbeb8;
@@ -279,7 +280,7 @@ $warn-rule: #f0dcb0;
       content: attr(data-placeholder);
       float: left;
       height: 0;
-      color: #a4a8ad;
+      color: $placeholder;
       pointer-events: none;
     }
   }
@@ -329,7 +330,7 @@ $warn-rule: #f0dcb0;
     text-align: inherit;
 
     &::placeholder {
-      color: #a4a8ad;
+      color: $placeholder;
       opacity: 1;
     }
   }
@@ -867,7 +868,7 @@ $warn-rule: #f0dcb0;
 
     // A template's line with nothing to show yet says what goes there, as a placeholder would (RW-400).
     &[data-placeholder] {
-      color: #a4a8ad;
+      color: $placeholder;
     }
   }
 

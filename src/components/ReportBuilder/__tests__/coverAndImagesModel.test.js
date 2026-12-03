@@ -107,7 +107,7 @@ describe('an Image block', () => {
     )
   })
 
-  it('says why an image wasn’t kept: in a template, or in a report (RW-400)', () => {
+  it('says why an image wasn’t kept: in a template, in a report, or in a template a report is started from (RW-400)', () => {
     const refused = new ReportsApiError({ status: 422, code: 'INVALID_REPORT', details: { reason: 'image_invalid' } })
     expect(describeReportError(refused, 'saveTemplate').reason).toBe(
       'one of its images can’t be kept in a template — replace it, then try again',
@@ -117,6 +117,10 @@ describe('an Image block', () => {
     )
     expect(describeReportError(refused, 'save').reason).toBe(
       'one of its images can’t be saved — replace it, then try again',
+    )
+    // Whoever starts a report from it can't replace the image.
+    expect(describeReportError(refused, 'startFromTemplate').reason).toBe(
+      'one of the template’s images can’t be used — ask an admin to replace it',
     )
   })
 

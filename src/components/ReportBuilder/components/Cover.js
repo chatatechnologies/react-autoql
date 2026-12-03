@@ -85,23 +85,6 @@ const CoverLineField = ({ line, cover, defaults, onPartChange }) => {
   )
 }
 
-// A template's line (edit.isTemplate, RW-400), which isn't typed in: each report started from the template says what
-// it's for and who prepared it, so the line shows what this one would say. One typed over some other way shows what
-// was typed, until its default is put back in the panel.
-const CoverLineFixed = ({ line, cover, defaults }) => {
-  const text = coverLineText(cover, line, defaults)
-  return (
-    <span
-      className={`${RB}-cover-line-value`}
-      data-placeholder={text ? undefined : ''}
-      title={C.templateLine}
-      data-test={`report-cover-${line}`}
-    >
-      {text || LINE_PLACEHOLDERS[line]}
-    </span>
-  )
-}
-
 // The text under the title, or the disclosure, formatted as a Text block's words are, with the formatting bar on top
 // of it while it has the caret.
 const CoverRichField = ({ part, cover, placeholder, label, edit }) => {
@@ -169,7 +152,10 @@ const CoverHero = ({ image, edit }) => {
 }
 
 // `edit`, in the editor: { onTitleChange, onPartChange(part, value), onImageFile(file), imageWork, richEditor,
-// richBlockId, onFormattingLeave, isTemplate (its lines aren't typed in: CoverLineFixed) }.
+// richBlockId, onFormattingLeave }. With `template` (RW-400), it's a template's cover, whose lines each report started
+// from it fills in: in the editor and printed, a line that's on says what goes there, never a household or a name, and
+// isn't typed in. One typed over some other way says the same: AutoQL's report service leaves it out of a template
+// (RW-392).
 export const CoverDetails = ({
   title,
   branding,
@@ -180,13 +166,15 @@ export const CoverDetails = ({
   defaults = {},
   mode = 'page',
   edit = null,
+  template = false,
 }) => {
   const editing = mode === 'edit' && !!edit
   const image = cover?.image || null
   const age = dataAgeText({ dataAsOf, hasData })
-  // A line taken off the cover isn't on it, and one with nothing to say prints nothing.
+  // A line taken off the cover isn't on it, and one with nothing to say prints nothing (a template's says what goes
+  // there).
   const lines = COVER_LINES.filter(
-    (line) => hasCoverLine(cover, line) && (editing || coverLineText(cover, line, defaults)),
+    (line) => hasCoverLine(cover, line) && (editing || template || coverLineText(cover, line, defaults)),
   )
   return (
     <div
@@ -215,13 +203,16 @@ export const CoverDetails = ({
             {lines.map((line) => (
               <div key={line} className={`${RB}-cover-line`} data-line={line}>
                 <span className={`${RB}-cover-line-label`}>{LINE_LABELS[line]}</span>
-                {editing && edit.isTemplate ? (
-                  <CoverLineFixed line={line} cover={cover} defaults={defaults} />
-                ) : editing ? (
+                {editing && !template ? (
                   <CoverLineField line={line} cover={cover} defaults={defaults} onPartChange={edit.onPartChange} />
                 ) : (
-                  <span className={`${RB}-cover-line-value`} data-test={`report-cover-${line}`}>
-                    {coverLineText(cover, line, defaults)}
+                  <span
+                    className={`${RB}-cover-line-value`}
+                    data-placeholder={template ? '' : undefined}
+                    title={template ? C.templateLine : undefined}
+                    data-test={`report-cover-${line}`}
+                  >
+                    {template ? LINE_PLACEHOLDERS[line] : coverLineText(cover, line, defaults)}
                   </span>
                 )}
               </div>

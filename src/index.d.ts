@@ -829,8 +829,9 @@ export interface ReportBuilderProps {
   enableCoverAndImages?: boolean
   // With enableCoverAndImages: the signed-in user's name, who a cover says prepared the report until it's typed over.
   userName?: string
-  // The report is a template, edited in Manage templates (RW-400): its cover's lines aren't typed over, since each
-  // report started from it says what it's for and who prepared it. Off by default.
+  // The report is a template, edited in Manage templates (RW-400): each report started from it says on its cover what
+  // it's for and who prepared it, so the template's cover says what goes in those lines, and they aren't typed in. Off
+  // by default.
   isTemplate?: boolean
   className?: string
 }
