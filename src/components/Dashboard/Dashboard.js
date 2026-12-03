@@ -170,6 +170,14 @@ class DashboardWithoutTheme extends React.Component {
     showProjectIndicator: PropTypes.bool,
     // Whether this dashboard is project-based (PROJECT type), as opposed to a CUSTOM dashboard
     isProjectDashboard: PropTypes.bool,
+    // Text for the Options menu's delete item and its confirmation, for a host whose word for removing this dashboard
+    // isn't "delete" (e.g. "Stop sharing" a shared copy). Fields left out keep the toolbar's default text.
+    deleteDashboardText: PropTypes.shape({
+      menuItem: PropTypes.string,
+      title: PropTypes.string,
+      body: PropTypes.string,
+      confirmButton: PropTypes.string,
+    }),
   }
 
   static defaultProps = {
@@ -202,6 +210,7 @@ class DashboardWithoutTheme extends React.Component {
     stopEditingCallback: () => {},
     onSaveClick: () => {},
     onDeleteCallback: () => {},
+    deleteDashboardText: undefined,
     dashboardId: undefined,
     enableAutoRefresh: false,
     slicerSuggestion: undefined,
@@ -1586,6 +1595,7 @@ class DashboardWithoutTheme extends React.Component {
               isEditing={this.props.isEditing}
               isEditable={this.props.isEditable}
               isProjectDashboard={this.props.isProjectDashboard}
+              deleteDashboardText={this.props.deleteDashboardText}
               tooltipID={this.TOOLTIP_ID}
               title={this.props.title}
               onEditClick={this.props.startEditingCallback}
