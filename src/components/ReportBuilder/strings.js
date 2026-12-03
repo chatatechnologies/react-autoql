@@ -210,13 +210,17 @@ export const STRINGS = {
     captionPlaceholder: 'Add a caption',
     // Read out for a picture with no caption.
     alt: 'Image',
+    // An Image block with no image where images can't be added (enableCoverAndImages off): in the editor only.
+    none: 'No image here yet.',
     errors: {
       type: 'Use a PNG, JPEG, GIF, WebP or SVG image.',
       'too-large': 'That image is too large to keep in a report. Try a smaller one.',
       unreadable: 'That image couldn’t be read. Try another one.',
       'report-full':
-        'That image would make the report larger than the 5 MB a report can be. Use a smaller one, or take another image out.',
+        'That image would make the report too large to save. Use a smaller one, or take another image out.',
     },
+    // Over the report, for an image pasted or dropped that couldn't be added as a new Image block.
+    notAdded: (why) => `That image wasn’t added. ${why}`,
   },
 
   headingPlaceholder: 'Heading',

@@ -1,7 +1,7 @@
 import { CHART_HEIGHT_PX } from '../constants'
 import { richTextPieces } from '../model/richText'
 import { toAnalysisMarkdown } from '../model/analysis'
-import { IMAGE_CAPTION_ROOM_IN, PX_PER_IN } from './pageGeometry'
+import { IMAGE_BLOCK_ROOM_IN, PX_PER_IN } from './pageGeometry'
 
 // Lays a report out onto pages from measured heights. Pure: the preview measures real DOM, and falls
 // back to estimateMeasurements when there's no layout (tests, or a builder hidden with display:none).
@@ -23,9 +23,22 @@ export const isPrintable = (block) => {
   return block.type === 'pagebreak'
 }
 
-// How tall a picture is drawn, in pixels, `width` wide: its own shape, no taller than `maxHeight`.
-export const imageHeightPx = (image, width, maxHeight = Infinity) =>
-  image?.width > 0 && image?.height > 0 ? Math.min(maxHeight, (width * image.height) / image.width) : 0
+// How tall a picture is drawn, in pixels, `width` wide, in its own shape.
+export const imageHeightPx = (image, width) =>
+  image?.width > 0 && image?.height > 0 ? (width * image.height) / image.width : 0
+
+// About how tall a caption prints `width` wide (8pt, ReportPaper.scss): its lines, and the gap over them.
+const CAPTION_LINE_PX = 15
+const CAPTION_CHAR_PX = 5
+export const captionHeightPx = (caption, width) => {
+  const text = (caption || '').trim()
+  if (!text) {
+    return 0
+  }
+  const perLine = Math.max(10, Math.floor(width / CAPTION_CHAR_PX))
+  const lines = text.split('\n').reduce((total, line) => total + Math.max(1, Math.ceil(line.length / perLine)), 0)
+  return lines * CAPTION_LINE_PX + 6
+}
 
 // Consecutive half-width blocks sit side by side as one row. The editor sheet uses the same pairing.
 export const groupIntoRows = (blocks) => {
@@ -341,10 +354,12 @@ export const estimateMeasurements = ({ blocks, views, contentWidthPx, contentHei
         break
       }
       case 'image': {
-        // Its picture at the block's width, then its caption.
+        // Its picture at the block's width, then its caption: together no taller than the page leaves them, the
+        // picture giving up its height for the caption (imageMaxStyle).
         const width = half ? contentWidthPx / 2 : contentWidthPx
-        const picture = imageHeightPx(block.image, width, contentHeightPx - IMAGE_CAPTION_ROOM_IN * PX_PER_IN)
-        measurements.blocks[block.id] = Math.ceil(picture) + ((block.caption || '').trim() ? 24 : 0) + 12
+        const figure = imageHeightPx(block.image, width) + captionHeightPx(block.caption, width)
+        measurements.blocks[block.id] =
+          Math.ceil(Math.min(figure, contentHeightPx - IMAGE_BLOCK_ROOM_IN * PX_PER_IN)) + 12
         break
       }
       default:

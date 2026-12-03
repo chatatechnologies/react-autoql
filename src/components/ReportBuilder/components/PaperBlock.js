@@ -453,12 +453,16 @@ const PageBreakContent = ({ mode }) =>
     </div>
   ) : null
 
-// An Image block's picture (RW-391), at the block's width in its own shape, no taller than a page leaves room for (the
-// paper's --react-autoql-report-builder-image-max), and its caption under it. In the editor its caption is written
-// where it sits, and another image dropped on it takes its place; without one, it's where an image goes.
+// The longest caption that can be written under a picture: a few lines, which the picture gives up its height for.
+export const IMAGE_CAPTION_MAX = 300
+
+// An Image block's picture (RW-391), at the block's width in its own shape, and its caption under it, together no
+// taller than a page leaves them (the paper's --react-autoql-report-builder-image-max). In the editor, where the builder
+// lets images be changed (onCaptionChange, onImageFile), its caption is written where it sits and another image dropped
+// on it takes its place; without one, it's where an image goes. Elsewhere it shows as it prints.
 const ImageFigure = ({ image, caption, mode, onCaptionChange, onImageFile, imageWork }) => {
-  const editing = mode === 'edit'
-  const [over, drop] = useImageDrop(editing ? onImageFile : null)
+  const editing = mode === 'edit' && !!onCaptionChange
+  const [over, drop] = useImageDrop(mode === 'edit' ? onImageFile : null)
   const words = caption.trim()
   return (
     <figure className={`${RB}-image`} data-over={over || undefined} {...drop}>
@@ -479,6 +483,7 @@ const ImageFigure = ({ image, caption, mode, onCaptionChange, onImageFile, image
             value={caption}
             placeholder={STRINGS.image.captionPlaceholder}
             aria-label={STRINGS.image.captionLabel}
+            maxLength={IMAGE_CAPTION_MAX}
             data-test='report-builder-image-caption'
             onChange={onCaptionChange}
           />
@@ -493,14 +498,20 @@ const ImageFigure = ({ image, caption, mode, onCaptionChange, onImageFile, image
 
 const ImageContent = ({ block, mode, onCaptionChange, onImageFile, imageWork }) => {
   if (!block.image) {
-    return mode === 'edit' ? (
+    if (mode !== 'edit') {
+      return null
+    }
+    // Where images can't be added (enableCoverAndImages off), an empty one just says so, so it can still be found.
+    return onImageFile ? (
       <ImageDropZone
         title={STRINGS.image.emptyTitle}
         work={imageWork}
         onFile={onImageFile}
         testId='report-builder-image-drop'
       />
-    ) : null
+    ) : (
+      <Placeholder>{STRINGS.image.none}</Placeholder>
+    )
   }
   return (
     <ImageFigure

@@ -38,7 +38,7 @@ import { filterLocksKey, summarizeFilterLocks } from './model/filterLocks'
 import { approveReport, heldApproval, withoutApproval } from './model/approval'
 import { coverDefaults, setCoverPart } from './model/cover'
 import { fitsInReport } from './model/images'
-import { carriesFiles, imageFileOf, readImageFile } from './run/imageFile'
+import { carriesFiles, imageFileOf, imageFileProblem, readImageFile } from './run/imageFile'
 import { getDataBlockView, isCapture } from './model/blockView'
 import {
   getAnalysisBlocker,
@@ -651,7 +651,13 @@ export class ReportBuilderWithoutTheme extends React.Component {
 
   onTitleChange = (title) => this.change(setTitle(this.getLatestReport(), title))
 
-  onPageChange = (patch) => this.change(updatePageSetup(this.getLatestReport(), patch))
+  onPageChange = (patch) => {
+    // The cover put away: what was said about reading its image goes too (enableCoverAndImages).
+    if (patch.coverPage === false) {
+      this.forgetImage(COVER_ID)
+    }
+    this.change(updatePageSetup(this.getLatestReport(), patch))
+  }
 
   onFilterLocksChange = (locks) => {
     this.change(setSessionFilterLocks(this.getLatestReport(), locks))
@@ -703,6 +709,8 @@ export class ReportBuilderWithoutTheme extends React.Component {
       }
       this.change(removeBlock(report, id))
       this.offerUndoRemove(report.blocks[index], index)
+      // An Image block's image being read, or what was said about one that wasn't kept, goes with it.
+      this.forgetImage(id)
       if (this.state.selectedId === id) {
         this.setState({ selectedId: null })
       }
@@ -860,9 +868,21 @@ export class ReportBuilderWithoutTheme extends React.Component {
   // The cover is the editor's first page while the report has one.
   showsCoverSheet = (report) => !!this.props.enableCoverAndImages && !!report.page.coverPage
 
-  onCoverPart = (part, value) => this.change(setCoverPart(this.getLatestReport(), part, value))
+  onCoverPart = (part, value) => {
+    // Its image changed (taken off, say): an image still being read for it, or what was said about one, goes.
+    if (part === 'image') {
+      this.forgetImage(COVER_ID)
+    }
+    this.change(setCoverPart(this.getLatestReport(), part, value))
+  }
 
   onCaptionChange = (id, caption) => this.change(updateBlock(this.getLatestReport(), id, { caption }))
+
+  // An image being read for `key` is dropped when it comes, and what was said about one is cleared.
+  forgetImage = (key) => {
+    delete this.imageSeqs[key]
+    this.setImageWork(key, null)
+  }
 
   setImageWork = (key, work) =>
     this.setState((state) => {
@@ -880,8 +900,10 @@ export class ReportBuilderWithoutTheme extends React.Component {
 
   // An image chosen, dropped or pasted, read (run/imageFile.js) for `key`: an Image block's id, or COVER_ID for the
   // cover's hero image. How that's going shows where it's going (state.imageWork). It's kept if its Image block is still
-  // there, and only where the report can still be saved with it; a newer image for the same place takes over.
-  readImage = (key, file) => {
+  // there, and only where the report can still be saved with it; a newer image for the same place takes over. With
+  // `madeForIt`, the Image block was made for this image (takeImage): if the image isn't kept, the block goes again,
+  // and why is said over the report.
+  readImage = (key, file, { madeForIt = false } = {}) => {
     if (!this.canEditImages() || !file) {
       return
     }
@@ -890,6 +912,20 @@ export class ReportBuilderWithoutTheme extends React.Component {
     this.imageSeqs[key] = seq
     this.setImageWork(key, { reading: true })
     const current = () => this.mounted && this.imageSeqs[key] === seq
+    const notKept = (why) => {
+      const report = this.getLatestReport()
+      const made = madeForIt && report.blocks.find((block) => block.id === key && block.type === 'image')
+      if (made && !made.image) {
+        this.setImageWork(key, null)
+        this.change(removeBlock(report, key))
+        this.setState((state) => ({
+          notice: STRINGS.image.notAdded(why),
+          selectedId: state.selectedId === key ? null : state.selectedId,
+        }))
+        return
+      }
+      this.setImageWork(key, { error: why })
+    }
     readImageFile(file).then(
       (image) => {
         if (!current()) {
@@ -904,7 +940,7 @@ export class ReportBuilderWithoutTheme extends React.Component {
           next = updateBlock(report, key, { image })
         }
         if (next && !fitsInReport(next)) {
-          this.setImageWork(key, { error: STRINGS.image.errors['report-full'] })
+          notKept(STRINGS.image.errors['report-full'])
           return
         }
         this.setImageWork(key, null)
@@ -917,7 +953,7 @@ export class ReportBuilderWithoutTheme extends React.Component {
           return
         }
         delete this.imageSeqs[key]
-        this.setImageWork(key, { error: STRINGS.image.errors[error?.reason] || STRINGS.image.errors.unreadable })
+        notKept(STRINGS.image.errors[error?.reason] || STRINGS.image.errors.unreadable)
       },
     )
   }
@@ -927,7 +963,8 @@ export class ReportBuilderWithoutTheme extends React.Component {
   onCoverImageFile = (file) => this.readImage(COVER_ID, file)
 
   // An image pasted or dropped on the report, not onto a place for one: the selected Image block's, the cover's while
-  // it's selected, or else a new Image block's, after the selected block (or at the end).
+  // it's selected, or else a new Image block's, after the selected block (or at the end). A file that can't be an image
+  // here makes no block: why is said over the report.
   takeImage = (file) => {
     const report = this.getLatestReport()
     const { selectedId } = this.state
@@ -940,10 +977,15 @@ export class ReportBuilderWithoutTheme extends React.Component {
       this.readImage(selected.id, file)
       return
     }
+    const problem = imageFileProblem(file)
+    if (problem) {
+      this.setState({ notice: STRINGS.image.notAdded(STRINGS.image.errors[problem]) })
+      return
+    }
     const block = createBlock('image')
     this.change(insertBlock(report, block, selected?.id))
-    this.setState({ selectedId: block.id, details: null }, () => this.scrollToBlock(block.id))
-    this.readImage(block.id, file)
+    this.setState({ selectedId: block.id, details: null, notice: null }, () => this.scrollToBlock(block.id))
+    this.readImage(block.id, file, { madeForIt: true })
   }
 
   // Whether the editor is what's shown, where an image can go.

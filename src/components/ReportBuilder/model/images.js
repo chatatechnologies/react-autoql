@@ -13,8 +13,9 @@ export const IMAGE_INPUT_TYPES = [...KEPT_IMAGE_TYPES, 'image/gif', 'image/bmp']
 export const IMAGE_MAX_BYTES = 1.5 * 1024 * 1024
 // The longest side a kept image has, in pixels: sharp across a printed page.
 export const IMAGE_MAX_SIDE = 2000
-// The largest file read at all, before it's made smaller.
+// The largest file read at all, before it's made smaller, and the most pixels a picture may unpack to.
 export const IMAGE_INPUT_MAX_BYTES = 25 * 1024 * 1024
+export const IMAGE_INPUT_MAX_PIXELS = 50 * 1000 * 1000
 
 const DATA_URL = /^data:image\/(png|jpeg|webp|svg\+xml);base64,/
 

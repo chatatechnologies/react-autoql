@@ -120,8 +120,20 @@ describe('the Image block', () => {
     readImageFile.mockResolvedValue({ ...IMAGE, url: `data:image/png;base64,${'A'.repeat(4.6 * 1024 * 1024)}` })
     const { spy } = setup(createEmptyReport({ blocks: [imageBlock({ image: null })] }))
     choose('report-builder-image-drop-choose')
-    expect(await screen.findByRole('alert')).toHaveTextContent('larger than the 5 MB a report can be')
+    expect(await screen.findByRole('alert')).toHaveTextContent('That image would make the report too large to save.')
     expect(spy).not.toHaveBeenCalled()
+  })
+
+  it('forgets what it said about an image that wasn’t kept once the block is deleted', async () => {
+    readImageFile.mockRejectedValue(new ImageFileError('unreadable'))
+    setup(createEmptyReport({ blocks: [imageBlock({ image: null })] }))
+    choose('report-builder-image-drop-choose')
+    expect(await screen.findByRole('alert')).toHaveTextContent('That image couldn’t be read.')
+    fireEvent.mouseDown(screen.getByRole('group', { name: 'Image' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    fireEvent.click(screen.getByTestId('report-builder-undo-remove'))
+    expect(screen.getByText('Add an image')).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('takes a caption written under it, and prints both; one with no image doesn’t print', async () => {
@@ -139,7 +151,7 @@ describe('the Image block', () => {
     expect(within(page).getByRole('img', { name: 'Asset allocation, from the custodian' })).toBeTruthy()
     expect(within(page).getByText('Asset allocation, from the custodian')).toBeTruthy()
     expect(within(page).queryByText('Not yet')).toBeNull()
-    expect(page.style.getPropertyValue('--react-autoql-report-builder-image-max')).toBe('8in')
+    expect(page.style.getPropertyValue('--react-autoql-report-builder-image-max')).toBe('8.35in')
   })
 
   it('takes an image dropped on it in place of its own, and shows its image in the panel', async () => {
@@ -191,6 +203,27 @@ describe('the Image block', () => {
     expect(lastReport().blocks.map((block) => block.type)).toStrictEqual(['heading', 'image'])
   })
 
+  it('makes no block for a pasted file that can’t be an image here, and says why over the report', () => {
+    const { spy } = setup(createEmptyReport({ blocks: [{ id: 'h', type: 'heading', text: 'A', level: 2 }] }))
+    const tiff = new File(['x'], 'scan.tiff', { type: 'image/tiff' })
+    fireEvent.paste(screen.getByTestId('report-builder'), { clipboardData: filesOf(tiff) })
+    expect(readImageFile).not.toHaveBeenCalled()
+    expect(spy).not.toHaveBeenCalled()
+    expect(screen.getByText('That image wasn’t added. Use a PNG, JPEG, GIF, WebP or SVG image.')).toBeTruthy()
+  })
+
+  it('takes away the block it made for a pasted image that wasn’t kept, and says why over the report', async () => {
+    readImageFile.mockRejectedValue(new ImageFileError('too-large'))
+    const { lastReport } = setup(createEmptyReport({ blocks: [{ id: 'h', type: 'heading', text: 'A', level: 2 }] }))
+    fireEvent.drop(screen.getByTestId('report-builder'), { dataTransfer: filesOf() })
+    expect(lastReport().blocks.map((block) => block.type)).toStrictEqual(['heading', 'image'])
+    await waitFor(() => expect(lastReport().blocks.map((block) => block.type)).toStrictEqual(['heading']))
+    expect(
+      screen.getByText('That image wasn’t added. That image is too large to keep in a report. Try a smaller one.'),
+    ).toBeTruthy()
+    expect(screen.queryByRole('group', { name: 'Image' })).toBeNull()
+  })
+
   it('isn’t added to by a paste or a drop without enableCoverAndImages, and still prints', async () => {
     const { container, spy } = setup(createEmptyReport({ blocks: [imageBlock({ caption: 'Kept' })] }), {
       enableCoverAndImages: false,
@@ -203,6 +236,27 @@ describe('the Image block', () => {
     fireEvent.click(screen.getByTestId('report-builder-open-preview'))
     await waitFor(() => expect(pagesOf(container)).toHaveLength(1))
     expect(within(pagesOf(container)[0]).getByText('Kept')).toBeTruthy()
+  })
+
+  it('shows an Image block as it prints without enableCoverAndImages: no picker, and its caption as written', () => {
+    setup(
+      createEmptyReport({
+        blocks: [imageBlock({ caption: 'Kept as written' }), imageBlock({ id: 'empty', image: null })],
+      }),
+      {
+        enableCoverAndImages: false,
+      },
+    )
+    expect(screen.getByText('No image here yet.')).toBeTruthy()
+    expect(screen.queryByText('Add an image')).toBeNull()
+    expect(screen.queryByTestId('report-builder-image-drop-choose-file')).toBeNull()
+    expect(screen.queryByTestId('report-builder-image-caption')).toBeNull()
+    expect(screen.getByText('Kept as written')).toBeTruthy()
+  })
+
+  it('takes a caption of a few lines at most', () => {
+    setup(createEmptyReport({ blocks: [imageBlock()] }))
+    expect(screen.getByTestId('report-builder-image-caption')).toHaveAttribute('maxLength', '300')
   })
 })
 
@@ -313,6 +367,25 @@ describe('the cover, edited on its page', () => {
     fireEvent.paste(screen.getByTestId('report-builder-cover-sheet'), { clipboardData: filesOf() })
     await waitFor(() => expect(lastReport().cover).toStrictEqual({ image: OTHER }))
     expect(lastReport().blocks).toHaveLength(0)
+  })
+
+  it('forgets what it said about a hero image that wasn’t kept once its image is taken off, or the cover is', async () => {
+    readImageFile.mockRejectedValue(new ImageFileError('unreadable'))
+    const { container, lastReport } = setup(withCover(report(), { image: IMAGE }))
+    fireEvent.mouseDown(screen.getByTestId('report-builder-cover-sheet'))
+    choose('report-builder-panel-cover-image-choose')
+    expect(await screen.findByRole('alert')).toHaveTextContent('That image couldn’t be read.')
+    fireEvent.click(within(panel()).getByTestId('report-builder-panel-cover-image-remove'))
+    expect('cover' in lastReport()).toBe(false)
+    expect(screen.queryByRole('alert')).toBeNull()
+
+    // And with the cover page turned off and back on.
+    choose('report-builder-panel-cover-image-choose')
+    expect(await screen.findByRole('alert')).toHaveTextContent('That image couldn’t be read.')
+    fireEvent.mouseDown(container.querySelector('.react-autoql-report-builder-canvas'))
+    fireEvent.click(within(panel()).getByRole('switch', { name: 'Cover page' }))
+    fireEvent.click(within(panel()).getByRole('switch', { name: 'Cover page' }))
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 })
 

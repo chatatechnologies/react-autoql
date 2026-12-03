@@ -336,17 +336,25 @@ $warn-rule: #f0dcb0;
 
   // ---------------------------------------------------------------- images (RW-391)
 
-  // An Image block's picture: as wide as the block, in its own shape, and no taller than the page leaves it room for
-  // (--react-autoql-report-builder-image-max, which the paper sets), where it keeps its shape, centred.
+  // An Image block's picture, as wide as the block in its own shape, and its caption under it. Together they're no
+  // taller than the page leaves them (--react-autoql-report-builder-image-max, which the paper sets): the picture gives
+  // up its height for the caption, keeping its shape, centred, so however long the caption, the block fits on a page.
   .#{$rb}-image {
-    display: block;
+    display: flex;
+    flex-direction: column;
+    max-height: var(--react-autoql-report-builder-image-max, 8in);
     margin: 0;
     padding: 0;
+
+    > * {
+      flex: none;
+    }
   }
 
-  .#{$rb}-image-frame {
+  .#{$rb}-image .#{$rb}-image-frame {
+    flex: 0 1 auto;
+    min-height: 0;
     width: 100%;
-    max-height: var(--react-autoql-report-builder-image-max, 7.5in);
     overflow: hidden;
   }
 

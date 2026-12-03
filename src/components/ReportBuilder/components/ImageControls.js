@@ -41,7 +41,7 @@ export const ChooseImageButton = ({ label = I.choose, ariaLabel, variant, testId
           // So choosing the same file again still reads it.
           e.target.value = ''
           if (file) {
-            onFile(file)
+            onFile?.(file)
           }
         }}
       />

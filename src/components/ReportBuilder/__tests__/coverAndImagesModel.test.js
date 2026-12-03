@@ -13,7 +13,7 @@ import { ReportsApiError } from '../run/reportsApi'
 import { createBlock, createEmptyReport, normalizeBlock, normalizeReport } from '../model/reportSchema'
 import { estimateMeasurements, isPrintable } from '../layout/paginate'
 import { coverContentHeightIn, getPageGeometry, imageMaxStyle } from '../layout/pageGeometry'
-import { carriesFiles, dataUrlBytes, imageFileOf, readImageFile, svgSize } from '../run/imageFile'
+import { carriesFiles, dataUrlBytes, imageFileOf, imageFileProblem, readImageFile, svgSize } from '../run/imageFile'
 import { templateDocumentOf } from '../workspace/TemplateEditor'
 
 // A report's cover and its images (RW-391): what's kept of them, how they're laid out, and how a file becomes an image
@@ -120,23 +120,28 @@ describe('an Image block', () => {
     })
   })
 
-  it('prints only with an image, in its own shape, no taller than the page leaves room for its caption', () => {
+  it('prints only with an image, picture and caption no taller together than the page leaves them', () => {
+    const longCaption = Array.from({ length: 6 }, (_, i) => `Line ${i + 1} of a long caption`).join('\n')
     const blocks = [
       { id: 'a', type: 'image', width: 'full', image: IMAGE, caption: '' },
       { id: 'b', type: 'image', width: 'half', image: IMAGE, caption: 'Allocation' },
       { id: 'c', type: 'image', width: 'full', image: { ...IMAGE, width: 900, height: 3000 }, caption: '' },
       { id: 'd', type: 'image', width: 'full', image: null, caption: 'Nothing yet' },
+      { id: 'e', type: 'image', width: 'full', image: { ...IMAGE, width: 900, height: 3000 }, caption: longCaption },
     ]
-    expect(blocks.map(isPrintable)).toStrictEqual([true, true, true, false])
+    expect(blocks.map(isPrintable)).toStrictEqual([true, true, true, false, true])
     const { blocks: heights } = estimateMeasurements({ blocks, views: {}, contentWidthPx: 600, contentHeightPx: 800 })
     expect(heights.a).toBe(338 + 12)
-    expect(heights.b).toBe(169 + 24 + 12)
-    expect(heights.c).toBe(Math.ceil(800 - 0.6 * 96) + 12)
+    // Half as wide; a one-line caption.
+    expect(heights.b).toBe(Math.ceil(168.75 + 15 + 6) + 12)
+    // A tall picture, with or without a long caption, takes what the page leaves an Image block, and no more.
+    expect(heights.c).toBe(800 - 24 + 12)
+    expect(heights.e).toBe(800 - 24 + 12)
   })
 
-  it('is no taller on paper than the page less a caption’s room, and the cover takes the page’s room', () => {
+  it('is no taller on paper than the page leaves an Image block, and the cover takes the page’s room', () => {
     const geometry = getPageGeometry({ orientation: 'portrait', margins: 'normal', header: true, footer: true })
-    expect(imageMaxStyle(geometry)).toStrictEqual({ '--react-autoql-report-builder-image-max': '8in' })
+    expect(imageMaxStyle(geometry)).toStrictEqual({ '--react-autoql-report-builder-image-max': '8.35in' })
     // The cover has no running header or footer, though approval (RW-372) keeps the footer's room.
     expect(coverContentHeightIn(geometry)).toBeCloseTo(9.5)
     const approval = getPageGeometry({ header: true, footer: true }, { approval: true })
@@ -175,6 +180,19 @@ describe('reading an image file (run/imageFile)', () => {
     await expect(readImageFile(new File(['not svg'], 'a.svg', { type: 'image/svg+xml' }))).rejects.toMatchObject({
       reason: 'unreadable',
     })
+  })
+
+  it('says why a file can’t be an image before it’s opened', () => {
+    const fileOf = (type, size) => {
+      const file = new File(['x'], 'picture', { type })
+      Object.defineProperty(file, 'size', { value: size })
+      return file
+    }
+    expect(imageFileProblem(fileOf('image/tiff', 10))).toBe('type')
+    expect(imageFileProblem(fileOf('image/heic', 10))).toBe('type')
+    expect(imageFileProblem(fileOf('image/png', 0))).toBe('unreadable')
+    expect(imageFileProblem(fileOf('image/png', 26 * 1024 * 1024))).toBe('too-large')
+    expect(imageFileProblem(fileOf('image/gif', 10))).toBeNull()
   })
 
   it('keeps an SVG as it is, at its own shape', async () => {
@@ -258,11 +276,19 @@ describe('reading an image file (run/imageFile)', () => {
       return file
     }
 
-    it('keeps a small enough PNG, JPEG or WebP as it was chosen', async () => {
+    it('draws even a small picture again, so nothing but its pixels is kept, and keeps a chart’s PNG a PNG', async () => {
       natural = { width: 800, height: 600 }
+      seeThrough = false
+      bytesOf = () => 100 * 1024
       const image = await readImageFile(fileOf('image/png', 10 * 1024))
       expect(image).toMatchObject({ width: 800, height: 600 })
       expect(image.url).toMatch(/^data:image\/png;base64,/)
+      expect(drawn).toStrictEqual([[800, 600]])
+    })
+
+    it('turns away a picture that would unpack to too many pixels, before drawing it', async () => {
+      natural = { width: 10000, height: 6000 }
+      await expect(readImageFile(fileOf('image/png', 2 * 1024 * 1024))).rejects.toMatchObject({ reason: 'too-large' })
       expect(drawn).toStrictEqual([])
     })
 
@@ -288,10 +314,10 @@ describe('reading an image file (run/imageFile)', () => {
       ])
     })
 
-    it('keeps a GIF with nothing see-through as a JPEG, at a lower quality before it’s drawn smaller', async () => {
+    it('keeps a GIF with nothing see-through, too big as a PNG, as a JPEG at a lower quality before drawing it smaller', async () => {
       natural = { width: 1000, height: 1000 }
       seeThrough = false
-      bytesOf = (width, height, type, quality) => (quality > 0.8 ? 2 : 1) * 1024 * 1024
+      bytesOf = (width, height, type, quality) => (type === 'image/png' ? 3 : quality > 0.8 ? 2 : 1) * 1024 * 1024
       const image = await readImageFile(fileOf('image/gif', 500 * 1024))
       expect(image).toMatchObject({ width: 1000, height: 1000 })
       expect(image.url).toMatch(/^data:image\/jpeg;base64,/)
