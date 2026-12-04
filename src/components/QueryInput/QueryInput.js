@@ -779,7 +779,8 @@ class QueryInput extends React.Component {
       if (!this.props.authentication?.token && !!this.props.authentication?.dprKey) {
         this.submitDprQuery(query, id)
       } else if (skipQueryValidation) {
-        Promise.resolve(this.props.waitBeforeQuery?.())
+        Promise.resolve()
+          .then(() => this.props.waitBeforeQuery?.())
           .then(() => runQueryOnly(requestData))
           .then((response) => this.onResponse(response, query, id))
           .catch((error) => {
@@ -789,7 +790,8 @@ class QueryInput extends React.Component {
             this.onResponse(finalError, query, id)
           })
       } else {
-        Promise.resolve(this.props.waitBeforeQuery?.())
+        Promise.resolve()
+          .then(() => this.props.waitBeforeQuery?.())
           .then(() => runQuery(requestData))
           .then((response) => this.onResponse(response, query, id))
           .catch((error) => {

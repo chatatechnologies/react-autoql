@@ -830,8 +830,7 @@ describe('deleting a message removes its query from the session context', () => 
     expect(onReady).toHaveBeenCalled()
   })
 
-  test('retries a failed removal, then fails silently and lets the next question go', async () => {
-    jest.useFakeTimers()
+  test('a failed removal is not retried, fails silently and lets the next question go', async () => {
     jest.spyOn(console, 'warn').mockImplementation(() => {})
     removeQueryFromSessionContext.mockRejectedValue({ message: 'error' })
     const wrapper = setupTab()
@@ -839,12 +838,27 @@ describe('deleting a message removes its query from the session context', () => 
     wrapper.instance().deleteMessage('res-1')
     const onReady = jest.fn()
     wrapper.find(QueryInput).prop('waitBeforeQuery')().then(onReady)
+    await flushPromises()
 
-    await jest.runAllTimersAsync()
-
-    expect(removeQueryFromSessionContext).toHaveBeenCalledTimes(3)
+    expect(removeQueryFromSessionContext).toHaveBeenCalledTimes(1)
     expect(onReady).toHaveBeenCalled()
     expect(wrapper.state('messages').map((m) => m.id)).toEqual(['res-2'])
     console.warn.mockRestore()
+  })
+
+  test('a removal that hangs holds the next question for 3 s at most', async () => {
+    jest.useFakeTimers()
+    removeQueryFromSessionContext.mockReturnValue(new Promise(() => {}))
+    const wrapper = setupTab()
+
+    wrapper.instance().deleteMessage('res-1')
+    const onReady = jest.fn()
+    wrapper.find(QueryInput).prop('waitBeforeQuery')().then(onReady)
+
+    await jest.advanceTimersByTimeAsync(2900)
+    expect(onReady).not.toHaveBeenCalled()
+
+    await jest.advanceTimersByTimeAsync(100)
+    expect(onReady).toHaveBeenCalled()
   })
 })
