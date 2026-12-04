@@ -101,6 +101,9 @@ class QueryInput extends React.Component {
     dataFormatting: dataFormattingType,
     enableVoiceRecord: PropTypes.bool,
     isDisabled: PropTypes.bool,
+    // Returns a promise the query is held behind, e.g. until a deleted message is
+    // out of the session context, so the query's history is built without it.
+    waitBeforeQuery: PropTypes.func,
     onSubmit: PropTypes.func,
     onResponseCallback: PropTypes.func,
     addResponseMessage: PropTypes.func,
@@ -776,7 +779,9 @@ class QueryInput extends React.Component {
       if (!this.props.authentication?.token && !!this.props.authentication?.dprKey) {
         this.submitDprQuery(query, id)
       } else if (skipQueryValidation) {
-        runQueryOnly(requestData)
+        Promise.resolve()
+          .then(() => this.props.waitBeforeQuery?.())
+          .then(() => runQueryOnly(requestData))
           .then((response) => this.onResponse(response, query, id))
           .catch((error) => {
             const finalError = error || {
@@ -785,7 +790,9 @@ class QueryInput extends React.Component {
             this.onResponse(finalError, query, id)
           })
       } else {
-        runQuery(requestData)
+        Promise.resolve()
+          .then(() => this.props.waitBeforeQuery?.())
+          .then(() => runQuery(requestData))
           .then((response) => this.onResponse(response, query, id))
           .catch((error) => {
             // If there is no error it did not make it past options
