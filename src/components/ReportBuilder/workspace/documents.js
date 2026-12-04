@@ -210,6 +210,15 @@ export const describeReportError = (error, action) => {
     reason = E.tooLarge
   } else if (code === 'INVALID_REPORT' && details.reason === 'title_too_long') {
     reason = E.titleTooLong(REPORT_TITLE_MAX)
+  } else if (code === 'INVALID_REPORT' && details.reason === 'image_invalid') {
+    // An image AutoQL's report service won't keep (RW-392): not a picture's data: URL, too large, or with no size.
+    // Images made here pass; one can come in from elsewhere. Someone starting a report from a template can't replace
+    // one of its images, so they're told to ask an admin.
+    if (action === 'startFromTemplate') {
+      reason = E.templateImageUnusable
+    } else {
+      reason = TEMPLATE_ACTIONS.includes(action) ? E.templateImageInvalid : E.imageInvalid
+    }
   } else if (code === 'REPORT_ID_CONFLICT') {
     reason = E.otherDataSource
   } else if (code === 'REPORT_FOLDER_NOT_FOUND') {

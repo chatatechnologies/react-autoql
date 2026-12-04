@@ -156,6 +156,12 @@ describe('TemplateEditor', () => {
     expect(mockBuilder.props.getAuthenticationForProject).toBe(getAuthenticationForProject)
   })
 
+  it('tells its builder it’s a template, so its cover’s lines are each report’s own (RW-400)', async () => {
+    await open()
+    await waitFor(() => expect(mockBuilder.props).not.toBeNull())
+    expect(mockBuilder.props.isTemplate).toBe(true)
+  })
+
   it('opens the template in the builder, its questions asked on the admin’s data, read-only until they’re answered', async () => {
     const answers = []
     captureQuestion.mockImplementation(

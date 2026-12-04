@@ -71,20 +71,22 @@ const positive = (value) => {
   return Number.isFinite(n) && n > 0 ? n : 0
 }
 
-// An SVG's shape, from its own markup: its viewBox, else its width and height in plain numbers (or px).
+// An SVG's shape, from its own markup: its viewBox, else its width and height in plain numbers (or px). In whole
+// pixels, and never under 1 on a side: AutoQL's report service keeps no image with a side of 0 (RW-400).
 export const svgSize = (markup) => {
   const tag = (String(markup || '').match(/<svg\b[^>]*>/i) || [])[0] || ''
   const attribute = (name) => (tag.match(new RegExp(`\\s${name}\\s*=\\s*["']([^"']*)["']`, 'i')) || [])[1]
+  const whole = (width, height) => ({ width: Math.max(1, Math.round(width)), height: Math.max(1, Math.round(height)) })
   const box = (attribute('viewBox') || '')
     .trim()
     .split(/[\s,]+/)
     .map(Number)
   if (box.length === 4 && box[2] > 0 && box[3] > 0) {
-    return { width: Math.round(box[2]), height: Math.round(box[3]) }
+    return whole(box[2], box[3])
   }
   const width = /^[\d.]+(px)?$/i.test(attribute('width') || '') ? positive(attribute('width')) : 0
   const height = /^[\d.]+(px)?$/i.test(attribute('height') || '') ? positive(attribute('height')) : 0
-  return width && height ? { width: Math.round(width), height: Math.round(height) } : null
+  return width && height ? whole(width, height) : null
 }
 
 const readSvg = async (file, original, maxBytes) => {

@@ -192,6 +192,8 @@ export const STRINGS = {
     preparedBy: 'Prepared by',
     preparedForPlaceholder: 'Who it’s for',
     preparedByPlaceholder: 'Who prepared it',
+    // A template's line, which isn't typed in (RW-400).
+    templateLine: 'Each report started from this template fills this in',
     disclosureLabel: 'Disclosure',
     disclosurePlaceholder: 'Add a disclosure, such as a safe-harbour statement',
     imageLabel: 'Cover image',
@@ -350,8 +352,12 @@ export const STRINGS = {
     preparedForNone: 'Type who it’s for on the cover.',
     preparedByDefault: (name) => `Shows your name, ${name}, until you type over it on the cover.`,
     preparedByNone: 'Type who prepared it on the cover.',
+    // A template's lines, which each report started from it fills in (RW-400).
+    preparedForTemplate: 'Each report started from this template shows what it’s for.',
+    preparedByTemplate: 'Each report started from this template shows the name of whoever prepares it.',
     useDefault: (value) => `Use “${value}”`,
     coverNote: 'Click the title, the text under it, the lines and the disclosure on the cover to edit them.',
+    coverNoteTemplate: 'Click the title, the text under it and the disclosure on the cover to edit them.',
     imageNote:
       'Choose another image, drop one on the block, or paste one while it’s selected. A large one is made smaller to keep in the report.',
     captionNote: 'Click under the image on the page to write its caption.',

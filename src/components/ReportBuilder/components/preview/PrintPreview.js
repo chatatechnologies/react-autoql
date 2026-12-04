@@ -136,7 +136,7 @@ export const measureContentPages = async ({
 //
 // With `coverDetails` (the builder's enableCoverAndImages, RW-391), the cover is the one with a hero image and lines
 // (components/Cover.js), as it is for any report that has a cover of its own; `userName` is who it says prepared the
-// report until that's typed over.
+// report until that's typed over. A template's (`isTemplate`, RW-400) says what goes in those lines instead.
 export class PrintPreview extends React.Component {
   static defaultProps = {
     onLayout: () => {},
@@ -146,6 +146,7 @@ export class PrintPreview extends React.Component {
     approval: null,
     coverDetails: false,
     userName: undefined,
+    isTemplate: false,
   }
 
   measurerRef = React.createRef()
@@ -378,6 +379,7 @@ export class PrintPreview extends React.Component {
               details={this.props.coverDetails || !!report.cover}
               cover={report.cover}
               defaults={coverDefaults(report, this.props.userName)}
+              template={!!this.props.isTemplate}
             />
           ),
         }),

@@ -228,6 +228,11 @@ export class ReportBuilderWithoutTheme extends React.Component {
     enableCoverAndImages: PropTypes.bool,
     // With enableCoverAndImages: the signed-in user's name, who a cover says prepared the report until it's typed over.
     userName: PropTypes.string,
+    // The report is a template, edited in Manage templates (RW-400). Each report started from it says on its cover what
+    // it's for and who prepared it, so the template's cover, in the editor and its preview, says what goes in those
+    // lines rather than a household or a name, and they aren't typed in. AutoQL's report service keeps a line taken
+    // off, and leaves out one typed over (RW-392).
+    isTemplate: PropTypes.bool,
     className: PropTypes.string,
   }
 
@@ -263,6 +268,7 @@ export class ReportBuilderWithoutTheme extends React.Component {
     reportId: undefined,
     enableCoverAndImages: false,
     userName: undefined,
+    isTemplate: false,
     className: undefined,
   }
 
@@ -1634,6 +1640,7 @@ export class ReportBuilderWithoutTheme extends React.Component {
                 dataAsOf={runAt ? formatPrintedDate(runAt, { time: true }) : ''}
                 hasData={canRun && hasDataBlocks(report)}
                 defaults={defaults}
+                template={!!this.props.isTemplate}
                 edit={{
                   onTitleChange: this.onTitleChange,
                   onPartChange: this.onCoverPart,
@@ -1725,6 +1732,7 @@ export class ReportBuilderWithoutTheme extends React.Component {
               imageWork={selected ? imageWork[selected.id] : undefined}
               coverSelected={coverSelected}
               coverDefaults={defaults}
+              isTemplate={!!this.props.isTemplate}
               coverImageWork={imageWork[COVER_ID]}
               onCoverImageFile={this.onCoverImageFile}
               onCoverPart={this.onCoverPart}
@@ -1892,6 +1900,7 @@ export class ReportBuilderWithoutTheme extends React.Component {
                   approval={approval}
                   coverDetails={!!this.props.enableCoverAndImages}
                   userName={this.props.userName}
+                  isTemplate={!!this.props.isTemplate}
                 />
               ) : (
                 this.renderEditor({ report, views, geometry, branding })
