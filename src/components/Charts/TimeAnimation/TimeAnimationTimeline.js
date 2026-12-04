@@ -19,6 +19,10 @@ const SWATCH_SIZE = 8
 const SWATCH_GAP = 5
 const LEGEND_GAP = 10
 const SPARK_TOP_PADDING = 6
+// Room between the axis title and the first and last periods' labels, and the least room those labels need
+// for the title to fit between them
+const AXIS_TITLE_GAP = 12
+const AXIS_END_MIN_WIDTH = 40
 // Smallest sparkline that's still readable
 const SPARK_MIN_HEIGHT = 40
 
@@ -35,6 +39,47 @@ const getHeaderHeight = (seriesCount) => TITLE_HEIGHT + LEGEND_ROW_HEIGHT * Math
 // The least height that fits the legend and a readable sparkline, for charts sizing the timeline
 export const getTimelineMinHeight = (seriesCount) => getHeaderHeight(seriesCount) + SPARK_MIN_HEIGHT + AXIS_HEIGHT
 
+// The timeline sits beside the chart when there's room, otherwise under it
+const TIMELINE_BESIDE_MIN_WIDTH = 480
+const TIMELINE_MIN_WIDTH = 150
+// Width the timeline gets beside the chart when there's no spare room to give it
+const TIMELINE_MAX_WIDTH = 300
+const TIMELINE_WIDTH_RATIO = 0.3
+const TIMELINE_BELOW_HEIGHT = 80
+// Beside the chart, the timeline is at least this tall, with this much more line chart than the least it needs
+const TIMELINE_BESIDE_MIN_HEIGHT = 100
+const TIMELINE_SPARK_ROOM = 30
+export const TIMELINE_GAP = 16
+
+// Where the timeline goes in a chart's area, and how much of the area is left for the chart. The chart is
+// the focus: beside it, the timeline gets a modest share of the width, and only as much height as its lines
+// need; under it, the timeline is tall enough for a legend row per series. `alwaysBelow` keeps it under the
+// chart whatever the width (eg. the network graph, which spreads out in every direction).
+export const getTimelineLayout = ({ isActive, areaWidth, areaHeight, seriesCount, alwaysBelow = false }) => {
+  if (!isActive) {
+    return { placement: null, width: 0, height: 0, plotWidth: areaWidth, plotHeight: areaHeight }
+  }
+  const minHeight = getTimelineMinHeight(seriesCount)
+  if (!alwaysBelow && areaWidth >= TIMELINE_BESIDE_MIN_WIDTH) {
+    const width = Math.min(TIMELINE_MAX_WIDTH, Math.max(TIMELINE_MIN_WIDTH, areaWidth * TIMELINE_WIDTH_RATIO))
+    return {
+      placement: 'beside',
+      width,
+      height: Math.min(areaHeight, Math.max(TIMELINE_BESIDE_MIN_HEIGHT, minHeight + TIMELINE_SPARK_ROOM)),
+      plotWidth: Math.max(0, areaWidth - width - TIMELINE_GAP),
+      plotHeight: areaHeight,
+    }
+  }
+  const height = Math.max(TIMELINE_BELOW_HEIGHT, minHeight)
+  return {
+    placement: 'below',
+    width: areaWidth,
+    height,
+    plotWidth: areaWidth,
+    plotHeight: Math.max(0, areaHeight - height - TIMELINE_GAP),
+  }
+}
+
 const getYScale = (values, top, bottom) => {
   const finite = values.filter(Number.isFinite)
   const min = Math.min(0, ...finite)
@@ -45,8 +90,10 @@ const getYScale = (values, top, bottom) => {
 }
 
 // The period being shown, a legend with each series' color, name and value in that period, and one line
-// chart of every series over all periods, with a marker on the current one. Click or drag along the chart
-// to jump to a period. Series can be in different units, so each line has its own vertical scale: the
+// chart of every series over all periods, with a marker on the current one. Each period has an equal slice of
+// the width, its point in the middle. While playing, the marker runs across each period's slice at a constant
+// speed, so it runs from the start to the end without stopping and goes straight back to the start when
+// playback loops. Click or drag along the chart to jump to a period. Series can be in different units, so each line has its own vertical scale: the
 // lines show how each one rises and falls over time, and the legend gives their actual values.
 // Chart-agnostic: it only needs the frames, a value per frame for each series, and a box to draw in.
 const TimeAnimationTimeline = ({
@@ -63,24 +110,31 @@ const TimeAnimationTimeline = ({
   borderColor,
   tweenDuration,
   ease,
+  periodDuration,
   onSeek,
   onClose,
+  axisLabel,
 }) => {
   const isDragging = useRef(false)
   const markerRef = useRef(null)
   const dotRefs = useRef([])
-  // Where the marker is drawn right now, mid-tween included
-  const drawnPositionRef = useRef(null)
+  // Where the marker is drawn right now, mid-glide included, as a period index (eg. 2.3), and the period it
+  // was last drawn for
+  const markerPositionRef = useRef(null)
+  const markerFrameIndexRef = useRef(null)
+  // The glide across the current period while playing: when it ends, and how long a period lasts
+  const glideRef = useRef(null)
 
   const sparkX = PADDING
   const sparkWidth = Math.max(0, width - 2 * PADDING)
   const sparkTop = getHeaderHeight(series.length) + SPARK_TOP_PADDING
   const sparkBottom = Math.max(sparkTop, height - AXIS_HEIGHT)
 
+  // Each period's slice runs from half a period before its point to half a period after
   const xScale = useMemo(
     () =>
       scaleLinear()
-        .domain([0, Math.max(1, frames.length - 1)])
+        .domain([-0.5, Math.max(0, frames.length - 1) + 0.5])
         .range([sparkX, sparkX + sparkWidth]),
     [frames.length, sparkX, sparkWidth],
   )
@@ -90,8 +144,15 @@ const TimeAnimationTimeline = ({
       series.map(({ values }) => {
         const yScale = getYScale(values, sparkTop, sparkBottom)
         const getY = (value) => yScale(Number.isFinite(value) ? value : 0)
+        // Where the line is part way between two periods (before the first and after the last, level)
+        const getYAt = (position) => {
+          const clamped = Math.max(0, Math.min(values.length - 1, position))
+          const before = Math.floor(clamped)
+          const after = Math.min(values.length - 1, before + 1)
+          return getY(values[before]) + (getY(values[after]) - getY(values[before])) * (clamped - before)
+        }
         return {
-          getY,
+          getYAt,
           linePath: d3Line()
             .x((_, frame) => xScale(frame))
             .y(getY)(values),
@@ -100,44 +161,71 @@ const TimeAnimationTimeline = ({
     [series, xScale, sparkTop, sparkBottom],
   )
 
+  // Where the marker is first drawn; from then on it's moved by the effect below, before anything is painted
   const markerX = xScale(frameIndex)
-  const markerYs = lines.map((line, i) => line.getY(series[i].values[frameIndex]))
-  const markerYsKey = markerYs.join(',')
+  const markerYs = lines.map((line) => line.getYAt(frameIndex))
 
-  // Glide the marker to the new period in step with the chart's own tween. Moving in a straight line
-  // at a constant speed during playback keeps each dot on its sparkline between two periods.
   useLayoutEffect(() => {
-    const to = { x: markerX, ys: markerYs }
-    // A series added or removed since the last frame has nowhere to come from, so don't tween
-    const from = drawnPositionRef.current?.ys.length === to.ys.length ? drawnPositionRef.current : null
-    const setPosition = (position) => {
-      drawnPositionRef.current = position
-      markerRef.current?.setAttribute('transform', `translate(${position.x}, 0)`)
-      position.ys.forEach((dotY, i) => {
-        dotRefs.current[i]?.setAttribute('cx', position.x)
-        dotRefs.current[i]?.setAttribute('cy', dotY)
-      })
-    }
-
-    if (!from || !tweenDuration || !markerRef.current) {
-      setPosition(to)
+    const marker = markerRef.current
+    if (!marker) {
       return
     }
-
-    setPosition(from)
-    select(markerRef.current)
-      .interrupt()
-      .transition()
-      .duration(tweenDuration)
-      .ease((t) => t)
-      .tween('position', () => (t) => {
-        const progress = ease(t)
-        setPosition({
-          x: from.x + (to.x - from.x) * progress,
-          ys: from.ys.map((fromY, i) => fromY + (to.ys[i] - fromY) * progress),
-        })
+    const drawAt = (position) => {
+      markerPositionRef.current = position
+      const markerX = xScale(position)
+      marker.setAttribute('transform', `translate(${markerX}, 0)`)
+      lines.forEach((line, i) => {
+        dotRefs.current[i]?.setAttribute('cx', markerX)
+        dotRefs.current[i]?.setAttribute('cy', line.getYAt(position))
       })
-  }, [markerX, markerYsKey])
+    }
+    const glide = (from, to, duration, easing) =>
+      select(marker)
+        .transition()
+        .duration(duration)
+        .ease(easing)
+        .tween('position', () => (t) => drawAt(from + (to - from) * t))
+
+    select(marker).interrupt()
+    const from = markerPositionRef.current
+    const isSamePeriod = markerFrameIndexRef.current === frameIndex
+    markerFrameIndexRef.current = frameIndex
+
+    // Playing: across the period's slice, at a constant speed
+    const glideInProgress = glideRef.current
+    glideRef.current = null
+    if (periodDuration > 0) {
+      const start = frameIndex - 0.5
+      const end = frameIndex + 0.5
+      const now = performance.now()
+      // Drawn again mid-period (eg. the chart re-rendered): on to the end in the time the period has left
+      if (isSamePeriod && glideInProgress?.periodDuration === periodDuration && from !== null) {
+        glideRef.current = glideInProgress
+        drawAt(from)
+        glide(from, end, Math.max(0, glideInProgress.endTime - now), (t) => t)
+        return
+      }
+      // A new period, or playing again after a pause (which starts the period's time again): from where
+      // the marker is, if it's in this period's slice
+      const begin = from !== null && from >= start && from < end ? from : start
+      glideRef.current = { periodDuration, endTime: now + periodDuration }
+      drawAt(begin)
+      glide(begin, end, periodDuration, (t) => t)
+      return
+    }
+    // Paused: held where it is
+    if (isSamePeriod && from !== null) {
+      drawAt(from)
+      return
+    }
+    // Jumped to a period: to its point
+    if (from === null || !tweenDuration) {
+      drawAt(frameIndex)
+      return
+    }
+    drawAt(from)
+    glide(from, frameIndex, tweenDuration, ease)
+  }, [frameIndex, periodDuration, tweenDuration, xScale, lines])
 
   useLayoutEffect(() => {
     const marker = markerRef.current
@@ -150,13 +238,18 @@ const TimeAnimationTimeline = ({
 
   const frame = frames[frameIndex]
   const title = cumulative ? `Through ${frame?.label ?? ''}` : frame?.label ?? ''
-  const halfAxisWidth = sparkWidth / 2
+  // What's being stepped through (eg. "Round") titles the axis, between the first and last periods' labels,
+  // when there's room for it and for them
+  const axisTitleWidth = axisLabel ? axisLabel.length * AXIS_FONT_SIZE * 0.6 : 0
+  const axisEndWidthWithTitle = (sparkWidth - axisTitleWidth - 2 * AXIS_TITLE_GAP) / 2
+  const showAxisTitle = !!axisLabel && axisEndWidthWithTitle >= AXIS_END_MIN_WIDTH
+  const halfAxisWidth = showAxisTitle ? axisEndWidthWithTitle : sparkWidth / 2
 
   const getFrameIndexAt = (event) => {
     const rect = event.currentTarget.getBoundingClientRect()
-    // The hit area spans the sparkline exactly, so its screen width maps straight onto the frames
+    // The hit area spans the sparkline exactly, so its screen width maps straight onto the periods' slices
     const ratio = rect.width ? (event.clientX - rect.left) / rect.width : 0
-    return Math.round(Math.max(0, Math.min(1, ratio)) * (frames.length - 1))
+    return Math.min(frames.length - 1, Math.floor(Math.max(0, Math.min(1, ratio)) * frames.length))
   }
 
   const handlePointerDown = (event) => {
@@ -308,6 +401,20 @@ const TimeAnimationTimeline = ({
       >
         {truncate(frames[frames.length - 1].label, halfAxisWidth)}
       </text>
+      {showAxisTitle && (
+        <text
+          x={sparkX + sparkWidth / 2}
+          y={height - 2}
+          className='time-animation-timeline-axis-title'
+          fontSize={AXIS_FONT_SIZE}
+          fontWeight='bold'
+          textAnchor='middle'
+          fill={secondaryTextColor}
+          style={{ pointerEvents: 'none' }}
+        >
+          {axisLabel}
+        </text>
+      )}
 
       {onClose && (
         <g
@@ -358,6 +465,10 @@ TimeAnimationTimeline.propTypes = {
   ease: PropTypes.func,
   onSeek: PropTypes.func.isRequired,
   onClose: PropTypes.func,
+  // While playing, how long the marker takes to cross the current period; 0 when not playing
+  periodDuration: PropTypes.number,
+  // The name of what's being stepped through, eg. "Round", shown as the axis title
+  axisLabel: PropTypes.string,
 }
 
 TimeAnimationTimeline.defaultProps = {
@@ -368,6 +479,8 @@ TimeAnimationTimeline.defaultProps = {
   tweenDuration: 0,
   ease: (t) => t,
   onClose: undefined,
+  periodDuration: 0,
+  axisLabel: undefined,
 }
 
 export default TimeAnimationTimeline

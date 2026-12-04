@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import PropTypes from 'prop-types'
 
 import { Icon } from '../../Icon'
@@ -18,11 +18,60 @@ const SETTINGS_ICON_SIZE = 14
 
 const formatSpeed = (speed) => `${speed}×`
 
+// Space belongs to whatever is being typed in or pressed (including the settings' own buttons)
+const isOwnedBySpaceTarget = (target) =>
+  !!target?.closest?.('input, textarea, select, button, a[href], [contenteditable=""], [contenteditable="true"]')
+
+// The chart's own svg: a control can sit in an svg nested inside it (eg. the network graph's)
+const getChartSvg = (element) => {
+  let svg = element?.ownerSVGElement
+  while (svg?.ownerSVGElement) {
+    svg = svg.ownerSVGElement
+  }
+  return svg
+}
+
 // Play/pause with its settings attached underneath, as one control. Sits in a chart's column of
 // control buttons; `animation` is the object returned by useTimeAnimation.
 const TimeAnimationControl = ({ animation, columns, x, y, size, chartTooltipID }) => {
   const [showSettings, setShowSettings] = useState(false)
-  const [popoverElement, setPopoverElement] = useState(null)
+  const controlRef = useRef(null)
+
+  const togglePlay = () => {
+    setShowSettings(false)
+    if (animation.isAvailable) {
+      animation.togglePlay()
+    }
+  }
+  const togglePlayRef = useRef(togglePlay)
+  togglePlayRef.current = togglePlay
+  const isAvailableRef = useRef(animation.isAvailable)
+  isAvailableRef.current = animation.isAvailable
+
+  // The space bar plays and pauses the chart under the pointer, or the one with focus, so only one chart
+  // on a dashboard answers it. A key held down toggles once. With nothing to play, space is left to scroll
+  // the page.
+  useEffect(() => {
+    const handleKeyDown = (event) => {
+      if (event.key !== ' ' || event.repeat || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) {
+        return
+      }
+      if (!isAvailableRef.current) {
+        return
+      }
+      const svg = getChartSvg(controlRef.current)
+      if (!svg || isOwnedBySpaceTarget(event.target)) {
+        return
+      }
+      if (!svg.matches(':hover') && !svg.contains(document.activeElement)) {
+        return
+      }
+      event.preventDefault()
+      togglePlayRef.current()
+    }
+    document.addEventListener('keydown', handleKeyDown)
+    return () => document.removeEventListener('keydown', handleKeyDown)
+  }, [])
 
   if (!animation.columnOptionIndices.length) {
     return null
@@ -41,7 +90,8 @@ const TimeAnimationControl = ({ animation, columns, x, y, size, chartTooltipID }
     : `Play over time by ${getColumnLabel(settings.columnIndex)}`
 
   const handleClickOutside = (e) => {
-    // Keep the settings open while a nested Select menu is in use
+    // Keep the settings open while a nested Select menu is in use. The menus open at the page level, not inside
+    // the settings, so a long one isn't cut off at the edge of the settings.
     if (e?.target?.closest?.('.react-autoql-select-popover-container')) {
       return
     }
@@ -77,8 +127,6 @@ const TimeAnimationControl = ({ animation, columns, x, y, size, chartTooltipID }
         outlined
         fullWidth
         value={settings.grouping}
-        popoverParentElement={popoverElement}
-        popoverBoundaryElement={popoverElement}
         options={groupingOptions.map((grouping) => ({ value: grouping, label: getGroupingLabel(grouping) }))}
         onChange={(grouping) => animation.updateSettings({ grouping })}
       />
@@ -86,7 +134,7 @@ const TimeAnimationControl = ({ animation, columns, x, y, size, chartTooltipID }
   }
 
   const renderSettings = () => (
-    <div className='sankey-column-dropdown-popover-content time-animation-settings' ref={setPopoverElement}>
+    <div className='sankey-column-dropdown-popover-content time-animation-settings'>
       <div className='sankey-column-dropdown-title'>Play over time</div>
       <div className='time-animation-settings-body'>
         <div className='time-animation-setting'>
@@ -98,8 +146,6 @@ const TimeAnimationControl = ({ animation, columns, x, y, size, chartTooltipID }
               fullWidth
               placeholder='Pick a column'
               value={settings.columnIndex}
-              popoverParentElement={popoverElement}
-              popoverBoundaryElement={popoverElement}
               options={columnOptionIndices.map((index) => ({ value: index, label: getColumnLabel(index) }))}
               onChange={(columnIndex) => animation.updateSettings({ columnIndex: Number(columnIndex) })}
             />
@@ -144,6 +190,7 @@ const TimeAnimationControl = ({ animation, columns, x, y, size, chartTooltipID }
 
   return (
     <g
+      ref={controlRef}
       className={`time-animation-control${disabled ? ' sankey-button-disabled' : ''}`}
       transform={`translate(${x}, ${y})`}
     >
@@ -164,12 +211,20 @@ const TimeAnimationControl = ({ animation, columns, x, y, size, chartTooltipID }
         opacity={0}
         data-tooltip-id={chartTooltipID}
         data-tooltip-content={playTooltip}
+        role='button'
+        aria-label={playTooltip}
+        aria-disabled={disabled}
+        tabIndex={0}
         style={{ cursor: disabled ? 'default' : 'pointer' }}
         onClick={(e) => {
           e.stopPropagation()
-          setShowSettings(false)
-          if (!disabled) {
-            animation.togglePlay()
+          togglePlay()
+        }}
+        // Space is handled with the rest of the chart's keys above
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault()
+            togglePlay()
           }
         }}
       />
@@ -216,6 +271,7 @@ const TimeAnimationControl = ({ animation, columns, x, y, size, chartTooltipID }
       />
       <Popover
         isOpen={showSettings}
+        containerClassName='react-autoql-chart-popover'
         onClickOutside={handleClickOutside}
         content={renderSettings()}
         positions={['left', 'bottom', 'top']}

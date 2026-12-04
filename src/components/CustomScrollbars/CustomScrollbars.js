@@ -139,6 +139,11 @@ export default class CustomScrollbars extends React.Component {
         // perfect-scrollbar still scrolls that axis on wheel and trackpad gestures unless told not to
         options={{
           minScrollbarLength: 15,
+          // perfect-scrollbar rounds the box's size down but the content's to the nearest pixel, so content
+          // that exactly fits a box with a fractional size (eg. a dropdown's menu) reads as a pixel too big and
+          // gets a scrollbar it can't scroll
+          scrollXMarginOffset: 1,
+          scrollYMarginOffset: 1,
           suppressScrollX: !!this.props.suppressScrollX,
           suppressScrollY: !!this.props.suppressScrollY,
           ...this.props.options,

@@ -1,0 +1,41 @@
+// One look for every popover a chart opens: its toolbar menus and settings, and the network graph's transfers
+// panel. The popover's own content draws the only outline. The library Popover (Popover.scss) gives every arrowless
+// popover a border, radius, shadow and background of its own; around a chart popover it draws none of them, or there
+// would be two outlines (thick-looking, with corners of two radii).
+
+// The outline, on the popover's content. Theme colours, so it follows the theme.
+@mixin chart-popover-outline {
+  background-color: var(--react-autoql-background-color-secondary);
+  border: 1px solid var(--react-autoql-border-color);
+  border-radius: 6px;
+  box-shadow: 0px 2px 8px var(--react-autoql-box-shadow-color);
+}
+
+// The library Popover around it: nothing of its own, and not clipped, so the content's shadow shows
+@mixin chart-popover-container {
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  background-color: transparent;
+  overflow: visible !important;
+
+  .popover-container-content {
+    background-color: transparent;
+  }
+}
+
+// For a Popover given containerClassName='react-autoql-chart-popover'. On a phone the library's full-width sheet
+// (react-autoql-popover-mobile) stays as it is, and the content inside it draws no outline of its own.
+@mixin chart-popover {
+  .react-tiny-popover-container.react-autoql-chart-popover:not(.popover-with-arrow-container):not(.react-autoql-popover-mobile) {
+    @include chart-popover-container;
+  }
+
+  .react-tiny-popover-container.react-autoql-chart-popover.react-autoql-popover-mobile
+    > .popover-container-content
+    > * {
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+  }
+}

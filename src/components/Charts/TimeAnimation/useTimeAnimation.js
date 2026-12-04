@@ -7,8 +7,11 @@ import {
   buildTimeFrames,
   getAvailableGroupings,
   getDefaultGrouping,
+  getDefaultTimeAnimationColumnIndex,
   getFrameDrilldown,
+  getFramePeriod,
   getTimeAnimationColumnOptions,
+  prefersReducedMotion,
   easeLinear,
   easeCubicInOut,
 } from './timeAnimationHelpers'
@@ -21,7 +24,7 @@ const SEEK_TWEEN_DURATION = 300
 // `timeAnimation` key in chart controls so every chart type saves them the same way; the play state
 // does not persist, so a saved chart opens showing all of its data (or the latest period, see below).
 // - includeNumberColumns: number columns can be stepped through, not just dates. A date column is still
-//   the default; with none, the first number column is.
+//   the default; with none, nothing is stepped through until a number column is picked.
 // - startOnLatestFrame: opens on the latest period (paused) instead of on all of the data.
 export const useTimeAnimation = ({
   data,
@@ -40,9 +43,7 @@ export const useTimeAnimation = ({
     () => getTimeAnimationColumnOptions(columns, excludedColumnIndices, includeNumberColumns),
     [columns, excludedColumnIndices.join(','), includeNumberColumns],
   )
-  // Options are dates first, so a date column is the default when there is one; otherwise the first
-  // option, so the chart has something to step through without the user having to pick
-  const defaultColumnIndex = columnOptionIndices[0]
+  const defaultColumnIndex = getDefaultTimeAnimationColumnIndex(columns, columnOptionIndices)
 
   // Only a picked (or saved) column is kept; the default is worked out each time, so it follows the options
   const [columnIndex, setColumnIndex] = useState(saved.columnIndex)
@@ -56,6 +57,12 @@ export const useTimeAnimation = ({
   const [isPlaying, setIsPlaying] = useState(false)
   // null means the last frame
   const [frameIndex, setFrameIndex] = useState(startOnLatestFrame ? null : 0)
+  // Set when playback loops back to the first period, which it jumps to rather than tweening back across
+  const [isLoopRestart, setIsLoopRestart] = useState(false)
+  const moveToFrame = (index, isRestart = false) => {
+    setIsLoopRestart(isRestart)
+    setFrameIndex(index)
+  }
 
   // Auto-corrections stay local (not persisted) so dashboards don't loop
   const validColumnIndex = columnOptionIndices.includes(columnIndex) ? columnIndex : defaultColumnIndex
@@ -83,9 +90,11 @@ export const useTimeAnimation = ({
   const lastFrameIndex = Math.max(0, frames.length - 1)
   const currentFrameIndex = Math.min(frameIndex ?? lastFrameIndex, lastFrameIndex)
   const frameInterval = TIME_ANIMATION_BASE_INTERVAL / speed
+  const reducedMotion = prefersReducedMotion()
   // While playing, each tween lasts the whole frame at a constant speed, so one period flows into the
   // next with no pause or slow-down between them. A jump to a picked frame eases in and out quickly.
-  const tweenDuration = isPlaying ? frameInterval : SEEK_TWEEN_DURATION
+  // With reduced motion, charts jump straight to each period, as they do when playback loops back to the start.
+  const tweenDuration = reducedMotion || isLoopRestart ? 0 : isPlaying ? frameInterval : SEEK_TWEEN_DURATION
   const ease = isPlaying ? easeLinear : easeCubicInOut
 
   useEffect(() => {
@@ -100,9 +109,10 @@ export const useTimeAnimation = ({
     }
     const timeout = setTimeout(() => {
       if (currentFrameIndex < lastFrameIndex) {
-        setFrameIndex(currentFrameIndex + 1)
+        moveToFrame(currentFrameIndex + 1)
       } else if (loop) {
-        setFrameIndex(0)
+        // Back to the start in one step, not tweened back across every period
+        moveToFrame(0, true)
       } else {
         setIsPlaying(false)
       }
@@ -130,7 +140,7 @@ export const useTimeAnimation = ({
     }
     // Starting fresh, or from the end of a finished run, goes back to the first period
     if (!isActive || currentFrameIndex >= lastFrameIndex) {
-      setFrameIndex(0)
+      moveToFrame(0)
     }
     setIsActive(true)
     setIsPlaying(true)
@@ -147,23 +157,21 @@ export const useTimeAnimation = ({
     }
     setIsActive(true)
     setIsPlaying(false)
-    setFrameIndex(Math.max(0, Math.min(lastFrameIndex, index)))
+    moveToFrame(Math.max(0, Math.min(lastFrameIndex, index)))
   }
 
   const exit = () => {
     setIsActive(false)
     setIsPlaying(false)
-    setFrameIndex(0)
+    moveToFrame(0)
   }
 
-  // Shows the latest period, paused
+  // Shows the latest period, paused. Asked for before there's anything to step through (eg. the step-through
+  // column only becomes available with the same change), it shows once there is, as startOnLatestFrame does.
   const showLatestFrame = () => {
-    if (!isAvailable) {
-      return
-    }
     setIsActive(true)
     setIsPlaying(false)
-    setFrameIndex(null)
+    moveToFrame(null)
   }
 
   // Changing what a frame is restarts playback from the first period, or a paused view on the latest
@@ -185,7 +193,7 @@ export const useTimeAnimation = ({
     }
     if ('columnIndex' in updates || 'grouping' in updates || 'cumulative' in updates) {
       // Playback restarts from the first period; a paused view stays on the latest
-      setFrameIndex(isPlaying ? 0 : null)
+      moveToFrame(isPlaying ? 0 : null)
     }
     persist(updates)
   }
@@ -201,7 +209,12 @@ export const useTimeAnimation = ({
     currentFrame,
     column,
     isAggregated,
+    frameInterval,
+    // How long the timeline's marker takes to cross the current period while playing (with reduced motion, it
+    // steps from period to period instead)
+    periodDuration: isPlaying && !reducedMotion ? frameInterval : 0,
     tweenDuration,
+    reducedMotion,
     ease,
     settings: { columnIndex: validColumnIndex, grouping, speed, loop, cumulative },
     columnOptionIndices,
@@ -217,6 +230,11 @@ export const useTimeAnimation = ({
     getDrilldown: () =>
       currentFrame
         ? getFrameDrilldown({ frames, frameIndex: currentFrameIndex, column, cumulative, isAggregated })
+        : undefined,
+    // The period shown, for picking it out of rows already loaded (see getFramePeriod)
+    getPeriod: () =>
+      currentFrame
+        ? getFramePeriod({ frames, frameIndex: currentFrameIndex, columnIndex: validColumnIndex, column, cumulative })
         : undefined,
   }
 }

@@ -5,6 +5,8 @@ import { Icon } from '../../Icon'
 import { Popover } from '../../Popover'
 import { CustomScrollbars } from '../../CustomScrollbars'
 
+import './SplitSeriesButton.scss'
+
 export const SPLIT_SERIES_BUTTON_SIZE = 30
 // Space the button takes on the right of the plot, including the gap on either side
 export const SPLIT_SERIES_BUTTON_SPACE = SPLIT_SERIES_BUTTON_SIZE + 20
@@ -25,7 +27,7 @@ const SplitSeriesButton = ({ splitBy, x, y, chartTooltipID }) => {
 
   const renderContent = () => (
     <div
-      className='legend-selector-container'
+      className='legend-selector-container split-series-popover-content'
       data-test='split-series-selector'
       onClick={(e) => {
         e.stopPropagation()
@@ -54,6 +56,7 @@ const SplitSeriesButton = ({ splitBy, x, y, chartTooltipID }) => {
     <g className='split-series-button' data-test='split-series-button'>
       <Popover
         isOpen={isOpen}
+        containerClassName='react-autoql-chart-popover'
         onClickOutside={() => setIsOpen(false)}
         content={renderContent}
         positions={['left', 'bottom', 'top']}

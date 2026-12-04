@@ -21,6 +21,7 @@
 }
 
 .time-animation-control:not(.sankey-button-disabled) .time-animation-play-button-rect:hover,
+.time-animation-control:not(.sankey-button-disabled) .time-animation-play-button-rect:focus-visible,
 .time-animation-settings-button-rect:hover {
   fill-opacity: 1;
 }
@@ -92,7 +93,9 @@
 
 .time-animation-segment {
   flex: 1;
-  padding: 4px 6px;
+  min-width: 0;
+  // Narrow sides so five speeds fit across the settings
+  padding: 4px 2px;
   border: none;
   border-right: 1px solid var(--react-autoql-border-color);
   background: none;
@@ -123,7 +126,8 @@
   fill: var(--react-autoql-text-color-primary);
 }
 
-.time-animation-timeline-axis-label {
+.time-animation-timeline-axis-label,
+.time-animation-timeline-axis-title {
   fill: var(--react-autoql-text-color-secondary, var(--react-autoql-text-color-primary));
 }
 

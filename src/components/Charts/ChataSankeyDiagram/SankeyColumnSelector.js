@@ -344,6 +344,7 @@ const SankeyColumnSelector = ({
     <g className={`sankey-${type}-button-group`}>
       <Popover
         isOpen={showDropdown}
+        containerClassName='react-autoql-chart-popover'
         onClickOutside={handleClickOutside}
         content={
           type === 'path' && maxPathColumns === 1 ? (
