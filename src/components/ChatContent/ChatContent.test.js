@@ -6,6 +6,7 @@ import { SessionTabs } from '../SessionTabs'
 import { ChatMessage } from '../ChatMessage'
 import { WhatsNew } from '../Onboarding'
 import { fetchQueryTitle } from '../../js/queryTitleService'
+import { removeQueryFromSessionContext } from 'autoql-fe-utils'
 
 // Prevent react-tooltip from scheduling MutationObservers during tests
 jest.mock('react-tooltip', () => ({ Tooltip: () => null, __esModule: true }))
@@ -15,6 +16,7 @@ jest.mock('react-tooltip', () => ({ Tooltip: () => null, __esModule: true }))
 jest.mock('autoql-fe-utils', () => ({
   ...jest.requireActual('autoql-fe-utils'),
   fetchSubjectList: () => Promise.resolve([]),
+  removeQueryFromSessionContext: jest.fn(),
 }))
 
 jest.mock('../../js/queryTitleService', () => ({ fetchQueryTitle: jest.fn() }))
@@ -764,5 +766,85 @@ describe('onboarding', () => {
     wrapper.setState({ messages })
     expect(wrapper.find('.chat-content-empty-state').exists()).toBe(false)
     expect(wrapper.find(WhatsNew).exists()).toBe(true)
+  })
+})
+
+describe('deleting a message removes its query from the session context', () => {
+  beforeEach(() => removeQueryFromSessionContext.mockReset())
+  afterEach(() => jest.useRealTimers())
+
+  const thread = [
+    { id: 'req-1', isResponse: false, queryMessageID: 'q-msg-1', content: 'top 5 most queried projects' },
+    { id: 'res-1', isResponse: true, queryMessageID: 'q-msg-1', response: { data: { data: { query_id: 'q1' } } } },
+    { id: 'res-2', isResponse: true, content: 'Hi there' },
+  ]
+
+  const setupTab = (props = {}) => {
+    const wrapper = setup({ isSessionTab: true, querySessionId: 'session-1', ...props })
+    wrapper.setState({ messages: thread })
+    return wrapper
+  }
+
+  test('sends the deleted answer’s query id with the session id', () => {
+    removeQueryFromSessionContext.mockResolvedValue({})
+    const wrapper = setupTab()
+
+    wrapper.instance().deleteMessage('res-1')
+
+    expect(removeQueryFromSessionContext).toHaveBeenCalledTimes(1)
+    expect(removeQueryFromSessionContext).toHaveBeenCalledWith({
+      ...requiredProps.authentication,
+      queryId: 'q1',
+      sessionId: 'session-1',
+    })
+    expect(wrapper.state('messages').map((m) => m.id)).toEqual(['res-2'])
+  })
+
+  test('makes no call for a message without a query id', () => {
+    const wrapper = setupTab()
+    wrapper.instance().deleteMessage('res-2')
+    expect(removeQueryFromSessionContext).not.toHaveBeenCalled()
+  })
+
+  test('makes no call without a session, since there is no session history', () => {
+    const wrapper = setup()
+    wrapper.setState({ messages: thread })
+    wrapper.instance().deleteMessage('res-1')
+    expect(removeQueryFromSessionContext).not.toHaveBeenCalled()
+  })
+
+  test('the next question waits until the removal is recorded', async () => {
+    let finishRemoval
+    removeQueryFromSessionContext.mockReturnValue(new Promise((resolve) => (finishRemoval = resolve)))
+    const wrapper = setupTab()
+
+    wrapper.instance().deleteMessage('res-1')
+
+    const onReady = jest.fn()
+    wrapper.find(QueryInput).prop('waitBeforeQuery')().then(onReady)
+    await flushPromises()
+    expect(onReady).not.toHaveBeenCalled()
+
+    finishRemoval({})
+    await flushPromises()
+    expect(onReady).toHaveBeenCalled()
+  })
+
+  test('retries a failed removal, then fails silently and lets the next question go', async () => {
+    jest.useFakeTimers()
+    jest.spyOn(console, 'warn').mockImplementation(() => {})
+    removeQueryFromSessionContext.mockRejectedValue({ message: 'error' })
+    const wrapper = setupTab()
+
+    wrapper.instance().deleteMessage('res-1')
+    const onReady = jest.fn()
+    wrapper.find(QueryInput).prop('waitBeforeQuery')().then(onReady)
+
+    await jest.runAllTimersAsync()
+
+    expect(removeQueryFromSessionContext).toHaveBeenCalledTimes(3)
+    expect(onReady).toHaveBeenCalled()
+    expect(wrapper.state('messages').map((m) => m.id)).toEqual(['res-2'])
+    console.warn.mockRestore()
   })
 })
