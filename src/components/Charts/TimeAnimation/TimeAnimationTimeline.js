@@ -153,9 +153,15 @@ const TimeAnimationTimeline = ({
         }
         return {
           getYAt,
+          // Each period's point is in the middle of its slice, so the line carries the first and last values out
+          // to the edges, level: it runs the full width, as the marker does
           linePath: d3Line()
-            .x((_, frame) => xScale(frame))
-            .y(getY)(values),
+            .x(([position]) => xScale(position))
+            .y(([, value]) => getY(value))([
+            [-0.5, values[0]],
+            ...values.map((value, frame) => [frame, value]),
+            [values.length - 0.5, values[values.length - 1]],
+          ]),
         }
       }),
     [series, xScale, sparkTop, sparkBottom],

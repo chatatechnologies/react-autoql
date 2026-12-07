@@ -2134,7 +2134,7 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
         }
         openGroupRings.forEach((ring) => {
           const members = openGroupMembers.get(ring.group)
-          const centre = groupPositionsRef.current.get(ring.group)
+          const centre = openGroupCentresRef.current.get(ring.group) ?? groupPositionsRef.current.get(ring.group)
           let x = centre?.x
           let y = centre?.y
           if (!Number.isFinite(x)) {
@@ -2403,10 +2403,36 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
   const keepLayoutRef = useRef(false)
   // Where each open group was, to lay its members out around, and to put it back when it's closed
   const groupPositionsRef = useRef(new Map())
+  // Where each open group's members are centred: in free space beside the group, so its dotted circle only
+  // holds its own members
+  const openGroupCentresRef = useRef(new Map())
 
   // Gives the nodes drawn again to open or close groups their places: those already drawn where they are, an
   // opened group's members around where it was (largest in the middle), and a closed group back where it was.
   // Every node is then pinned, so the layout can't move it.
+  // The nearest place to the group, searching outwards, where a disc of the members' size covers no node already
+  // drawn (or, if there's nowhere, the fewest). Nothing already drawn moves; the members go where there's room.
+  const findFreeDiscCentre = (origin, radius, placed) => {
+    const clearance = radius + OPEN_GROUP_RING_PADDING
+    const countCovered = (x, y) =>
+      placed.reduce((count, d) => count + (Math.hypot(d.x - x, d.y - y) < clearance + (d.originalRadius || 0) ? 1 : 0), 0)
+    let best = { x: origin.x, y: origin.y, covered: countCovered(origin.x, origin.y) }
+    const step = Math.max(radius / 2, 10)
+    const DIRECTIONS = 16
+    for (let ring = 1; ring <= 16 && best.covered > 0; ring++) {
+      for (let i = 0; i < DIRECTIONS; i++) {
+        const angle = (i / DIRECTIONS) * 2 * Math.PI
+        const x = origin.x + ring * step * Math.cos(angle)
+        const y = origin.y + ring * step * Math.sin(angle)
+        const covered = countCovered(x, y)
+        if (covered < best.covered) {
+          best = { x, y, covered }
+        }
+      }
+    }
+    return { x: best.x, y: best.y }
+  }
+
   const keepPlaces = (previousNodes, nextNodes, openGroupIds) => {
     const previous = new Map(previousNodes.map((d) => [d.id, d]))
     const groupPositions = groupPositionsRef.current
@@ -2432,15 +2458,21 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
         unplaced.push(d)
       }
     })
+    // A closed group's members no longer have a centre
+    const centres = openGroupCentresRef.current
+    Array.from(centres.keys()).forEach((group) => !openGroupIds.has(group) && centres.delete(group))
+    // Nodes already in place, which an opened group's disc should keep clear of
+    const placed = nextNodes.filter((d) => !d.isMember && Number.isFinite(d.x))
     // A sunflower's seeds: evenly spread over a disc, however many there are
     newMembers.forEach((members, group) => {
-      const centre = groupPositions.get(group)
       members.sort((a, b) => getNodeMagnitude(b) - getNodeMagnitude(a))
       let largestRadius = 0
       members.forEach((d) => {
         largestRadius = Math.max(largestRadius, getNodeRadius(d))
       })
       const spacing = MEMBER_SPACING * largestRadius
+      const centre = findFreeDiscCentre(groupPositions.get(group), spacing * Math.sqrt(members.length) + largestRadius, placed)
+      centres.set(group, centre)
       members.forEach((d, i) => {
         const distance = spacing * Math.sqrt(i + 0.5)
         const angle = i * Math.PI * (3 - Math.sqrt(5))
