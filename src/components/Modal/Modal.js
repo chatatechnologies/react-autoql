@@ -33,6 +33,12 @@ class Modal extends React.Component {
     shouldRender: PropTypes.bool,
     onOpened: PropTypes.func,
     onClosed: PropTypes.func,
+    className: PropTypes.string,
+    contentClassName: PropTypes.string,
+    bodyClassName: PropTypes.string,
+    style: PropTypes.object,
+    overlayStyle: PropTypes.object,
+    children: PropTypes.node,
   }
 
   static defaultProps = {
@@ -70,7 +76,13 @@ class Modal extends React.Component {
     return !deepEqual(this.props, nextProps) || !deepEqual(this.state, nextState)
   }
 
+  componentDidMount = () => {
+    this.rememberOpenProps()
+  }
+
   componentDidUpdate = (prevProps) => {
+    this.rememberOpenProps()
+
     if (this.props.isVisible && !prevProps.isVisible) {
       this.props.onOpened()
     }
@@ -80,6 +92,23 @@ class Modal extends React.Component {
     }
   }
 
+  // react-modal keeps the window on screen for closeTimeoutMS after isVisible turns
+  // false, so it can fade out. For that fade, the window keeps showing what it showed
+  // when it was last open. A parent that renders its body only while it's visible (to
+  // skip the work while closed), or that clears what the window shows as it closes,
+  // would otherwise make the window collapse or change as it fades.
+  rememberOpenProps = () => {
+    if (this.props.isVisible) {
+      this.openProps = this.props
+    }
+  }
+
+  forgetOpenProps = () => {
+    this.openProps = undefined
+  }
+
+  getShownProps = () => (this.props.isVisible || !this.openProps ? this.props : this.openProps)
+
   onClose = (deleteFromPortal = true) => {
     if (this.props.confirmOnClose && deleteFromPortal) {
       this.setState({ isConfirmCloseModalVisible: true })
@@ -88,38 +117,41 @@ class Modal extends React.Component {
     }
   }
 
-  renderFooter = () => {
-    if (this.props.footer) {
-      return this.props.footer
+  renderFooter = (shown) => {
+    if (shown.footer) {
+      return shown.footer
     }
 
     return (
       <div className='modal-footer-button-container right'>
-        {this.props.showCancelButton && (
+        {shown.showCancelButton && (
           <Button type='default' onClick={this.onClose} border={false}>
             Cancel
           </Button>
         )}
         <Button
           type='primary'
-          onClick={this.props.onConfirm}
-          loading={this.props.confirmLoading}
-          disabled={this.props.confirmDisabled}
+          onClick={shown.onConfirm}
+          loading={shown.confirmLoading}
+          disabled={shown.confirmDisabled}
         >
-          {this.props.confirmText || 'Ok'}
+          {shown.confirmText || 'Ok'}
         </Button>
       </div>
     )
   }
 
   render = () => {
+    const shown = this.getShownProps()
+
     return (
       <ErrorBoundary>
         <ReactModal
           ref={(r) => (this.ref = r)}
           isOpen={this.props.isVisible}
+          onAfterClose={this.forgetOpenProps}
           className={`${isMobile ? 'react-autoql-modal-mobile' : 'react-autoql-modal'}${
-            this.props.contentClassName ? ` ${this.props.contentClassName}` : ''
+            shown.contentClassName ? ` ${shown.contentClassName}` : ''
           }`}
           bodyOpenClassName={`react-autoql-modal-container${this.props.className ? ` ${this.props.className}` : ''}`}
           ariaHideApp={false}
@@ -128,11 +160,11 @@ class Modal extends React.Component {
           data-test='react-autoql-modal'
           style={{
             content: {
-              ...this.props.style,
-              width: this.props.width,
-              height: this.props.height,
+              ...shown.style,
+              width: shown.width,
+              height: shown.height,
             },
-            overlay: { ...this.props.overlayStyle },
+            overlay: { ...shown.overlayStyle },
           }}
         >
           <div
@@ -143,7 +175,7 @@ class Modal extends React.Component {
             <div className='react-autoql-modal-header'>
               <div className='react-autoql-modal-header-title-container'>
                 <div className='react-autoql-modal-header-title'>
-                  {this.props.titleIcon}{' '}
+                  {shown.titleIcon}{' '}
                   {/* The text gets an element of its own so the ellipsis has
                       something to hang on: text sitting directly in this flex row
                       can only be clipped mid-word. Drilldown modals title
@@ -152,27 +184,25 @@ class Modal extends React.Component {
                       lose most of it - hence the tooltip too. */}
                   <span
                     className='react-autoql-modal-header-title-text'
-                    title={typeof this.props.title === 'string' ? this.props.title : undefined}
+                    title={typeof shown.title === 'string' ? shown.title : undefined}
                   >
-                    {this.props.title}
+                    {shown.title}
                   </span>
                 </div>
-                <div className='react-autoql-modal-header-subtitle'>{this.props.subtitle}</div>
+                <div className='react-autoql-modal-header-subtitle'>{shown.subtitle}</div>
               </div>
-              {!!this.props.headerAction && (
-                <div className='react-autoql-modal-header-action'>{this.props.headerAction}</div>
-              )}
+              {!!shown.headerAction && <div className='react-autoql-modal-header-action'>{shown.headerAction}</div>}
               <Icon type='close' className='react-autoql-modal-close-btn' onClick={this.onClose} />
             </div>
             <div
-              className={`react-autoql-modal-body ${this.props.bodyClassName ?? ''}`}
+              className={`react-autoql-modal-body ${shown.bodyClassName ?? ''}`}
               style={{
-                overflow: this.props.enableBodyScroll ? 'auto' : 'hidden',
+                overflow: shown.enableBodyScroll ? 'auto' : 'hidden',
               }}
             >
-              {this.props.children}
+              {shown.children}
             </div>
-            {this.props.showFooter && <div className='react-autoql-modal-footer'>{this.renderFooter()}</div>}
+            {shown.showFooter && <div className='react-autoql-modal-footer'>{this.renderFooter(shown)}</div>}
           </div>
         </ReactModal>
         {!!this.props.confirmOnClose && (
