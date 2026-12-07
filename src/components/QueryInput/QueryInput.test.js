@@ -3,6 +3,13 @@ import { shallow } from 'enzyme'
 
 import { findByTestAttr } from '../../../test/testUtils'
 import QueryInput from './QueryInput'
+import { runQuery } from 'autoql-fe-utils'
+
+// Real by default; the waitBeforeQuery test watches when it is called.
+jest.mock('autoql-fe-utils', () => {
+  const actual = jest.requireActual('autoql-fe-utils')
+  return { ...actual, runQuery: jest.fn((...args) => actual.runQuery(...args)) }
+})
 
 const defaultProps = QueryInput.defaultProps
 
@@ -72,5 +79,26 @@ describe('speech to text', () => {
     instance.onTranscriptEnd()
     instance.onInputChange({ target: { value: 'typed' }, stopPropagation: () => {} })
     expect(wrapper.state('inputValue')).toBe('typed')
+  })
+})
+
+describe('waitBeforeQuery', () => {
+  test('the query is sent only once waitBeforeQuery resolves', async () => {
+    runQuery.mockClear().mockResolvedValueOnce({ data: {} })
+
+    let release
+    const waitBeforeQuery = jest.fn(() => new Promise((resolve) => (release = resolve)))
+    const onSubmit = jest.fn()
+    const wrapper = setup({ waitBeforeQuery, onSubmit, authentication: { token: 't', apiKey: 'k', domain: 'd' } })
+
+    wrapper.instance().submitQuery({ queryText: 'least?' })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(onSubmit).toHaveBeenCalled()
+    expect(runQuery).not.toHaveBeenCalled()
+
+    release()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(runQuery).toHaveBeenCalledTimes(1)
   })
 })
