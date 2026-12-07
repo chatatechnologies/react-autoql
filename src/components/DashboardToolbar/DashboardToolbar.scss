@@ -33,6 +33,9 @@
         padding: 0 !important;
         margin-left: 0.1875rem !important;
         font-size: 0.9375rem;
+        // As tall as it is wide (icon-only buttons are 2em wide), so it stays a
+        // circle. Otherwise the large size's 2.5rem height makes it an oval.
+        height: 2em;
         opacity: 0;
       }
 
