@@ -16,6 +16,7 @@ import {
   WIDTH_OPTIONS,
 } from '../constants'
 import { STRINGS, unfilledText } from '../strings'
+import { asksQuestion } from '../model/blockView'
 import { getRowOptions } from '../model/dataBlock'
 import { summarizeFilterLocks } from '../model/filterLocks'
 import { getTileKey, getTileSupport, tileSource } from '../model/tiles'
@@ -404,8 +405,8 @@ class DataProperties extends React.Component {
     const dashboardId = this.state.dashboardId ?? (source?.type === 'tile' ? source.dashboardId : null)
     const question = pending?.kind === 'question' ? pending : null
     const asking = !!question && !question.error
-    // A question asked in this builder can be asked again; nothing else here reruns.
-    const rerunnable = !canRun && canCapture && !!onRerun && !!block.askedHere && source?.type === 'query'
+    // A question can be asked again, one added from the Query view included; a dashboard tile's block can't.
+    const rerunnable = !canRun && canCapture && !!onRerun && asksQuestion(block)
     // The report's filter lock, which it's asked with.
     const lock = summarizeFilterLocks(this.props.report?.sessionFilterLocks)
 

@@ -519,8 +519,8 @@ export const STRINGS = {
 
 // Why AutoQL couldn't fill in a Data block's answer (a view in the 'unfilled' state): the reason in plain words, with
 // the query's own when it didn't run, and that Rerun asks it again where it can.
-export const unfilledText = ({ reason, message, askedHere } = {}, { canRerun = false } = {}) => {
+export const unfilledText = ({ reason, message, asksQuestion } = {}, { canRerun = false } = {}) => {
   const why = STRINGS.data.unfilled[reason] || STRINGS.data.unfilled.unknown
   const said = reason === 'query_failed' && message ? `${why} ${message}` : why
-  return askedHere && canRerun ? `${said} ${STRINGS.data.unfilledRerun}` : said
+  return asksQuestion && canRerun ? `${said} ${STRINGS.data.unfilledRerun}` : said
 }

@@ -578,8 +578,9 @@ export interface ReportDataBlock {
   // How it's shown, when not as captured: 'table' or a chart type its data supports ('bar', 'line', …).
   // Chosen in the properties panel; a choice the data can't be drawn as is ignored.
   displayType?: string
-  // A question asked in the builder (enableDataBlocks), or one a template's report asks, which its Rerun button can
-  // ask (again). Rerun keeps the block's table and chart settings.
+  // A question asked in the builder (enableDataBlocks), or one a template's report asks. Rerun asks any Data block's
+  // question (again), an answer added with "Add to Report…" from the Query view's too, and keeps the block's table
+  // and chart settings; a dashboard tile's block keeps what it showed.
   askedHere?: boolean
   // Its chart's axes and aggregation, when chosen in the builder with the chart's own axis selectors: what
   // QueryOutput reports (onTableConfigChange, onAggConfigChange). Kept across Rerun; set right when drawn if the

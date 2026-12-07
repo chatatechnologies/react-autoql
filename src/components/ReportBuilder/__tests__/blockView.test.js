@@ -1,4 +1,4 @@
-import { getDataBlockView } from '../model/blockView'
+import { asksQuestion, getDataBlockView } from '../model/blockView'
 import { buildTileIndex } from '../model/tiles'
 import { executeReport } from '../run/reportRun'
 
@@ -224,7 +224,7 @@ describe('a block whose answer AutoQL fills in', () => {
     expect(view(unanswered, undefined, { fill: { state: 'template' } })).toMatchObject({
       state: 'template',
       title: 'aum by account',
-      askedHere: true,
+      asksQuestion: true,
     })
     expect(view(unanswered, undefined, { fill: { state: 'filling' } }).state).toBe('filling')
   })
@@ -244,5 +244,21 @@ describe('a block whose answer AutoQL fills in', () => {
     const answered = { ...unanswered, capture: captured }
     expect(view(answered, undefined, { fill: { state: 'filling' } }).state).toBe('ready')
     expect(view(answered, undefined, { fill: { state: 'filled', error: { reason: 'timeout' } } }).state).toBe('ready')
+  })
+})
+
+describe('asksQuestion (RW-409)', () => {
+  it('is any Data block with a question: asked here, or an answer added from the Query view', () => {
+    expect(asksQuestion(block({ type: 'query', query: 'aum by account' }, { askedHere: true }))).toBe(true)
+    // "Add to Report…" from the Query view doesn't mark its answer as asked here.
+    expect(asksQuestion(block({ type: 'query', query: 'aum by account' }))).toBe(true)
+  })
+
+  it('isn’t a dashboard tile’s block, one without a question, or another kind of block', () => {
+    expect(asksQuestion(tileBlock('t1'))).toBe(false)
+    expect(asksQuestion(block({ type: 'query', query: '  ' }))).toBe(false)
+    expect(asksQuestion(block(null))).toBe(false)
+    expect(asksQuestion({ id: 'h', type: 'heading', text: 'Title' })).toBe(false)
+    expect(asksQuestion(undefined)).toBe(false)
   })
 })

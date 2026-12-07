@@ -39,7 +39,7 @@ import { approveReport, heldApproval, withoutApproval } from './model/approval'
 import { coverDefaults, setCoverPart } from './model/cover'
 import { fitsInReport } from './model/images'
 import { carriesFiles, imageFileOf, imageFileProblem, readImageFile } from './run/imageFile'
-import { getDataBlockView, isCapture } from './model/blockView'
+import { asksQuestion, getDataBlockView, isCapture } from './model/blockView'
 import {
   getAnalysisBlocker,
   getAnalysisInput,
@@ -85,8 +85,8 @@ import './ReportPaper.scss'
 
 let panelIds = 0
 
-// A question asked in the report, which Rerun asks again.
-const isRerunnable = (block) => block?.type === 'data' && !!block.askedHere && block.source?.type === 'query'
+// A question in the report, which Rerun asks again: asked here, or an answer added from the Query view (RW-409).
+const isRerunnable = asksQuestion
 
 // What Rerun all hears of a block taken out (or no longer asking a question) since it started: done, with nothing
 // to rerun.
@@ -1133,12 +1133,12 @@ export class ReportBuilderWithoutTheme extends React.Component {
       })
   }
 
-  // A question asked on a Data block: asked once, and its answer kept as the block's capture, marked askedHere
-  // so it can be asked again (Rerun). Asked again, the answer keeps the block's table and chart settings, as the
-  // block has them when it comes. A failed question stays with the block, with why, to be fixed and asked again. The
-  // answer is dropped if the block is gone or filled by then, and the request stopped if the builder goes away.
-  // Resolves with true once the answer is kept, false when the question didn't answer, and null when it wasn't asked
-  // (one is on its way already), was stopped, or its answer was dropped.
+  // A question asked on a Data block: asked once, and its answer kept as the block's capture, marked askedHere (asked
+  // in the builder). Asked again (Rerun, as any question in the report can be), the answer keeps the block's table
+  // and chart settings, as the block has them when it comes. A failed question stays with the block, with why, to be
+  // fixed and asked again. The answer is dropped if the block is gone or filled by then, and the request stopped if
+  // the builder goes away. Resolves with true once the answer is kept, false when the question didn't answer, and
+  // null when it wasn't asked (one is on its way already), was stopped, or its answer was dropped.
   //
   // It's asked with the report's filter lock (model/filterLocks.js), and its answer dropped if the lock has changed
   // by the time it comes back: it would be for the old one.
@@ -1187,7 +1187,7 @@ export class ReportBuilderWithoutTheme extends React.Component {
       }
       if (rerun) {
         // Only while the block still asks this question.
-        if (!target.askedHere || target.source?.type !== 'query' || target.source.query !== query) {
+        if (!isRerunnable(target) || target.source.query !== query) {
           return null
         }
         this.change(updateBlock(report, id, { capture: result.capture }))

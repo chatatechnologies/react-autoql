@@ -130,6 +130,15 @@ const readyView = ({ block, tile, result, base }) => {
 export const isCapture = (capture) =>
   !!capture && typeof capture === 'object' && Array.isArray(capture.data?.rows) && Array.isArray(capture.data?.columns)
 
+// A Data block that asks a question, which Rerun can ask again with the report's filter lock — whether it was asked
+// in the builder (askedHere), by a report made from a template, or is an answer added with "Add to Report…" from the
+// Query view (RW-409). A dashboard tile's block keeps what its dashboard showed.
+export const asksQuestion = (block) =>
+  block?.type === 'data' &&
+  block.source?.type === 'query' &&
+  typeof block.source.query === 'string' &&
+  !!block.source.query.trim()
+
 // A capture's settings as a tile: the view config QueryOutput had, plus the table's captured column order,
 // visibility and sort, which already put frozen columns first.
 const captureTile = (capture) => {
@@ -199,8 +208,8 @@ export const getDataBlockView = ({ block, tileIndex, result, requestKey, running
   const base = {
     ...describeSource(block, found),
     sourceType: source?.type,
-    // A question asked in the report, which can be asked again (Rerun) — with an answer yet or not.
-    askedHere: !!block.askedHere && source?.type === 'query',
+    // A question, which can be asked again (Rerun) — with an answer yet or not.
+    asksQuestion: asksQuestion(block),
     tile,
     dashboard: found?.dashboard,
   }
