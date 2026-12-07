@@ -290,7 +290,8 @@ describe('ChataNetworkGraph: groups', () => {
     await waitFor(wrapper, () => !getNode(wrapper, 'Acme'))
     expect(getPanel()).not.toBeNull()
     expect(getPanel().textContent).toContain('Acme')
-    expect(getPanel().textContent).toContain('Collapse')
+    // No Collapse button: closing the panel (×) collapses the group it's for
+    expect(getPanel().textContent).not.toContain('Collapse')
     const acmeMembers = membership.members.get('Acme')
     const opened = positionsOf()
     expect(opened.has('Acme')).toBe(false)
@@ -448,7 +449,8 @@ describe('ChataNetworkGraph: groups', () => {
     expect(beamKeys.some((key) => acmeMembers.has(key.split('->')[0]))).toBe(true)
     act(() => getAnimation(wrapper).pause())
 
-    clickPanelButton(wrapper, 'Collapse')
+    // Closing the panel collapses the group it's for
+    clickPanelButton(wrapper, 'Close')
     await waitFor(wrapper, () => !!getNode(wrapper, 'Acme'))
     expect(getNodes(wrapper)).toHaveLength(4)
   })
@@ -711,19 +713,18 @@ describe('ChataNetworkGraph: transfers panel buttons', () => {
     expect(getPanel().textContent).toContain('Alice')
   })
 
-  test("G3 Drill down, Collapse and Close are library Buttons, and a press on one doesn't start a drag", async () => {
+  test("G3 Drill down and Close are library Buttons (no Collapse), and a press on one doesn't start a drag", async () => {
     const wrapper = await setup({ ...wallets, onChartClick: jest.fn(), chartTooltipID: 'chart-tooltip' })
     await clickNode(wrapper, 'Acme')
     await waitFor(wrapper, () => !getNode(wrapper, 'Acme'))
     const drillDown = getPanelButton('Drill down')
-    const collapse = getPanelButton('Collapse')
     const close = getPanelButton('Close')
-    ;[drillDown, collapse, close].forEach((button) => {
+    expect(getPanelButton('Collapse')).toBeUndefined()
+    ;[drillDown, close].forEach((button) => {
       expect(button.getAttribute('data-test')).toBe('react-autoql-btn')
       expect(button.classList.contains('react-autoql-btn-small')).toBe(true)
     })
     expect(drillDown.classList.contains('react-autoql-btn-primary')).toBe(true)
-    expect(collapse.classList.contains('react-autoql-btn-primary')).toBe(false)
     // Icon only, named and with a tooltip
     expect(close.classList.contains('icon-only')).toBe(true)
     expect(close.getAttribute('aria-label')).toBe('Close')
@@ -733,7 +734,7 @@ describe('ChataNetworkGraph: transfers panel buttons', () => {
     // A drag starts by taking the press (preventDefault); a press on a button leaves it alone
     const press = (target) =>
       target.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 }))
-    ;[drillDown, collapse, close, close.querySelector('svg') || close].forEach((target) => {
+    ;[drillDown, close, close.querySelector('svg') || close].forEach((target) => {
       let taken
       act(() => {
         taken = !press(target)

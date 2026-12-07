@@ -536,6 +536,21 @@
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  // The theme's scrollbar, as the table has, not the browser's light one in a dark theme
+  scrollbar-color: var(--react-autoql-scrollbar-thumb-color) transparent;
+
+  &::-webkit-scrollbar {
+    width: 8px;
+  }
+
+  &::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  &::-webkit-scrollbar-thumb {
+    background-color: var(--react-autoql-scrollbar-thumb-color);
+    border-radius: 4px;
+  }
 }
 
 .network-transfers-row {
@@ -575,4 +590,10 @@
 
 .network-transfers-footer {
   border-top: 1px solid var(--react-autoql-border-color);
+}
+
+// Nodes outside the drawn graph, shown while they're active: hollow and dashed. The fill attribute is for the
+// exported PNG; this keeps it in step with the theme.
+.network-extra-node {
+  fill: var(--react-autoql-background-color-secondary);
 }

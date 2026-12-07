@@ -35,6 +35,7 @@ const NodeFilterButton = (props) => {
     buttonY,
     buttonSize,
     maxNodes,
+    totalNodeCount,
     minAmount,
     minConnections,
     amountLabel,
@@ -194,6 +195,10 @@ const NodeFilterButton = (props) => {
           }))}
           onChange={(value) => onNetworkFiltersChange({ maxNodes: value === ALL_NODES ? null : Number(value) })}
         />
+        {/* When every node already fits, the setting changes nothing: say so, so it doesn't look broken */}
+        {!!totalNodeCount && (!maxNodes || totalNodeCount <= maxNodes) && (
+          <div className='network-filter-setting-note'>All {totalNodeCount.toLocaleString()} shown</div>
+        )}
       </div>
       <div className='network-filter-setting'>
         <div className='network-filter-setting-label'>Minimum {amountLabel}</div>
@@ -294,6 +299,8 @@ NodeFilterButton.propTypes = {
   buttonSize: PropTypes.number.isRequired,
   // Cutting a large network down (see networkFilters.js); without onNetworkFiltersChange there are no controls
   maxNodes: PropTypes.number,
+  // How many nodes the drawn network has before the largest are kept, to say when they're all shown
+  totalNodeCount: PropTypes.number,
   minAmount: PropTypes.number,
   minConnections: PropTypes.number,
   amountLabel: PropTypes.string,

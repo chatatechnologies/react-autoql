@@ -240,6 +240,10 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
   // per layout. They're only drawn once the layout has settled, as their places are worked out from it.
   const extraLayersRef = useRef(null)
   const extraElementsRef = useRef({ links: new Map(), nodes: new Map() })
+  // How many nodes outside the drawn graph are drawn for the period, for the notice
+  const [extraNodeCount, setExtraNodeCount] = useState(0)
+  // Each open group's dotted circle (centre and radius, kept up to date by the layout), for placing its extra members
+  const openGroupRingsRef = useRef([])
   const extraPositionsRef = useRef(null)
   const layoutSettledRef = useRef(false)
   const updateVisibilityRef = useRef(null)
@@ -2023,6 +2027,7 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       const extraNodeLayer = nodeGroup.append('g').attr('class', 'network-extra-nodes')
       extraLayersRef.current = { links: extraLinkLayer, nodes: extraNodeLayer, linkColor }
       extraElementsRef.current = { links: new Map(), nodes: new Map() }
+      setExtraNodeCount(0)
       layoutSettledRef.current = keepLayout
 
       // A node standing for more than one of the network's own nodes (eg. an organization's wallets) has a
@@ -2074,6 +2079,7 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
         }
       })
       const openGroupRings = Array.from(openGroupMembers.keys()).map((group) => ({ group }))
+      openGroupRingsRef.current = openGroupRings
       const openGroupSelection = openGroupLayer
         .selectAll('g.network-open-group')
         .data(openGroupRings)
@@ -2563,6 +2569,7 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
     linkElementsRef.current = new Map()
     extraLayersRef.current = null
     extraElementsRef.current = { links: new Map(), nodes: new Map() }
+    setExtraNodeCount(0)
     extraPositionsRef.current = null
     appliedReplayRef.current = null
     nodeLabelsRef.current = null
@@ -2645,7 +2652,8 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       return generateNodeTooltipHTML(d)
     }
     const stats = replay.shown.nodes.get(d.id)
-    return `${getPeriodTitle()}${generateNodeTooltipHTML({
+    const extraNote = d.isExtra ? '<em>Not among the nodes shown: it appears while it\'s active.</em><br/>' : ''
+    return `${getPeriodTitle()}${extraNote}${generateNodeTooltipHTML({
       ...d,
       amountSent: stats?.amountSent ?? 0,
       amountReceived: stats?.amountReceived ?? 0,
@@ -2723,6 +2731,20 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
         }
       })
     }
+    // A member of an open group goes on that group's dotted circle, at a spot of its own, so it reads as part of
+    // the group rather than beside whichever node it deals with most
+    ids.forEach((id) => {
+      const d = network.nodes.get(id)
+      const ring = d?.isMember && openGroupRingsRef.current.find((candidate) => candidate.group === d.group)
+      if (ring && Number.isFinite(ring.r) && !positions.get(id)?.onGroupRing) {
+        let hash = 0
+        for (let i = 0; i < id.length; i++) {
+          hash = (hash * 31 + id.charCodeAt(i)) | 0
+        }
+        const angle = ((hash >>> 0) % 3600) * (Math.PI / 1800)
+        positions.set(id, { x: ring.x + ring.r * Math.cos(angle), y: ring.y + ring.r * Math.sin(angle), onGroupRing: true })
+      }
+    })
     return positions
   }
 
@@ -2774,9 +2796,12 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
         .attr('cx', d.x)
         .attr('cy', d.y)
         .attr('r', d.originalRadius)
-        .style('fill', getNodeColor(d))
-        .style('stroke', '#fff')
-        .style('stroke-width', '1.5px')
+        // Hollow and dashed: outside the drawn graph, shown only while it's active. Attributes for the exported
+        // PNG; the stylesheet keeps the fill in step with the theme.
+        .attr('fill', getThemeValue('background-color-secondary') || '#fff')
+        .attr('stroke', getNodeColor(d))
+        .attr('stroke-width', 1.5)
+        .attr('stroke-dasharray', '3 2')
         .style('cursor', 'pointer')
         .style('outline', 'none')
         .style('pointer-events', 'all')
@@ -2794,6 +2819,7 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       fadeIn(element)
       extras.nodes.set(id, element)
     })
+    setExtraNodeCount(extras.nodes.size)
 
     const getEnd = (id) => (nodeElementsRef.current.get(id) ?? extras.nodes.get(id)).__data__
     changes.addLinks.forEach((key) => {
@@ -2894,9 +2920,9 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       current?.reducedMotion || changes.length + extraChanges.count > MAX_REPLAY_FADES
         ? 0
         : Math.min(REPLAY_FADE_DURATION, (current?.frameInterval ?? 0) / 2)
-    // A node's label fades with it
+    // A node's label, and a group's ring and member count, fade with it
     changes.forEach(([node, opacity]) =>
-      [node, node.label].forEach((element) => {
+      [node, node.label, ...(node.groupDecorations || [])].forEach((element) => {
         if (!element) {
           return
         }
@@ -3308,7 +3334,7 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
   // How much of a large network is shown, and where to change it
   const { nodeCount, totalNodeCount, linkCount, totalLinkCount } = networkFilter
   const formatCount = (count) => count.toLocaleString(formattingConfig?.languageCode)
-  const filterNoticeText =
+  const shownText =
     nodeCount === totalNodeCount && linkCount === totalLinkCount
       ? null
       : !nodeCount
@@ -3316,6 +3342,9 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       : nodeCount < totalNodeCount
       ? `Showing ${formatCount(nodeCount)} of ${formatCount(totalNodeCount)} nodes`
       : `Showing ${formatCount(linkCount)} of ${formatCount(totalLinkCount)} links`
+  // While playing, nodes outside what's shown appear when they're active (dashed): the notice says how many
+  const extraText = extraNodeCount ? `+ ${formatCount(extraNodeCount)} active outside these` : null
+  const filterNoticeText = [shownText, extraText].filter(Boolean).join(' · ') || null
   // Labels keep clear of the notice and the timeline (with the gap above it), placed again when either changes
   const timelineTop = timelineLayout.placement ? chartHeight - timelineLayout.height - TIMELINE_GAP : null
   labelReservedRef.current = [
@@ -3354,7 +3383,9 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
         fontSize={FILTER_NOTICE_FONT_SIZE}
         fill={getThemeValue('text-color-secondary')}
         data-tooltip-id={props.chartTooltipID}
-        data-tooltip-content={`${largest}Change what's shown with the filter button.`}
+        data-tooltip-content={`${largest}${
+          extraNodeCount ? 'Dashed nodes are outside these, shown while active. ' : ''
+        }Change what's shown with the filter button.`}
       >
         {text}
       </text>
@@ -3425,12 +3456,8 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
             <div className='network-transfers-title'>{title}</div>
             <div className='network-transfers-subtitle'>{subtitle}</div>
           </div>
+          {/* No Collapse button: closing the panel (×) collapses the group it's for, and so does its dotted circle */}
           <div className='network-transfers-actions'>
-            {isOpenGroup && (
-              <Button size='small' onClick={() => closeGroup(focus.id)}>
-                Collapse
-              </Button>
-            )}
             {props.onChartClick &&
               (canDrillDown ? (
                 <Button size='small' type='primary' onClick={drillDown}>
@@ -3702,6 +3729,7 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
             buttonY={buttonY}
             buttonSize={buttonSize}
             maxNodes={maxNodes}
+            totalNodeCount={networkFilter.totalNodeCount}
             minAmount={minAmount}
             minConnections={minConnections}
             amountLabel={amountLabel}
