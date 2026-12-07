@@ -96,11 +96,11 @@ describe('a report’s cover (model/cover)', () => {
 })
 
 describe('an Image block', () => {
-  it('says why a template can’t be saved with one until the report service keeps them (RW-392)', () => {
+  it('says why a template can’t keep a block the report service doesn’t know, without naming images (RW-392)', () => {
     const refused = (reason) =>
       new ReportsApiError({ status: 422, code: 'REPORT_TEMPLATE_CONTAINS_DATA', details: { reason } })
     expect(describeReportError(refused('unknown_block_type'), 'saveTemplate').reason).toBe(
-      'one of its blocks is a kind a template can’t keep yet, such as an image — take it out, then try again',
+      'one of its blocks is a kind a template can’t keep yet — take it out, then try again',
     )
     expect(describeReportError(refused('capture_data'), 'saveTemplate').reason).toBe(
       'some of the report’s data couldn’t be taken out of it',
