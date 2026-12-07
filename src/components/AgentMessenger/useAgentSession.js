@@ -4,31 +4,35 @@ import { v4 as uuid } from 'uuid'
 import { getAuthentication } from 'autoql-fe-utils'
 
 import { createSession, resumeSession, fetchModels, isCancelError, FALLBACK_MODELS } from './sessionService'
-import { getMockSessionResponse } from './mockSessionResponses'
+import { getMockSessionResponse, MOCK_STATUS_LINES } from './mockSessionResponses'
 import { Actions, createInitialState, threadsReducer } from './threadsReducer'
 
 // Long enough for the thinking indicator to be visible, short enough not to annoy.
 const MOCK_LATENCY_MS = 900
 
 /**
- * Stands in for an axios cancel source so mock mode goes through exactly the same
- * cancel path as a real request: the stop button and closing a thread both just call
- * cancel() on whatever the thread has in flight.
+ * Stands in for a real request so mock mode goes through exactly the same cancel
+ * path: the stop button and closing a thread both just call cancel() on whatever the
+ * thread has in flight. The status lines are spread over the delay the way a
+ * streamed request sends them.
  */
-const createMockRequest = (value, delay) => {
-  let timer = null
+const createMockRequest = (value, delay, onStatus) => {
+  let timers = []
   let rejectRequest = null
 
   return {
-    // Clearing the timer alone would leave the promise pending forever, so the thread
-    // would never leave "sending" - cancel has to settle it itself.
+    // Clearing the timers alone would leave the promise pending forever, so the
+    // thread would never leave "sending" - cancel has to settle it itself.
     cancel: () => {
-      clearTimeout(timer)
+      timers.forEach(clearTimeout)
       rejectRequest?.({ isCancelled: true })
     },
     promise: new Promise((resolve, reject) => {
       rejectRequest = reject
-      timer = setTimeout(() => resolve(value), delay)
+      timers = MOCK_STATUS_LINES.map((status, index) =>
+        setTimeout(() => onStatus?.(status), (delay / MOCK_STATUS_LINES.length) * index),
+      )
+      timers.push(setTimeout(() => resolve(value), delay))
     }),
   }
 }
@@ -52,8 +56,8 @@ export const useAgentSession = ({
   const [state, dispatch] = useReducer(threadsReducer, { defaultModelId }, createInitialState)
 
   const mountedRef = useRef(true)
-  // One cancel source per thread: sending again, or closing the thread, aborts the
-  // request that thread already has in flight.
+  // One cancel source per thread: stopping, sending again, or closing the thread
+  // aborts the request that thread already has in flight.
   const cancelSourcesRef = useRef({})
 
   useEffect(() => {
@@ -96,20 +100,31 @@ export const useAgentSession = ({
       let source
       let request
 
+      // Status lines from a request the thread has since let go of are dropped.
+      const onStatus = (status) => {
+        if (mountedRef.current && cancelSourcesRef.current[threadId] === source) {
+          dispatch({ type: Actions.PROGRESS_RECEIVED, threadId, text: status?.text, phase: status?.phase })
+        }
+      }
+
       if (enableMockResponses) {
         // No network at all: the /sessions endpoints aren't live yet, so the captured
         // payloads stand in - create for the thread's first message, resume after.
         const agentTurns = thread.messages.filter((message) => message.role === 'agent').length
-        const mock = createMockRequest(getMockSessionResponse(!thread.sessionId, agentTurns), MOCK_LATENCY_MS)
+        const mock = createMockRequest(getMockSessionResponse(!thread.sessionId, agentTurns), MOCK_LATENCY_MS, onStatus)
         source = mock
         request = mock.promise
       } else {
-        source = axios.CancelToken?.source()
+        // Aborting the fetch is what stops the run: the backend cancels it when the
+        // connection drops, so no more tokens are spent on an answer nobody will see.
+        const controller = new AbortController()
+        source = { cancel: () => controller.abort() }
 
         const params = {
           userInquiry: text,
           authentication,
-          cancelToken: source?.token,
+          signal: controller.signal,
+          onStatus,
         }
 
         request = thread.sessionId ? resumeSession({ ...params, sessionId: thread.sessionId }) : createSession(params)
@@ -148,10 +163,11 @@ export const useAgentSession = ({
             return
           }
 
-          // A cancel is either the user sending again or closing the thread - neither
-          // is an error worth showing.
+          // A cancel is the user stopping, sending again or closing the thread - none
+          // is an error worth showing, and stopThread has already settled the thread.
+          // Dispatching here too could land after a new message was sent and mark
+          // that one idle while it's still running.
           if (error?.isCancelled || isCancelError(error)) {
-            dispatch({ type: Actions.REQUEST_CANCELLED, threadId })
             return
           }
 
@@ -188,6 +204,14 @@ export const useAgentSession = ({
       onSessionStatusChange,
       onErrorCallback,
     ],
+  )
+
+  const stopThread = useCallback(
+    (threadId) => {
+      cancelThreadRequest(threadId)
+      dispatch({ type: Actions.REQUEST_CANCELLED, threadId })
+    },
+    [cancelThreadRequest],
   )
 
   const openThread = useCallback(() => dispatch({ type: Actions.THREAD_OPEN, maxThreads }), [maxThreads])
@@ -280,6 +304,7 @@ export const useAgentSession = ({
     models: state.models,
     fallbackModelId: FALLBACK_MODELS[0].id,
     submit,
+    stopThread,
     openThread,
     closeThread,
     activateThread,

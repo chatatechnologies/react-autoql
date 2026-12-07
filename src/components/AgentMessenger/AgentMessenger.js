@@ -71,6 +71,7 @@ const AgentMessenger = ({
     threads,
     models: modelsState,
     submit,
+    stopThread,
     openThread,
     closeThread,
     activateThread,
@@ -115,6 +116,12 @@ const AgentMessenger = ({
     },
     [activeThread, submit],
   )
+
+  const onStop = useCallback(() => {
+    if (activeThread) {
+      stopThread(activeThread.id)
+    }
+  }, [activeThread, stopThread])
 
   const onCloseThread = useCallback(
     (threadId) => {
@@ -317,6 +324,7 @@ const AgentMessenger = ({
           llmModel={activeThread?.llmModel}
           onModelChange={(llmModel) => activeThread && setThreadModel(activeThread.id, llmModel)}
           onSubmit={onSubmit}
+          onStop={onStop}
           popoverParentElement={containerElement}
           tooltipID={tooltipIdRef.current}
         />

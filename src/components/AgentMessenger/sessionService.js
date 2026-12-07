@@ -14,7 +14,7 @@ export const FALLBACK_MODELS = [
 ]
 
 export const isCancelError = (error) => {
-  return axios.isCancel?.(error) || error?.message === REQUEST_CANCELLED_ERROR
+  return axios.isCancel?.(error) || error?.name === 'AbortError' || error?.message === REQUEST_CANCELLED_ERROR
 }
 
 const getRequestConfig = ({ authentication, cancelToken }) => {
@@ -110,28 +110,208 @@ const normalizeSessionResponse = (response) => {
   }
 }
 
+const getStreamUrl = ({ authentication, path }) => {
+  const url = getUrl({ authentication, path })
+  return `${url}${url.includes('?') ? '&' : '?'}stream=true`
+}
+
+const getStreamHeaders = (authentication) => {
+  const { token } = getAuthentication(authentication)
+  const headers = { 'Content-Type': 'application/json', Accept: 'application/x-ndjson' }
+
+  if (token) {
+    headers.Authorization = `Bearer ${token}`
+  }
+
+  return headers
+}
+
+// Errors raised before the first line (auth, 404, 409, 423 session busy) are plain
+// HTTP errors with a JSON body, same as before streaming. Shaped like an axios error
+// so normalizeError treats both paths the same.
+const readHttpError = async (response) => {
+  let data
+  try {
+    const text = await response.text()
+    try {
+      data = JSON.parse(text)
+    } catch (error) {
+      data = text
+    }
+  } catch (error) {
+    data = undefined
+  }
+
+  return { response: { status: response.status, data } }
+}
+
+// Calls onLine for every line of the body as it arrives. Without a readable body
+// (an older browser) the lines all come at once when the response finishes, so the
+// result is the same, just without the progress in between.
+// TEMPORARY: logs the stream as it arrives, to confirm in the browser that lines come
+// in over the run rather than all at once at the end. Remove before merging.
+const createStreamLog = (method) => {
+  const startedAt = Date.now()
+  return (...args) => console.log(`[AgentMessenger stream] ${method} +${Date.now() - startedAt}ms`, ...args)
+}
+
+const readLines = async (response, onLine, log = () => {}) => {
+  const reader = response.body?.getReader?.()
+
+  if (!reader) {
+    log('no readable body - reading the whole response at once (no progress possible)')
+    const text = await response.text()
+    for (const line of text.split('\n')) {
+      if (onLine(line)) {
+        return
+      }
+    }
+    return
+  }
+
+  const decoder = new TextDecoder()
+  let buffer = ''
+
+  for (;;) {
+    const { value, done } = await reader.read()
+
+    if (done) {
+      log('stream closed')
+      break
+    }
+
+    log(`chunk received: ${value?.length ?? 0} bytes`)
+    buffer += decoder.decode(value, { stream: true })
+    const lines = buffer.split('\n')
+    // An unfinished last line waits for the next chunk.
+    buffer = lines.pop()
+
+    for (const line of lines) {
+      if (onLine(line)) {
+        reader.cancel?.().catch?.(() => {})
+        return
+      }
+    }
+  }
+
+  buffer += decoder.decode()
+  onLine(buffer)
+}
+
+/**
+ * POSTs with ?stream=true and reads the NDJSON body: a `status` line per stage of the
+ * run (passed to onStatus as { text, phase }), then either a `result` line whose data
+ * is the same body the plain JSON request returns, or an `error` line carrying
+ * { status_code, detail } like an HTTP error would.
+ *
+ * Status lines are not a fixed sequence: a run stops when a phase needs the user's
+ * input, so there may be one line, or the first may already be "Fetching data…".
+ * Blank lines are keep-alives the backend sends about every 15s during a long phase.
+ *
+ * Aborting the signal cancels the fetch, and the backend cancels the run with it.
+ */
+const streamSession = async ({ method, path, body, authentication, signal, onStatus }) => {
+  const log = createStreamLog(method)
+  const url = getStreamUrl({ authentication, path })
+  log('request sent', url.replace(/key=[^&]*/, 'key=…'))
+  signal?.addEventListener?.('abort', () => log('aborted by the client (Stop / closed thread)'))
+
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: getStreamHeaders(authentication),
+      body: JSON.stringify(body),
+      signal,
+    })
+
+    log(`response headers: HTTP ${response.status}, content-type ${response.headers?.get?.('content-type')}`)
+
+    if (!response.ok) {
+      throw await readHttpError(response)
+    }
+
+    let result
+    let streamError
+
+    await readLines(
+      response,
+      (line) => {
+        const text = line.trim()
+
+        if (!text) {
+          log('keep-alive (blank line)')
+          return false
+        }
+
+        let parsed
+        try {
+          parsed = JSON.parse(text)
+        } catch (error) {
+          console.warn('[AgentMessenger] skipped an unreadable stream line', text)
+          return false
+        }
+
+        const { type, data } = parsed ?? {}
+        log(`line: ${type}`, type === 'result' ? '(final response body)' : data)
+
+        if (type === 'result') {
+          result = data ?? {}
+          return true
+        }
+
+        if (type === 'error') {
+          streamError = { response: { status: data?.status_code, data: { detail: data?.detail } } }
+          return true
+        }
+
+        if (type === 'status' && typeof data?.text === 'string' && data.text.trim()) {
+          onStatus?.({
+            text: data.text.trim(),
+            phase: typeof data.phase === 'string' ? data.phase.trim().toLowerCase() || null : null,
+          })
+        }
+
+        return false
+      },
+      log,
+    )
+
+    if (streamError) {
+      throw streamError
+    }
+
+    // A stream that closes with neither a result nor an error gets the same generic
+    // message as any other failure.
+    if (!result) {
+      throw new Error('Stream ended without a result')
+    }
+
+    return normalizeSessionResponse({ data: result })
+  } catch (error) {
+    throw normalizeError(error, { method, path, body })
+  }
+}
+
 // llm_model is left out for now - the backend picks the model.
-export const createSession = ({ userInquiry, authentication, cancelToken }) => {
-  const path = SESSIONS_ENDPOINT
-  const url = getUrl({ authentication, path })
-  const body = { user_inquiry: userInquiry }
+export const createSession = ({ userInquiry, authentication, signal, onStatus }) =>
+  streamSession({
+    method: 'createSession',
+    path: SESSIONS_ENDPOINT,
+    body: { user_inquiry: userInquiry },
+    authentication,
+    signal,
+    onStatus,
+  })
 
-  return axios
-    .post(url, body, getRequestConfig({ authentication, cancelToken }))
-    .then(normalizeSessionResponse)
-    .catch((error) => Promise.reject(normalizeError(error, { method: 'createSession', path, body })))
-}
-
-export const resumeSession = ({ sessionId, userInquiry, authentication, cancelToken }) => {
-  const path = `${SESSIONS_ENDPOINT}/${sessionId}/resume`
-  const url = getUrl({ authentication, path })
-  const body = { user_inquiry: userInquiry }
-
-  return axios
-    .post(url, body, getRequestConfig({ authentication, cancelToken }))
-    .then(normalizeSessionResponse)
-    .catch((error) => Promise.reject(normalizeError(error, { method: 'resumeSession', path, body })))
-}
+export const resumeSession = ({ sessionId, userInquiry, authentication, signal, onStatus }) =>
+  streamSession({
+    method: 'resumeSession',
+    path: `${SESSIONS_ENDPOINT}/${sessionId}/resume`,
+    body: { user_inquiry: userInquiry },
+    authentication,
+    signal,
+    onStatus,
+  })
 
 /**
  * The models endpoint isn't finalized yet, so accept either a list of plain strings

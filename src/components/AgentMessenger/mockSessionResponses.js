@@ -613,6 +613,14 @@ export const MOCK_SUMMARY_SESSION_RESPONSE = {
 // planning and data phases before the session closes on the summary.
 const SUMMARY_TURN_INDEX = 2
 
+// The status lines a streamed request sends while it runs, in the backend's own
+// wording. A real run may send only some of these, starting at any of them.
+export const MOCK_STATUS_LINES = [
+  { phase: 'planning', text: 'Thinking…' },
+  { phase: 'data', text: 'Fetching data…' },
+  { phase: 'summary', text: 'Writing the summary…' },
+]
+
 // Normalized the same way sessionService does, so mock mode and the real request path
 // hand the reducer an identical shape. `turnIndex` is how many agent turns this thread
 // has already had, which is what decides where in the phase sequence the mock is.
