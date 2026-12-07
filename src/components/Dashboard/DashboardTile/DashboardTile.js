@@ -254,6 +254,7 @@ export class DashboardTile extends React.Component {
 
   componentDidMount = () => {
     this._isMounted = true
+    this.drawnToken = this.getTileAuthentication()?.token
     // Save original tile config from DB when component mounts
     this.saveOriginalTileConfig(this.props.tile)
   }
@@ -262,7 +263,15 @@ export class DashboardTile extends React.Component {
     const thisPropsFiltered = this.getFilteredProps(this.props)
     const nextPropsFiltered = this.getFilteredProps(nextProps)
 
-    return !deepEqual(thisPropsFiltered, nextPropsFiltered) || !deepEqual(this.state, nextState)
+    return (
+      !deepEqual(thisPropsFiltered, nextPropsFiltered) ||
+      !deepEqual(this.state, nextState) ||
+      // The answer is drawn with the token the tile had when it rendered: QueryOutput, the toolbars and drilldowns are
+      // handed it and send it with their own requests (paging, sorting, CSV, drilldowns). So draw again once this
+      // tile's token has changed (multi-project dashboards), which deepEqual can't see: it compares
+      // getAuthenticationForProject by its source text.
+      this.getTileAuthentication(nextProps)?.token !== this.drawnToken
+    )
   }
 
   onUpdateFilterResponse = (localRTFilterResponse) => {
@@ -282,6 +291,7 @@ export class DashboardTile extends React.Component {
   }
 
   componentDidUpdate = (prevProps, prevState) => {
+    this.drawnToken = this.getTileAuthentication()?.token
     // OptionsToolbar remounts on every view<->edit toggle and reads this at construction time, so keep it live.
     if (this.state.responseRef?._isMounted) {
       this.wasFilteringBeforeRemount = !!this.state.responseRef.isFilteringTable()
@@ -443,11 +453,11 @@ export class DashboardTile extends React.Component {
   getTileAutoQLConfig = () => getTileScopedAutoQLConfig(this.props.autoQLConfig, this.props.tile)
 
   // authentication scoped to this tile's own project, if it has one and a token is cached for it (multi-project dashboards)
-  getTileAuthentication = () =>
+  getTileAuthentication = (props = this.props) =>
     getTileScopedAuthentication({
-      authentication: this.props.authentication,
-      tile: this.props.tile,
-      getAuthenticationForProject: this.props.getAuthenticationForProject,
+      authentication: props.authentication,
+      tile: props.tile,
+      getAuthenticationForProject: props.getAuthenticationForProject,
     })
 
   // Resolves true once this tile's per-project auth token is available (or not needed), false if it never arrives in time.

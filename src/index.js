@@ -24,6 +24,15 @@ export { DataAlertsTabbed, DataAlertsList, DataAlertRow } from './components/Not
 export { DataAlertDeleteDialog } from './components/Notifications/DataAlertDeleteDialog'
 export { DataAlertListItem } from './components/Notifications/DataAlerts/DataAlertListItem'
 export { CustomFilteredAlertModal } from './components/Notifications/CompositeAlerts/CustomFilteredAlertModal'
+export {
+  CombinedAlertModal,
+  isChainedCompositeAlert,
+  isCompositeAlert,
+  getSuggestedJoinColumnPairs,
+  getIntersectionPreview,
+  buildCombinedAlert,
+  parseCombinedAlert,
+} from './components/Notifications/CompositeAlerts/CombinedAlertModal'
 export { DataAlertModal } from './components/Notifications/DataAlertModal'
 export { ScheduleBuilder } from './components/Notifications/ScheduleBuilder'
 export { ConditionBuilder } from './components/Notifications/ConditionBuilder'

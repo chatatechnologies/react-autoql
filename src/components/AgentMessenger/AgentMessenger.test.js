@@ -10,8 +10,14 @@ import {
   MOCK_RESUME_SESSION_RESPONSE as resumeSessionResponse,
 } from './mockSessionResponses'
 import { AgentMessenger } from './index'
+import { installFetchFromPost, installTextCoding, ndjson, streamResponse } from './streamTestUtils'
 
 jest.mock('axios')
+installTextCoding()
+
+// The session requests go through fetch now; this stands in for the old post
+// mock (resolve { data } for a result line, reject { response } for an HTTP error).
+const post = jest.fn()
 
 // Captured API payloads, used verbatim: create carries a session_id and a single text
 // item, resume carries no session_id and a 22-column table followed by text.
@@ -44,6 +50,7 @@ describe('AgentMessenger', () => {
     axios.CancelToken = { source: () => ({ token: 'token', cancel: jest.fn() }) }
     axios.isCancel = () => false
     axios.get.mockResolvedValue({ data: [] })
+    installFetchFromPost(post)
   })
 
   afterEach(() => jest.clearAllMocks())
@@ -56,30 +63,28 @@ describe('AgentMessenger', () => {
   })
 
   it('creates a session on the first message and resumes it after that', async () => {
-    axios.post.mockResolvedValueOnce(CREATE_RESPONSE).mockResolvedValueOnce(RESUME_RESPONSE)
+    post.mockResolvedValueOnce(CREATE_RESPONSE).mockResolvedValueOnce(RESUME_RESPONSE)
 
     renderMessenger()
 
     await sendMessage('How did the Eagles do?')
     await waitFor(() => expect(screen.getByText(CREATE_TEXT)).toBeInTheDocument())
 
-    expect(axios.post.mock.calls[0][0]).toContain('/autoql/api/v1/sessions')
-    expect(axios.post.mock.calls[0][0]).not.toContain('/resume')
-    expect(axios.post.mock.calls[0][1]).toEqual({
+    expect(post.mock.calls[0][0]).toContain('/autoql/api/v1/sessions')
+    expect(post.mock.calls[0][0]).not.toContain('/resume')
+    expect(post.mock.calls[0][1]).toEqual({
       user_inquiry: 'How did the Eagles do?',
     })
 
     await sendMessage('Compare it to last season')
 
     await waitFor(() =>
-      expect(axios.post.mock.calls[1][0]).toContain(
-        '/autoql/api/v1/sessions/efe31e82-4e81-4b07-8d58-06fbc6557296/resume',
-      ),
+      expect(post.mock.calls[1][0]).toContain('/autoql/api/v1/sessions/efe31e82-4e81-4b07-8d58-06fbc6557296/resume'),
     )
   })
 
   it('renders a table-then-text response in the order the API sent it', async () => {
-    axios.post.mockResolvedValueOnce({
+    post.mockResolvedValueOnce({
       data: { session_id: 'abc-123', response_items: resumeSessionResponse.response_items },
     })
 
@@ -94,7 +99,7 @@ describe('AgentMessenger', () => {
   })
 
   it('falls back to a status item for an unrecognized response type', async () => {
-    axios.post.mockResolvedValueOnce({
+    post.mockResolvedValueOnce({
       data: { session_id: 'abc-123', response_items: [{ type: 'hologram', data: {} }] },
     })
 
@@ -107,7 +112,7 @@ describe('AgentMessenger', () => {
   })
 
   it('shows a failed request as an error item rather than an empty message', async () => {
-    axios.post.mockRejectedValueOnce({ response: { status: 500, data: { message: 'Server exploded' } } })
+    post.mockRejectedValueOnce({ response: { status: 500, data: { message: 'Server exploded' } } })
 
     renderMessenger()
     await sendMessage('Break it')
@@ -117,7 +122,7 @@ describe('AgentMessenger', () => {
 
   it('speaks a 409 `detail` message as the agent rather than boxing it as an error', async () => {
     const detail = 'Session has already completed and cannot accept further messages.'
-    axios.post.mockRejectedValueOnce({ response: { status: 409, data: { detail } } })
+    post.mockRejectedValueOnce({ response: { status: 409, data: { detail } } })
 
     const { container } = renderMessenger()
     await sendMessage('Carry on')
@@ -155,7 +160,7 @@ describe('AgentMessenger', () => {
     })
 
     it('labels a response with the phase it came back on', async () => {
-      axios.post.mockResolvedValueOnce({
+      post.mockResolvedValueOnce({
         data: {
           session_id: 'abc-123',
           meta_data: { phase: 'planning', session_status: 'inprogress' },
@@ -172,7 +177,7 @@ describe('AgentMessenger', () => {
     })
 
     it('takes the composer away and offers a new conversation once the session completes', async () => {
-      axios.post.mockResolvedValueOnce(completedResponse())
+      post.mockResolvedValueOnce(completedResponse())
 
       renderMessenger()
       await sendMessage('How did the Eagles do?')
@@ -186,7 +191,7 @@ describe('AgentMessenger', () => {
     })
 
     it('opens an empty thread from a completed session, since the question was answered', async () => {
-      axios.post.mockResolvedValueOnce(completedResponse())
+      post.mockResolvedValueOnce(completedResponse())
 
       renderMessenger()
       await sendMessage('How did the Eagles do?')
@@ -197,11 +202,11 @@ describe('AgentMessenger', () => {
       expect(screen.getAllByRole('tab')).toHaveLength(2)
       // Nothing carried over - unlike an expired session, this question got its answer.
       expect(screen.getByRole('textbox')).toHaveValue('')
-      expect(axios.post).toHaveBeenCalledTimes(1)
+      expect(post).toHaveBeenCalledTimes(1)
     })
 
     it('leaves the composer alone on a session status it does not recognize', async () => {
-      axios.post.mockResolvedValueOnce({
+      post.mockResolvedValueOnce({
         data: {
           session_id: 'abc-123',
           meta_data: { phase: 'data', session_status: 'paused_for_review' },
@@ -222,7 +227,7 @@ describe('AgentMessenger', () => {
 
     // Establishes a session, then 409s the follow-up.
     const reachEndedSession = async (props) => {
-      axios.post
+      post
         .mockResolvedValueOnce(CREATE_RESPONSE)
         .mockRejectedValueOnce({ response: { status: 409, data: { detail: SESSION_ENDED } } })
 
@@ -246,7 +251,7 @@ describe('AgentMessenger', () => {
 
       // Nothing is re-sent behind the user's back: the follow-up may not survive the
       // move to a session with no history, so it's theirs to decide.
-      expect(axios.post).toHaveBeenCalledTimes(2)
+      expect(post).toHaveBeenCalledTimes(2)
       expect(onErrorCallback).not.toHaveBeenCalled()
     })
 
@@ -258,7 +263,7 @@ describe('AgentMessenger', () => {
       expect(screen.getAllByRole('tab')).toHaveLength(2)
       // Drafted, not sent - they get to reword it for a session with no history.
       expect(screen.getByRole('textbox')).toHaveValue('Compare it to last season')
-      expect(axios.post).toHaveBeenCalledTimes(2)
+      expect(post).toHaveBeenCalledTimes(2)
 
       // The dead thread is still there to refer back to while they edit.
       expect(screen.getByText(SESSION_ENDED)).toBeInTheDocument()
@@ -278,7 +283,7 @@ describe('AgentMessenger', () => {
     const threadRowCount = () => screen.getAllByRole('tab').length
 
     it('opens a new thread with its own empty transcript', async () => {
-      axios.post.mockResolvedValueOnce(CREATE_RESPONSE)
+      post.mockResolvedValueOnce(CREATE_RESPONSE)
 
       renderMessenger()
       await sendMessage('How did the Eagles do?')
@@ -292,7 +297,7 @@ describe('AgentMessenger', () => {
     })
 
     it('gives each thread its own session, so the second message creates rather than resumes', async () => {
-      axios.post.mockResolvedValue(CREATE_RESPONSE)
+      post.mockResolvedValue(CREATE_RESPONSE)
 
       renderMessenger()
       await sendMessage('First thread question')
@@ -300,12 +305,12 @@ describe('AgentMessenger', () => {
       fireEvent.click(screen.getByLabelText('New thread'))
       await sendMessage('Second thread question')
 
-      await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(2))
-      expect(axios.post.mock.calls[1][0]).not.toContain('/resume')
+      await waitFor(() => expect(post).toHaveBeenCalledTimes(2))
+      expect(post.mock.calls[1][0]).not.toContain('/resume')
     })
 
     it('discards a closed thread and leaves a fresh one when it was the last', async () => {
-      axios.post.mockResolvedValueOnce(CREATE_RESPONSE)
+      post.mockResolvedValueOnce(CREATE_RESPONSE)
 
       renderMessenger()
       await sendMessage('How did the Eagles do?')
@@ -330,7 +335,7 @@ describe('AgentMessenger', () => {
     })
 
     it('exposes the full title for hover, since long ones are ellipsised', async () => {
-      axios.post.mockResolvedValueOnce(CREATE_RESPONSE)
+      post.mockResolvedValueOnce(CREATE_RESPONSE)
       const question = 'How did the Eagles do against the spread this season?'
 
       renderMessenger()
@@ -344,7 +349,7 @@ describe('AgentMessenger', () => {
     })
 
     it('names a thread after the first question asked in it', async () => {
-      axios.post.mockResolvedValueOnce(CREATE_RESPONSE)
+      post.mockResolvedValueOnce(CREATE_RESPONSE)
 
       renderMessenger()
       await sendMessage('How did the Eagles do?')
@@ -353,7 +358,7 @@ describe('AgentMessenger', () => {
     })
 
     it('offers a retry on a failed request that re-sends the question', async () => {
-      axios.post
+      post
         .mockRejectedValueOnce({ response: { status: 500, data: { message: 'Server exploded' } } })
         .mockResolvedValueOnce(CREATE_RESPONSE)
 
@@ -365,8 +370,8 @@ describe('AgentMessenger', () => {
         fireEvent.click(screen.getByText('Try again'))
       })
 
-      await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(2))
-      expect(axios.post.mock.calls[1][1].user_inquiry).toBe('How did the Eagles do?')
+      await waitFor(() => expect(post).toHaveBeenCalledTimes(2))
+      expect(post.mock.calls[1][1].user_inquiry).toBe('How did the Eagles do?')
     })
   })
 
@@ -377,7 +382,7 @@ describe('AgentMessenger', () => {
       await sendMessage('How did the Eagles do?')
       await waitFor(() => expect(screen.getByText(CREATE_TEXT)).toBeInTheDocument(), { timeout: 3000 })
 
-      expect(axios.post).not.toHaveBeenCalled()
+      expect(post).not.toHaveBeenCalled()
       expect(axios.get).not.toHaveBeenCalled()
     })
 
@@ -395,17 +400,141 @@ describe('AgentMessenger', () => {
       expect(screen.getByText('17 rows · 22 cols')).toBeInTheDocument()
     })
 
-    it('offers no way to stop a request in flight', async () => {
+    it('shows fake status lines while the mock request runs', async () => {
       renderMessenger({ enableMockResponses: true })
 
       await sendMessage('How did the Eagles do?')
 
-      // Cancelling would only drop the request on our side - the backend session
-      // keeps going - so the send button just stays disabled until the answer lands.
-      expect(screen.queryByLabelText('Stop generating')).not.toBeInTheDocument()
-      expect(screen.getByLabelText('Send message')).toBeDisabled()
-
+      // The create payload comes back on the planning phase, so that's as far as it gets.
+      await waitFor(() => expect(screen.getByText('Thinking…')).toBeInTheDocument(), { timeout: 3000 })
       await waitFor(() => expect(screen.getByText(CREATE_TEXT)).toBeInTheDocument(), { timeout: 3000 })
+      expect(screen.queryByText('Thinking…')).not.toBeInTheDocument()
+      expect(screen.queryByText('Writing the summary…')).not.toBeInTheDocument()
+    })
+  })
+
+  describe('streamed progress', () => {
+    // Sends the given lines, then holds the stream open until release() is called
+    // (or the request is aborted).
+    const holdStreamOpen = (lines) => {
+      let release
+      const held = new Promise((resolve) => (release = resolve))
+
+      global.fetch = jest.fn((url, init) =>
+        Promise.resolve(streamResponse([ndjson(lines) + '\n', () => held], { signal: init.signal })),
+      )
+
+      return (finalLines = []) => release(ndjson(finalLines) + '\n')
+    }
+
+    it('shows each status line beside the thinking dots, then clears it with the answer', async () => {
+      const release = holdStreamOpen([
+        { type: 'status', data: { phase: 'planning', text: 'Thinking…' } },
+        { type: 'status', data: { phase: 'data', text: 'Fetching data…' } },
+      ])
+
+      renderMessenger()
+      await sendMessage('How did the Eagles do?')
+
+      await waitFor(() => expect(screen.getByText('Fetching data…')).toBeInTheDocument())
+      // Only the latest line is shown.
+      expect(screen.queryByText('Thinking…')).not.toBeInTheDocument()
+
+      await act(async () => {
+        release([{ type: 'result', data: createSessionResponse }])
+      })
+
+      await waitFor(() => expect(screen.getByText(CREATE_TEXT)).toBeInTheDocument())
+      expect(screen.queryByText('Fetching data…')).not.toBeInTheDocument()
+    })
+
+    it('shows an error line the same way as an HTTP error', async () => {
+      const release = holdStreamOpen([{ type: 'status', data: { phase: 'data', text: 'Fetching data…' } }])
+
+      renderMessenger()
+      await sendMessage('How did the Eagles do?')
+      await waitFor(() => expect(screen.getByText('Fetching data…')).toBeInTheDocument())
+
+      await act(async () => {
+        release([{ type: 'error', data: { status_code: 500, detail: 'The data fetch failed.' } }])
+      })
+
+      await waitFor(() => expect(screen.getByText('The data fetch failed.')).toBeInTheDocument())
+      expect(screen.getByText('Try again')).toBeInTheDocument()
+    })
+
+    it('swaps send for a stop button that aborts the fetch', async () => {
+      holdStreamOpen([{ type: 'status', data: { phase: 'planning', text: 'Thinking…' } }])
+      const onErrorCallback = jest.fn()
+
+      renderMessenger({ onErrorCallback })
+      await sendMessage('How did the Eagles do?')
+      await waitFor(() => expect(screen.getByText('Thinking…')).toBeInTheDocument())
+
+      expect(screen.queryByLabelText('Send message')).not.toBeInTheDocument()
+      const { signal } = global.fetch.mock.calls[0][1]
+      expect(signal.aborted).toBe(false)
+
+      const stopButton = screen.getByLabelText('Stop')
+      stopButton.focus()
+      await act(async () => {
+        fireEvent.click(stopButton)
+      })
+
+      // Same element, now Send, and focus is back in the input for the next question.
+      expect(screen.getByLabelText('Send message')).toBe(stopButton)
+      expect(document.activeElement).toBe(screen.getByRole('textbox'))
+
+      // The signal is what makes the backend cancel the run - not just the UI.
+      expect(signal.aborted).toBe(true)
+      expect(screen.queryByText('Thinking…')).not.toBeInTheDocument()
+      expect(screen.getByLabelText('Send message')).toBeInTheDocument()
+      expect(screen.queryByText('Try again')).not.toBeInTheDocument()
+      expect(onErrorCallback).not.toHaveBeenCalled()
+    })
+
+    it('treats a thread stopped before its first answer as new, with the question back in the input', async () => {
+      holdStreamOpen([{ type: 'status', data: { phase: 'planning', text: 'Thinking…' } }])
+
+      renderMessenger()
+      await sendMessage('How did the Eagles do?')
+      await waitFor(() => expect(screen.getByText('Thinking…')).toBeInTheDocument())
+
+      await act(async () => {
+        fireEvent.click(screen.getByLabelText('Stop'))
+      })
+
+      // No session was started, so nothing in the transcript suggests the agent has it.
+      expect(screen.getByRole('textbox')).toHaveValue('How did the Eagles do?')
+      expect(document.querySelector('.react-autoql-session-tab-title').textContent).toBe('New thread')
+      expect(document.querySelector('.react-autoql-agent-message')).toBeNull()
+
+      installFetchFromPost(post)
+      post.mockResolvedValueOnce(CREATE_RESPONSE)
+      await sendMessage('How did the Eagles do?')
+
+      await waitFor(() => expect(screen.getByText(CREATE_TEXT)).toBeInTheDocument())
+      expect(post.mock.calls[0][0]).not.toContain('/resume')
+    })
+
+    it('keeps the transcript when a later message is stopped, since the session goes on', async () => {
+      post.mockResolvedValueOnce(CREATE_RESPONSE)
+
+      renderMessenger()
+      await sendMessage('How did the Eagles do?')
+      await waitFor(() => expect(screen.getByText(CREATE_TEXT)).toBeInTheDocument())
+
+      holdStreamOpen([{ type: 'status', data: { phase: 'data', text: 'Fetching data…' } }])
+      await sendMessage('Compare it to last season')
+      await waitFor(() => expect(screen.getByText('Fetching data…')).toBeInTheDocument())
+
+      await act(async () => {
+        fireEvent.click(screen.getByLabelText('Stop'))
+      })
+
+      expect(screen.getByText('Compare it to last season')).toBeInTheDocument()
+      expect(screen.getByText(CREATE_TEXT)).toBeInTheDocument()
+      expect(screen.getByRole('textbox')).toHaveValue('')
     })
   })
 
@@ -413,7 +542,7 @@ describe('AgentMessenger', () => {
     beforeEach(() => localStorage.clear())
 
     it('recalls sent messages with the arrow keys, newest first', async () => {
-      axios.post.mockResolvedValue(CREATE_RESPONSE)
+      post.mockResolvedValue(CREATE_RESPONSE)
 
       renderMessenger()
       await sendMessage('First question')
@@ -466,7 +595,7 @@ describe('AgentMessenger', () => {
     })
 
     it('does not send a model with the request', async () => {
-      axios.post.mockResolvedValueOnce(CREATE_RESPONSE)
+      post.mockResolvedValueOnce(CREATE_RESPONSE)
 
       renderMessenger({
         models: [
@@ -478,7 +607,7 @@ describe('AgentMessenger', () => {
 
       await sendMessage('Which model is this?')
 
-      expect(axios.post.mock.calls[0][1]).not.toHaveProperty('llm_model')
+      expect(post.mock.calls[0][1]).not.toHaveProperty('llm_model')
     })
   })
 
@@ -486,7 +615,7 @@ describe('AgentMessenger', () => {
     const SESSION_ID = 'efe31e82-4e81-4b07-8d58-06fbc6557296'
 
     it('stays hidden with debug off', async () => {
-      axios.post.mockResolvedValueOnce(CREATE_RESPONSE)
+      post.mockResolvedValueOnce(CREATE_RESPONSE)
 
       // Passed explicitly: the default is temporarily true while this is being tested.
       renderMessenger({ debug: false })
@@ -500,7 +629,7 @@ describe('AgentMessenger', () => {
       const writeText = jest.fn().mockResolvedValue()
       Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
 
-      axios.post.mockResolvedValueOnce(CREATE_RESPONSE)
+      post.mockResolvedValueOnce(CREATE_RESPONSE)
 
       renderMessenger({ debug: true })
 

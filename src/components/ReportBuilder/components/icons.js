@@ -25,6 +25,14 @@ const PATHS = {
       <path d='M1.8 8h12.4' strokeDasharray='2.4 2' />
     </>
   ),
+  // A picture: hills under the sun, in a frame.
+  image: (
+    <>
+      <rect x='2' y='3' width='12' height='10' rx='1.5' />
+      <circle cx='5.6' cy='6.3' r='1.1' />
+      <path d='M2.6 11.6l3.4-3.2 2.5 2.2 2.2-2 2.7 2.5' />
+    </>
+  ),
   // A new report.
   new: (
     <>

@@ -3,6 +3,7 @@ import { shallow } from 'enzyme'
 
 import { findByTestAttr } from '../../../../test/testUtils'
 import { Dashboard } from '../Dashboard'
+import { DashboardToolbar } from '../../DashboardToolbar'
 
 const defaultProps = Dashboard.defaultProps
 
@@ -20,6 +21,12 @@ describe('renders correctly', () => {
     const wrapper = setup()
     const dashboardComponent = findByTestAttr(wrapper, 'react-autoql-dashboard')
     expect(dashboardComponent.exists()).toBe(true)
+  })
+
+  test('passes the host’s delete wording to the toolbar', () => {
+    const deleteDashboardText = { menuItem: 'Stop sharing', confirmButton: 'Stop sharing' }
+    const wrapper = setup({ showToolbar: true, isProjectDashboard: true, deleteDashboardText })
+    expect(wrapper.find(DashboardToolbar).prop('deleteDashboardText')).toEqual(deleteDashboardText)
   })
 })
 

@@ -75,3 +75,87 @@ describe('DashboardToolbar options menu visibility', () => {
     wrapper.unmount()
   })
 })
+
+describe('DashboardToolbar delete confirmation', () => {
+  const deleteModal = (wrapper) =>
+    wrapper.findWhere((n) => n.prop('onConfirm') && n.prop('confirmText') !== 'Discard Changes').first()
+  const deleteModalText = (wrapper) => shallow(<div>{deleteModal(wrapper).prop('children')}</div>).text()
+
+  it('warns that a shared (project) dashboard is deleted for everyone who can see it', () => {
+    const wrapper = setup({ isProjectDashboard: true, isEditable: true })
+    expect(deleteModal(wrapper).prop('confirmText')).toBe('Delete for everyone')
+    expect(deleteModalText(wrapper)).toContain('Delete this Dashboard for everyone?')
+    expect(deleteModalText(wrapper)).toContain(
+      'It’s a shared Dashboard, so deleting it removes it for everyone who can see it, along with all its Tiles.',
+    )
+    wrapper.unmount()
+  })
+
+  it('keeps the usual confirmation on a custom dashboard', () => {
+    const wrapper = setup({ isProjectDashboard: false, isEditable: true })
+    expect(deleteModal(wrapper).prop('confirmText')).toBe('Delete Dashboard')
+    expect(deleteModalText(wrapper)).toContain('Are you sure you want to delete this Dashboard?')
+    expect(deleteModalText(wrapper)).not.toContain('for everyone')
+    wrapper.unmount()
+  })
+
+  it('still deletes the dashboard when the shared warning is confirmed', () => {
+    const onDeleteClick = jest.fn()
+    const wrapper = setup({ isProjectDashboard: true, isEditable: true, onDeleteClick })
+    deleteModal(wrapper).prop('onConfirm')()
+    expect(onDeleteClick).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  describe('with wording from the host (deleteDashboardText)', () => {
+    const STOP_SHARING = {
+      menuItem: 'Stop sharing',
+      title: 'Stop sharing this dashboard?',
+      body: 'It’s removed from Shared dashboards for everyone in your firm.',
+      confirmButton: 'Stop sharing',
+    }
+    const deleteItem = (wrapper) =>
+      shallow(wrapper.instance().optionsMenu()).findWhere((n) => n.prop('icon') === 'trash')
+
+    it('labels the menu item "Delete Dashboard" when the host passes nothing', () => {
+      const wrapper = setup({ isProjectDashboard: true, isEditable: true })
+      expect(deleteItem(wrapper).prop('title')).toBe('Delete Dashboard')
+      wrapper.unmount()
+    })
+
+    it('uses the host’s wording for the menu item and the whole confirmation', () => {
+      const wrapper = setup({ isProjectDashboard: true, isEditable: true, deleteDashboardText: STOP_SHARING })
+      expect(deleteItem(wrapper).prop('title')).toBe('Stop sharing')
+      expect(deleteModal(wrapper).prop('confirmText')).toBe('Stop sharing')
+      expect(deleteModalText(wrapper)).toBe(
+        'Stop sharing this dashboard?It’s removed from Shared dashboards for everyone in your firm.',
+      )
+      wrapper.unmount()
+    })
+
+    it('keeps the default text for any field the host leaves out', () => {
+      const wrapper = setup({
+        isProjectDashboard: true,
+        isEditable: true,
+        deleteDashboardText: { menuItem: 'Stop sharing' },
+      })
+      expect(deleteItem(wrapper).prop('title')).toBe('Stop sharing')
+      expect(deleteModal(wrapper).prop('confirmText')).toBe('Delete for everyone')
+      expect(deleteModalText(wrapper)).toContain('Delete this Dashboard for everyone?')
+      wrapper.unmount()
+    })
+
+    it('still calls onDeleteClick when the renamed action is confirmed', () => {
+      const onDeleteClick = jest.fn()
+      const wrapper = setup({
+        isProjectDashboard: true,
+        isEditable: true,
+        deleteDashboardText: STOP_SHARING,
+        onDeleteClick,
+      })
+      deleteModal(wrapper).prop('onConfirm')()
+      expect(onDeleteClick).toHaveBeenCalledTimes(1)
+      wrapper.unmount()
+    })
+  })
+})

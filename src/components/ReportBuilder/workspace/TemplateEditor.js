@@ -616,6 +616,7 @@ export class TemplateEditor extends React.Component {
         onChange={this.onChange}
         readOnly={filling || !!this.lockedReason()}
         dataFill={this.dataFill()}
+        isTemplate
       />
     )
   }

@@ -24,6 +24,7 @@ import { ErrorBoundary } from '../../containers/ErrorHOC'
 import { withTheme } from '../../theme'
 import { authenticationType, autoQLConfigType, dataFormattingType, valueActionCallbacksType } from '../../props/types'
 import { buildDashboardSource } from './dashboardSource'
+import { getTileScopedAuthentication, getTileScopedAutoQLConfig } from './tileQueryConfig'
 import { isSm, subscribeToScreenSize } from '../../js/breakpoints'
 
 import './Dashboard.scss'
@@ -169,6 +170,14 @@ class DashboardWithoutTheme extends React.Component {
     showProjectIndicator: PropTypes.bool,
     // Whether this dashboard is project-based (PROJECT type), as opposed to a CUSTOM dashboard
     isProjectDashboard: PropTypes.bool,
+    // Text for the Options menu's delete item and its confirmation, for a host whose word for removing this dashboard
+    // isn't "delete" (e.g. "Stop sharing" a shared copy). Fields left out keep the toolbar's default text.
+    deleteDashboardText: PropTypes.shape({
+      menuItem: PropTypes.string,
+      title: PropTypes.string,
+      body: PropTypes.string,
+      confirmButton: PropTypes.string,
+    }),
   }
 
   static defaultProps = {
@@ -201,6 +210,7 @@ class DashboardWithoutTheme extends React.Component {
     stopEditingCallback: () => {},
     onSaveClick: () => {},
     onDeleteCallback: () => {},
+    deleteDashboardText: undefined,
     dashboardId: undefined,
     enableAutoRefresh: false,
     slicerSuggestion: undefined,
@@ -256,7 +266,16 @@ class DashboardWithoutTheme extends React.Component {
   }
 
   shouldComponentUpdate = (nextProps, nextState) => {
-    return !deepEqual(this.props, nextProps) || !deepEqual(this.state, nextState)
+    return (
+      // A new getAuthenticationForProject or onTileAuthExpired from the host (multi-project dashboards), such as one
+      // holding a token that has just arrived, must reach the tiles: compared by identity, because deepEqual compares
+      // functions by their source text, so to it the new one would look the same as the old. Tiles whose token hasn't
+      // changed don't draw again (DashboardTile's shouldComponentUpdate).
+      nextProps.getAuthenticationForProject !== this.props.getAuthenticationForProject ||
+      nextProps.onTileAuthExpired !== this.props.onTileAuthExpired ||
+      !deepEqual(this.props, nextProps) ||
+      !deepEqual(this.state, nextState)
+    )
   }
 
   componentDidUpdate = (prevProps, prevState) => {
@@ -1374,6 +1393,15 @@ class DashboardWithoutTheme extends React.Component {
     })
   }
 
+  // The tile the open drilldown came from, while it's still on the dashboard.
+  getDrilldownTile = (tiles) => {
+    const tileId = this.state.activeDrilldownTile
+    if (!tileId) {
+      return undefined
+    }
+    return (tiles || []).find((tile) => tile?.i === tileId || tile?.key === tileId)
+  }
+
   renderEmptyDashboardMessage = () => {
     if (this.props.isEditable && !this.props.isEditing) {
       return (
@@ -1554,6 +1582,10 @@ class DashboardWithoutTheme extends React.Component {
 
     const isAnyTileExecuting = this.state.executingTileKeys.size > 0
 
+    // A drilldown is asked on its tile's own project (multi-project dashboards), so the pop-up's own requests (paging,
+    // CSV, further drilldowns) go with that project's authentication and projectId too.
+    const drilldownTile = this.getDrilldownTile(tiles)
+
     return (
       <ErrorBoundary>
         <>
@@ -1563,6 +1595,7 @@ class DashboardWithoutTheme extends React.Component {
               isEditing={this.props.isEditing}
               isEditable={this.props.isEditable}
               isProjectDashboard={this.props.isProjectDashboard}
+              deleteDashboardText={this.props.deleteDashboardText}
               tooltipID={this.TOOLTIP_ID}
               title={this.props.title}
               onEditClick={this.props.startEditingCallback}
@@ -1607,8 +1640,16 @@ class DashboardWithoutTheme extends React.Component {
             {tiles.length ? this.renderTiles(dirtyTileKeys, failedTileKeys) : this.renderEmptyDashboardMessage()}
           </div>
           <DrilldownModal
-            authentication={this.props.authentication}
-            autoQLConfig={this.props.autoQLConfig}
+            authentication={getTileScopedAuthentication({
+              authentication: this.props.authentication,
+              tile: drilldownTile,
+              getAuthenticationForProject: this.props.getAuthenticationForProject,
+            })}
+            autoQLConfig={
+              drilldownTile?.projectId === undefined || drilldownTile?.projectId === null
+                ? this.props.autoQLConfig
+                : getTileScopedAutoQLConfig(this.props.autoQLConfig, drilldownTile)
+            }
             dataFormatting={this.props.dataFormatting}
             isOpen={this.state.isDrilldownModalVisible}
             onClose={this.closeDrilldownModal}

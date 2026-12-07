@@ -36,6 +36,9 @@ import {
 import { buildTileIndex, resolveTile } from './model/tiles'
 import { filterLocksKey, summarizeFilterLocks } from './model/filterLocks'
 import { approveReport, heldApproval, withoutApproval } from './model/approval'
+import { coverDefaults, setCoverPart } from './model/cover'
+import { fitsInReport } from './model/images'
+import { carriesFiles, imageFileOf, imageFileProblem, readImageFile } from './run/imageFile'
 import { getDataBlockView, isCapture } from './model/blockView'
 import {
   getAnalysisBlocker,
@@ -58,6 +61,8 @@ import { BrandingDialog } from './components/BrandingDialog'
 import { ConfirmDialog } from './components/ConfirmDialog'
 import { Icon } from './components/icons'
 import { Sheet } from './components/Sheet'
+import { CoverSheet } from './components/CoverSheet'
+import { COVER_ID } from './components/Cover'
 import { EditorPagination } from './components/EditorPagination'
 import { getStartPages, isPrintable } from './layout/paginate'
 import { PropertiesPanel, readPanelOpen, storePanelOpen } from './components/PropertiesPanel'
@@ -214,6 +219,20 @@ export class ReportBuilderWithoutTheme extends React.Component {
     // approved: a copy of it (a template made from it, a report started from that), or the report changed anywhere
     // (Add to Report, say), is a draft.
     reportId: PropTypes.string,
+    // Images, and a cover that's edited on its page (RW-391). Image blocks hold a picture chosen, dropped or pasted, with
+    // a caption under it; an image pasted or dropped anywhere else on the report becomes one. With Cover page on, the
+    // cover is the editor's first page: a hero image, the title with a few lines under it, who the report is prepared
+    // for (its filter lock, until that's typed over) and by (`userName`, until typed over), and a disclosure. The
+    // images are kept in the report, made smaller first (model/images.js). A template keeps them only where AutoQL's
+    // report service does (RW-392), so it's off by default; a report that has them shows and prints them either way.
+    enableCoverAndImages: PropTypes.bool,
+    // With enableCoverAndImages: the signed-in user's name, who a cover says prepared the report until it's typed over.
+    userName: PropTypes.string,
+    // The report is a template, edited in Manage templates (RW-400). Each report started from it says on its cover what
+    // it's for and who prepared it, so the template's cover, in the editor and its preview, says what goes in those
+    // lines rather than a household or a name, and they aren't typed in. AutoQL's report service keeps a line taken
+    // off, and leaves out one typed over (RW-392).
+    isTemplate: PropTypes.bool,
     className: PropTypes.string,
   }
 
@@ -247,6 +266,9 @@ export class ReportBuilderWithoutTheme extends React.Component {
     enableApproval: false,
     approverName: undefined,
     reportId: undefined,
+    enableCoverAndImages: false,
+    userName: undefined,
+    isTemplate: false,
     className: undefined,
   }
 
@@ -317,11 +339,16 @@ export class ReportBuilderWithoutTheme extends React.Component {
       lockChangedAt: null,
       // The approval question open (enableApproval): 'approve', or 'edit' for an approved report; null for none.
       approvalDialog: null,
+      // An image's block id, or COVER_ID for the cover's → { reading } while it's read, { error } when it couldn't be
+      // kept (enableCoverAndImages).
+      imageWork: {},
     }
     this.pendingSeq = 0
     this.pendingSeqs = {} // blockId → the seq of the one wait that may still land
     this.pendingAborts = {} // blockId → the AbortController of a question on its way
     this.brandingSeq = 0
+    this.imageSeq = 0
+    this.imageSeqs = {} // an image's block id (or COVER_ID) → the seq of the one read that may still land
   }
 
   componentDidMount() {
@@ -630,7 +657,13 @@ export class ReportBuilderWithoutTheme extends React.Component {
 
   onTitleChange = (title) => this.change(setTitle(this.getLatestReport(), title))
 
-  onPageChange = (patch) => this.change(updatePageSetup(this.getLatestReport(), patch))
+  onPageChange = (patch) => {
+    // The cover put away: what was said about reading its image goes too (enableCoverAndImages).
+    if (patch.coverPage === false) {
+      this.forgetImage(COVER_ID)
+    }
+    this.change(updatePageSetup(this.getLatestReport(), patch))
+  }
 
   onFilterLocksChange = (locks) => {
     this.change(setSessionFilterLocks(this.getLatestReport(), locks))
@@ -682,6 +715,8 @@ export class ReportBuilderWithoutTheme extends React.Component {
       }
       this.change(removeBlock(report, id))
       this.offerUndoRemove(report.blocks[index], index)
+      // An Image block's image being read, or what was said about one that wasn't kept, goes with it.
+      this.forgetImage(id)
       if (this.state.selectedId === id) {
         this.setState({ selectedId: null })
       }
@@ -720,7 +755,7 @@ export class ReportBuilderWithoutTheme extends React.Component {
   onFormattingBarLeave = () => this.setState({ richEditor: null, richBlockId: null })
 
   onCanvasMouseDown = (e) => {
-    if (!e.target.closest?.(`.${RB}-block`)) {
+    if (!e.target.closest?.(`.${RB}-block, [data-cover-sheet]`)) {
       this.setState({ selectedId: null })
     }
   }
@@ -827,6 +862,175 @@ export class ReportBuilderWithoutTheme extends React.Component {
     const saved = await saveOrgBranding({ authentication: this.props.authentication, branding })
     if (this.mounted) {
       this.setState({ orgBranding: saved, brandingReady: true })
+    }
+  }
+
+  // ---------------------------------------------------------------- the cover and images (enableCoverAndImages, RW-391)
+
+  // Images are chosen, dropped and pasted, and the cover's edited on its page, where the host turns it on. A report that
+  // has them shows and prints them either way.
+  canEditImages = () => !!this.props.enableCoverAndImages && !this.props.readOnly && !this.isLocked()
+
+  // The cover is the editor's first page while the report has one.
+  showsCoverSheet = (report) => !!this.props.enableCoverAndImages && !!report.page.coverPage
+
+  onCoverPart = (part, value) => {
+    // Its image changed (taken off, say): an image still being read for it, or what was said about one, goes.
+    if (part === 'image') {
+      this.forgetImage(COVER_ID)
+    }
+    this.change(setCoverPart(this.getLatestReport(), part, value))
+  }
+
+  onCaptionChange = (id, caption) => this.change(updateBlock(this.getLatestReport(), id, { caption }))
+
+  // An image being read for `key` is dropped when it comes, and what was said about one is cleared.
+  forgetImage = (key) => {
+    delete this.imageSeqs[key]
+    this.setImageWork(key, null)
+  }
+
+  setImageWork = (key, work) =>
+    this.setState((state) => {
+      if (!work && !state.imageWork[key]) {
+        return null
+      }
+      const imageWork = { ...state.imageWork }
+      if (work) {
+        imageWork[key] = work
+      } else {
+        delete imageWork[key]
+      }
+      return { imageWork }
+    })
+
+  // An image chosen, dropped or pasted, read (run/imageFile.js) for `key`: an Image block's id, or COVER_ID for the
+  // cover's hero image. How that's going shows where it's going (state.imageWork). It's kept if its Image block is still
+  // there, and only where the report can still be saved with it; a newer image for the same place takes over. With
+  // `madeForIt`, the Image block was made for this image (takeImage): if the image isn't kept, the block goes again,
+  // and why is said over the report.
+  readImage = (key, file, { madeForIt = false } = {}) => {
+    if (!this.canEditImages() || !file) {
+      return
+    }
+    this.imageSeq += 1
+    const seq = this.imageSeq
+    this.imageSeqs[key] = seq
+    this.setImageWork(key, { reading: true })
+    const current = () => this.mounted && this.imageSeqs[key] === seq
+    const notKept = (why) => {
+      const report = this.getLatestReport()
+      const made = madeForIt && report.blocks.find((block) => block.id === key && block.type === 'image')
+      if (made && !made.image) {
+        this.setImageWork(key, null)
+        this.change(removeBlock(report, key))
+        this.setState((state) => ({
+          notice: STRINGS.image.notAdded(why),
+          selectedId: state.selectedId === key ? null : state.selectedId,
+        }))
+        return
+      }
+      this.setImageWork(key, { error: why })
+    }
+    readImageFile(file).then(
+      (image) => {
+        if (!current()) {
+          return
+        }
+        delete this.imageSeqs[key]
+        const report = this.getLatestReport()
+        let next = null
+        if (key === COVER_ID) {
+          next = setCoverPart(report, 'image', image)
+        } else if (report.blocks.some((block) => block.id === key && block.type === 'image')) {
+          next = updateBlock(report, key, { image })
+        }
+        if (next && !fitsInReport(next)) {
+          notKept(STRINGS.image.errors['report-full'])
+          return
+        }
+        this.setImageWork(key, null)
+        if (next) {
+          this.change(next)
+        }
+      },
+      (error) => {
+        if (!current()) {
+          return
+        }
+        delete this.imageSeqs[key]
+        notKept(STRINGS.image.errors[error?.reason] || STRINGS.image.errors.unreadable)
+      },
+    )
+  }
+
+  onImageFile = (id, file) => this.readImage(id, file)
+
+  onCoverImageFile = (file) => this.readImage(COVER_ID, file)
+
+  // An image pasted or dropped on the report, not onto a place for one: the selected Image block's, the cover's while
+  // it's selected, or else a new Image block's, after the selected block (or at the end). A file that can't be an image
+  // here makes no block: why is said over the report.
+  takeImage = (file) => {
+    const report = this.getLatestReport()
+    const { selectedId } = this.state
+    if (selectedId === COVER_ID && this.showsCoverSheet(report)) {
+      this.readImage(COVER_ID, file)
+      return
+    }
+    const selected = report.blocks.find((block) => block.id === selectedId)
+    if (selected?.type === 'image') {
+      this.readImage(selected.id, file)
+      return
+    }
+    const problem = imageFileProblem(file)
+    if (problem) {
+      this.setState({ notice: STRINGS.image.notAdded(STRINGS.image.errors[problem]) })
+      return
+    }
+    const block = createBlock('image')
+    this.change(insertBlock(report, block, selected?.id))
+    this.setState({ selectedId: block.id, details: null, notice: null }, () => this.scrollToBlock(block.id))
+    this.readImage(block.id, file, { madeForIt: true })
+  }
+
+  // Whether the editor is what's shown, where an image can go.
+  isEditing = () => this.canEditImages() && !this.state.previewOpen
+
+  // An image pasted anywhere but into words goes into the report (takeImage).
+  onPaste = (e) => {
+    if (!this.isEditing()) {
+      return
+    }
+    const target = e.target
+    if (/^(INPUT|TEXTAREA|SELECT)$/.test(target?.tagName || '') || target?.isContentEditable) {
+      return
+    }
+    const file = imageFileOf(e.clipboardData)
+    if (file) {
+      e.preventDefault()
+      this.takeImage(file)
+    }
+  }
+
+  // A file dragged over the builder is caught where an image can't go too, so dropping it doesn't open it in the
+  // browser in the page's place.
+  onDragOver = (e) => {
+    if (this.canEditImages() && carriesFiles(e.dataTransfer)) {
+      e.preventDefault()
+      e.dataTransfer.dropEffect = this.isEditing() ? 'copy' : 'none'
+    }
+  }
+
+  // An image dropped anywhere but onto a place for one goes into the report (takeImage).
+  onDrop = (e) => {
+    if (!this.canEditImages() || !carriesFiles(e.dataTransfer)) {
+      return
+    }
+    e.preventDefault()
+    const file = imageFileOf(e.dataTransfer)
+    if (file && this.isEditing()) {
+      this.takeImage(file)
     }
   }
 
@@ -1377,26 +1581,30 @@ export class ReportBuilderWithoutTheme extends React.Component {
     // How the palette and details layer describe a Data block made here: with the host's tile picker or not.
     const fill = onPickTiles ? 'tiles' : 'ask'
     const canAnalyze = !!this.props.enableAnalysis
+    const images = !!this.props.enableCoverAndImages
     const selected = report.blocks.find((block) => block.id === selectedId) || null
     const runAt = run && run.status !== 'running' ? run.runAt : null
-    const { editorPages } = this.state
+    const { editorPages, imageWork } = this.state
+    // The cover, as the editor's first page (enableCoverAndImages): selected, its settings are in the panel.
+    const coverShown = this.showsCoverSheet(report)
+    const coverSelected = coverShown && selectedId === COVER_ID
+    const defaults = coverDefaults(report, this.props.userName)
     // What prints before the content pages, for the editor's page numbers (as the preview counts them).
     const frontPages =
       (report.page.coverPage ? 1 : 0) +
       (report.page.tableOfContents && report.blocks.some((block) => block.type === 'heading' && isPrintable(block))
         ? 1
         : 0)
+    // A Data block made here is filled by running, or by a question asked (or tiles picked) here; otherwise data comes
+    // with "Add to Report…". An analysis needs Auto Analyze (enableAnalysis), and an image enableCoverAndImages.
+    const offered = { data: canRun || canCapture, analysis: canAnalyze, image: images }
     return (
       <>
         <Palette
           openType={details?.type}
           onOpen={this.openDetails}
           onGetStarted={this.props.onGetStarted}
-          // A Data block made here is filled by running, or by a question asked (or tiles picked) here;
-          // otherwise data comes with "Add to Report…". An analysis needs Auto Analyze (enableAnalysis).
-          types={BLOCK_TYPES.filter((type) =>
-            type === 'data' ? canRun || canCapture : type === 'analysis' ? canAnalyze : true,
-          )}
+          types={BLOCK_TYPES.filter((type) => offered[type] ?? true)}
           note={
             canRun
               ? STRINGS.paletteNote
@@ -1420,6 +1628,30 @@ export class ReportBuilderWithoutTheme extends React.Component {
             enableApproval={!!this.props.enableApproval}
           />
           <ZoomFrame zoom={this.state.zoom} onFit={this.onFit}>
+            {coverShown ? (
+              <CoverSheet
+                report={report}
+                geometry={geometry}
+                branding={branding}
+                selected={coverSelected}
+                onSelect={this.onSelect}
+                enableApproval={!!this.props.enableApproval}
+                generated={formatPrintedDate(new Date().toISOString())}
+                dataAsOf={runAt ? formatPrintedDate(runAt, { time: true }) : ''}
+                hasData={canRun && hasDataBlocks(report)}
+                defaults={defaults}
+                template={!!this.props.isTemplate}
+                edit={{
+                  onTitleChange: this.onTitleChange,
+                  onPartChange: this.onCoverPart,
+                  onImageFile: this.onCoverImageFile,
+                  imageWork: imageWork[COVER_ID],
+                  richEditor: this.state.richEditor,
+                  richBlockId: this.state.richBlockId,
+                  onFormattingLeave: this.onFormattingBarLeave,
+                }}
+              />
+            ) : null}
             <Sheet
               report={report}
               views={views}
@@ -1454,6 +1686,10 @@ export class ReportBuilderWithoutTheme extends React.Component {
               lockLabel={this.props.filterLockLabels?.title}
               onPreview={this.openPrintPreview}
               onFrontMatterSettings={this.onFrontMatterSettings}
+              onCaptionChange={images ? this.onCaptionChange : undefined}
+              onImageFile={images ? this.onImageFile : undefined}
+              imageWork={imageWork}
+              coverShown={coverShown}
             />
           </ZoomFrame>
         </main>
@@ -1492,6 +1728,14 @@ export class ReportBuilderWithoutTheme extends React.Component {
               targets={selected?.type === 'analysis' ? getAnalysisTargets(report.blocks, views) : undefined}
               onAnalyze={canAnalyze ? this.onAnalyze : undefined}
               pending={selected ? pending[selected.id] : undefined}
+              onImageFile={images ? this.onImageFile : undefined}
+              imageWork={selected ? imageWork[selected.id] : undefined}
+              coverSelected={coverSelected}
+              coverDefaults={defaults}
+              isTemplate={!!this.props.isTemplate}
+              coverImageWork={imageWork[COVER_ID]}
+              onCoverImageFile={this.onCoverImageFile}
+              onCoverPart={this.onCoverPart}
             />
           </>
         ) : null}
@@ -1570,6 +1814,9 @@ export class ReportBuilderWithoutTheme extends React.Component {
             className={`${RB}${this.props.className ? ` ${this.props.className}` : ''}`}
             data-mode={previewOpen ? 'preview' : 'edit'}
             onKeyDown={this.onKeyDown}
+            onPaste={this.onPaste}
+            onDragOver={this.onDragOver}
+            onDrop={this.onDrop}
             data-test='report-builder'
           >
             {this.props.fontStylesheetUrl ? <link rel='stylesheet' href={this.props.fontStylesheetUrl} /> : null}
@@ -1651,6 +1898,9 @@ export class ReportBuilderWithoutTheme extends React.Component {
                   onFit={this.onFit}
                   enableApproval={!!this.props.enableApproval}
                   approval={approval}
+                  coverDetails={!!this.props.enableCoverAndImages}
+                  userName={this.props.userName}
+                  isTemplate={!!this.props.isTemplate}
                 />
               ) : (
                 this.renderEditor({ report, views, geometry, branding })

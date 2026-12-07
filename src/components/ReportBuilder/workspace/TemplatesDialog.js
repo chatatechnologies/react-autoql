@@ -20,9 +20,9 @@ import { REPORTS_STRINGS } from './reportsStrings'
 // here. A template's document is fetched when it's chosen, and kept while the dialog is open.
 //
 // Props: authentication, autoQLConfig, dataFormatting, previewProps (more for the preview's ReportBuilder: branding,
-// enableBranding, fontStylesheetUrl), onClose (back to New report), onStart({ templateId, title, id,
-// sessionFilterLocks? }), which resolves once the report is made or rejects with why not, and onManage (Manage
-// templates, for an organization's admins). `title` is the template's name, which its reports are titled with.
+// enableBranding, fontStylesheetUrl, getAuthenticationForProject), onClose (back to New report), onStart({ templateId,
+// title, id, sessionFilterLocks? }), which resolves once the report is made or rejects with why not, and onManage
+// (Manage templates, for an organization's admins). `title` is the template's name, which its reports are titled with.
 //
 // With enableFilterLocks, who the report is for is chosen under the templates (renderFor), one of three, each saying
 // what it makes, so the footer has only Back and Start. Everything: no filter lock, even from a template that has one.

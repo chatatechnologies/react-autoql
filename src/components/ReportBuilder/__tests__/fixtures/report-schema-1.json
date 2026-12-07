@@ -23,6 +23,16 @@
       "show_message": "Household"
     }
   ],
+  "cover": {
+    "image": {
+      "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+      "width": 1600,
+      "height": 900
+    },
+    "text": "How the Lindqvist households’ assets moved this quarter, and **what’s next**.",
+    "preparedBy": "Dana Okafor, CFP",
+    "disclosure": "Past performance doesn’t guarantee future results. Figures are as of the dates shown."
+  },
   "blocks": [
     {
       "id": "1a7c3e90-2b4d-4f61-8a5e-0c9d8b7a6f51",
@@ -46,6 +56,17 @@
         "align": "center",
         "background": "#F1F3F5"
       }
+    },
+    {
+      "id": "5c7e9a1b-3d5f-4b7c-9e1a-2c4e6a8b0d3f",
+      "type": "image",
+      "width": "full",
+      "image": {
+        "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+        "width": 1200,
+        "height": 675
+      },
+      "caption": "Asset allocation, from the custodian’s statement"
     },
     {
       "id": "8d1f0c52-6b3e-4a71-9f2d-3c4b5a6e7f80",

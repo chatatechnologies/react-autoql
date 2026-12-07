@@ -1,0 +1,504 @@
+// Combined alert modal: the choices on the left, what's in both right now on the right.
+// Tokens, radii and type follow STYLES.md.
+
+.react-autoql-combined-alert-modal {
+  // Portalled, so it inherits nothing from the host (STYLES.md, "Portals and modals")
+  font-size: 0.9375rem;
+  font-family: var(--react-autoql-font-family), sans-serif;
+  color: var(--react-autoql-text-color-primary);
+}
+
+.react-autoql-combined-alert-content {
+  display: grid;
+  grid-template-columns: minmax(0, 20rem) minmax(0, 1fr);
+  gap: 1.5rem;
+  align-items: start;
+  padding: 0.25rem 0 0.5rem;
+
+  @media (max-width: 760px) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.react-autoql-combined-alert-builder,
+.react-autoql-combined-alert-preview-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.react-autoql-combined-alert-builder {
+  gap: 1rem;
+
+  // Input and Select pad themselves 5px at the sides; here they line up with the alert slots
+  .react-autoql-input-and-label-container,
+  .react-autoql-select-and-label {
+    padding-left: 0;
+    padding-right: 0;
+  }
+}
+
+.react-autoql-combined-alert-preview-pane {
+  gap: 0.75rem;
+}
+
+.react-autoql-combined-alert-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  min-width: 0;
+}
+
+.react-autoql-combined-alert-label {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--react-autoql-text-color-primary);
+}
+
+.react-autoql-combined-alert-help {
+  font-size: 0.75rem;
+  color: var(--react-autoql-text-color-placeholder);
+}
+
+// A plain text button: accent text, no fill, no border
+.react-autoql-combined-alert-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  font-size: 0.8125rem;
+  color: var(--react-autoql-accent-color);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+
+  &:focus-visible {
+    outline: 2px solid var(--react-autoql-accent-color);
+    outline-offset: 2px;
+  }
+}
+
+// The chosen alert, shown like an input you can click to change. Card radius (8px).
+.react-autoql-combined-alert-slot {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  min-height: 4.25rem;
+  padding: 0.625rem 0.75rem;
+  border: 1px solid var(--react-autoql-border-color, rgba(0, 0, 0, 0.1));
+  border-radius: 8px;
+  background-color: var(--react-autoql-background-color-secondary);
+  color: var(--react-autoql-text-color-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+
+  &:hover {
+    border-color: var(--react-autoql-accent-color);
+  }
+
+  &:focus-visible {
+    outline: none;
+    border-color: var(--react-autoql-accent-color);
+    box-shadow: 0 0 0 2px
+      rgba(
+        var(--react-autoql-accent-color-R),
+        var(--react-autoql-accent-color-G),
+        var(--react-autoql-accent-color-B),
+        0.1
+      );
+  }
+
+  &.is-empty {
+    justify-content: center;
+    border-style: dashed;
+    background-color: rgba(128, 134, 142, 0.08);
+  }
+}
+
+.react-autoql-combined-alert-slot-title {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.react-autoql-combined-alert-slot-query {
+  font-size: 0.8125rem;
+  color: var(--react-autoql-text-color-placeholder);
+}
+
+.react-autoql-combined-alert-slot-meta {
+  font-size: 0.75rem;
+  color: var(--react-autoql-text-color-placeholder);
+}
+
+.react-autoql-combined-alert-slot-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--react-autoql-accent-color);
+}
+
+.react-autoql-combined-alert-swap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 0.5rem;
+  // Sits between the two alert fields, so it takes back half of the builder's 1rem gap
+  margin-top: -0.5rem;
+  font-size: 0.75rem;
+  color: var(--react-autoql-text-color-placeholder);
+
+  .react-autoql-combined-alert-link {
+    font-size: 0.75rem;
+  }
+}
+
+// The alert list opens inline under the field, so it scrolls with the modal body and is never
+// clipped by it. Menu radius (4px), hairline only: the modal already carries the shadow.
+.react-autoql-combined-alert-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  padding: 0.5rem;
+  border: 1px solid var(--react-autoql-border-color, rgba(0, 0, 0, 0.1));
+  border-radius: 4px;
+  background-color: var(--react-autoql-background-color-secondary);
+}
+
+.react-autoql-combined-alert-options {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 16rem;
+  overflow-y: auto;
+}
+
+.react-autoql-combined-alert-option {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 0.5rem 0.625rem;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--react-autoql-text-color-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.2s ease;
+
+  &:hover,
+  &:focus-visible {
+    outline: none;
+    background-color: var(--react-autoql-hover-color);
+  }
+
+  &[aria-selected='true'] {
+    background-color: rgba(
+      var(--react-autoql-accent-color-R),
+      var(--react-autoql-accent-color-G),
+      var(--react-autoql-accent-color-B),
+      0.14
+    );
+  }
+
+  &.is-disabled {
+    cursor: not-allowed;
+
+    .react-autoql-combined-alert-option-title,
+    .react-autoql-combined-alert-option-query {
+      color: var(--react-autoql-text-color-placeholder);
+    }
+  }
+}
+
+.react-autoql-combined-alert-option-title {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.react-autoql-combined-alert-option-query {
+  font-size: 0.75rem;
+  color: var(--react-autoql-text-color-placeholder);
+}
+
+.react-autoql-combined-alert-option-reason {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.75rem;
+  color: var(--react-autoql-warning-color);
+}
+
+.react-autoql-combined-alert-picker-message {
+  padding: 0.5rem;
+  font-size: 0.8125rem;
+  color: var(--react-autoql-text-color-placeholder);
+}
+
+.react-autoql-combined-alert-placeholder {
+  padding: 0.5rem 0.75rem;
+  border: 1px dashed var(--react-autoql-border-color, rgba(0, 0, 0, 0.1));
+  border-radius: 8px;
+  font-size: 0.875rem;
+  color: var(--react-autoql-text-color-placeholder);
+}
+
+.react-autoql-combined-alert-readback {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 500;
+  line-height: 1.45;
+  letter-spacing: -0.008em;
+
+  &.is-waiting {
+    font-size: 0.9375rem;
+    font-weight: 400;
+    color: var(--react-autoql-text-color-placeholder);
+  }
+}
+
+.react-autoql-combined-alert-preview-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 10rem;
+  padding: 1.5rem;
+  border: 1px dashed var(--react-autoql-border-color, rgba(0, 0, 0, 0.1));
+  border-radius: 8px;
+  font-size: 0.875rem;
+  text-align: center;
+  color: var(--react-autoql-text-color-placeholder);
+
+  .react-autoql-icon {
+    font-size: 1.5rem;
+  }
+}
+
+.react-autoql-combined-alert-preview {
+  border: 1px solid var(--react-autoql-border-color, rgba(0, 0, 0, 0.1));
+  border-radius: 8px;
+  overflow: hidden;
+  background-color: var(--react-autoql-background-color-secondary);
+}
+
+.react-autoql-combined-alert-preview-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.375rem 0.75rem;
+  padding: 0.625rem 0.75rem;
+  border-bottom: 1px solid var(--react-autoql-border-color, rgba(0, 0, 0, 0.1));
+  background-color: rgba(128, 134, 142, 0.08);
+}
+
+.react-autoql-combined-alert-counts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.875rem;
+  font-size: 0.8125rem;
+  color: var(--react-autoql-text-color-placeholder);
+
+  strong {
+    color: var(--react-autoql-text-color-primary);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+// A labelled state, so a pill (STYLES.md radius table)
+.react-autoql-combined-alert-both {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background-color: rgba(
+    var(--react-autoql-accent-color-R),
+    var(--react-autoql-accent-color-G),
+    var(--react-autoql-accent-color-B),
+    0.14
+  );
+  color: var(--react-autoql-accent-color);
+  font-weight: 600;
+
+  strong {
+    color: inherit;
+  }
+}
+
+.react-autoql-combined-alert-preview-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+  padding: 0.75rem;
+}
+
+.react-autoql-combined-alert-table-scroll {
+  max-height: 15rem;
+  overflow: auto;
+  border: 1px solid var(--react-autoql-border-color, rgba(0, 0, 0, 0.1));
+  border-radius: 4px;
+}
+
+.react-autoql-combined-alert-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+
+  th,
+  td {
+    padding: 6px 10px;
+    text-align: left;
+    white-space: nowrap;
+    border-bottom: 1px solid var(--react-autoql-border-color, rgba(0, 0, 0, 0.1));
+  }
+
+  th {
+    position: sticky;
+    top: 0;
+    font-weight: 600;
+    color: var(--react-autoql-text-color-placeholder);
+    background-color: var(--react-autoql-background-color-secondary);
+  }
+
+  tbody tr:last-child td {
+    border-bottom: none;
+  }
+
+  td.is-match-column {
+    font-weight: 600;
+  }
+}
+
+// Status decoration is an inset bar (STYLES.md, "Surfaces, borders and elevation")
+.react-autoql-combined-alert-hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  padding: 0.5rem 0.625rem;
+  border-radius: 8px;
+  background-color: rgba(128, 134, 142, 0.08);
+  font-size: 0.8125rem;
+  color: var(--react-autoql-text-color-primary);
+
+  &.is-warning {
+    box-shadow: inset 3px 0 0 var(--react-autoql-warning-color);
+  }
+
+  &.is-error {
+    box-shadow: inset 3px 0 0 var(--react-autoql-danger-color);
+  }
+
+  .react-autoql-icon {
+    flex: none;
+    margin-top: 2px;
+    line-height: 1;
+  }
+
+  .react-autoql-combined-alert-link {
+    font-size: inherit;
+  }
+}
+
+.react-autoql-combined-alert-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  font-size: 0.8125rem;
+  color: var(--react-autoql-text-color-placeholder);
+
+  .react-autoql-icon {
+    flex: none;
+    margin-top: 2px;
+    line-height: 1;
+  }
+}
+
+.react-autoql-combined-alert-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0.75rem;
+
+  i {
+    display: block;
+    height: 0.625rem;
+    border-radius: 2px;
+    background-color: rgba(128, 134, 142, 0.16);
+    animation: react-autoql-combined-alert-pulse 1.2s ease-in-out infinite;
+
+    &:nth-child(2) {
+      width: 80%;
+    }
+
+    &:nth-child(3) {
+      width: 60%;
+    }
+  }
+}
+
+@keyframes react-autoql-combined-alert-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+.react-autoql-combined-alert-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+  width: 100%;
+}
+
+.react-autoql-combined-alert-footer-message {
+  flex: 1 1 16rem;
+  font-size: 0.8125rem;
+  color: var(--react-autoql-text-color-placeholder);
+}
+
+.react-autoql-combined-alert-save-error {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--react-autoql-danger-color);
+
+  .react-autoql-icon {
+    flex: none;
+    margin-top: 2px;
+    line-height: 1;
+  }
+}
+
+.react-autoql-combined-alert-footer-buttons {
+  display: flex;
+  gap: 0.5rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .react-autoql-combined-alert-skeleton i {
+    animation: none;
+  }
+
+  .react-autoql-combined-alert-slot,
+  .react-autoql-combined-alert-option {
+    transition: none !important;
+  }
+}

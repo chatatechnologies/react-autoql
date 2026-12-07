@@ -22,6 +22,7 @@ import {
 import { Icon } from '../../Icon'
 import { Switch } from '../../Switch'
 import { authenticationType } from '../../../props/types'
+import { isChainedCompositeAlert } from '../CompositeAlerts/CombinedAlertModal/combinedAlertHelpers'
 
 export default class DataAlertRow extends React.Component {
   static propTypes = {
@@ -34,6 +35,9 @@ export default class DataAlertRow extends React.Component {
     onDataAlertStatusChange: PropTypes.func,
     openEditModal: PropTypes.func,
     openCustomFilteredAlertModal: PropTypes.func,
+    // Opens the editor for a combined alert (two alerts joined). Without it, a combined alert
+    // can't be opened for editing: the custom filtered alert editor would misread it.
+    openCombinedAlertModal: PropTypes.func,
     onInitialize: PropTypes.func,
     shouldRenderCreateCustomFilteredAlert: PropTypes.bool,
     showActionsColumn: PropTypes.bool,
@@ -98,13 +102,17 @@ export default class DataAlertRow extends React.Component {
   onEditClick = (e, step, options) => {
     e.stopPropagation()
     const { dataAlert } = this.props
-    if (dataAlert.type !== CUSTOM_TYPE) return
-    if (dataAlert?.project?.id === 'composite') {
+    if (dataAlert.type !== CUSTOM_TYPE || !this.canEdit()) return
+    if (isChainedCompositeAlert(dataAlert)) {
+      this.props.openCombinedAlertModal(this.getDataAlertObj())
+    } else if (dataAlert?.project?.id === 'composite') {
       this.props.openCustomFilteredAlertModal(this.getDataAlertObj())
     } else {
       this.props.openEditModal(this.getDataAlertObj(), step, options)
     }
   }
+
+  canEdit = () => !isChainedCompositeAlert(this.props.dataAlert) || !!this.props.openCombinedAlertModal
 
   onSettingsClick = (e) => {
     this.onEditClick(e, undefined, { startInEditMode: true })
@@ -270,7 +278,7 @@ export default class DataAlertRow extends React.Component {
     const isCustom = dataAlert.type === CUSTOM_TYPE
     return (
       <>
-        {isCustom && (
+        {isCustom && this.canEdit() && (
           <span
             className='data-alert-action-btn'
             data-tooltip-id={this.props.tooltipID}
@@ -310,8 +318,8 @@ export default class DataAlertRow extends React.Component {
 
     return (
       <div
-        className={`data-alert-card${isEnabled ? ' data-alert-enabled' : ' data-alert-disabled'}${isCustom ? ' data-alert-row-clickable' : ''}`}
-        onClick={isCustom ? this.onEditClick : undefined}
+        className={`data-alert-card${isEnabled ? ' data-alert-enabled' : ' data-alert-disabled'}${isCustom && this.canEdit() ? ' data-alert-row-clickable' : ''}`}
+        onClick={isCustom && this.canEdit() ? this.onEditClick : undefined}
       >
         <div className='data-alert-card-header'>
           <div className='data-alert-card-title-wrap'>
@@ -374,8 +382,8 @@ export default class DataAlertRow extends React.Component {
 
     return (
       <div
-        className={`data-alert-table-row${isEnabled ? ' data-alert-enabled' : ' data-alert-disabled'}${isCustom ? ' data-alert-row-clickable' : ''}${!showActionsColumn ? ' no-actions-column' : ''}`}
-        onClick={isCustom ? this.onEditClick : undefined}
+        className={`data-alert-table-row${isEnabled ? ' data-alert-enabled' : ' data-alert-disabled'}${isCustom && this.canEdit() ? ' data-alert-row-clickable' : ''}${!showActionsColumn ? ' no-actions-column' : ''}`}
+        onClick={isCustom && this.canEdit() ? this.onEditClick : undefined}
       >
         <div className='data-alert-table-cell data-alert-cell-name'>
           <span className='data-alert-name-text'>{this.state.title}</span>

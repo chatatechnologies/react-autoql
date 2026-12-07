@@ -94,7 +94,7 @@
   &:hover .sankey-reset-zoom-button-rect {
     stroke: var(--react-autoql-accent-color);
   }
-  
+
   g {
     color: var(--react-autoql-text-color-primary) !important;
     pointer-events: none;
@@ -426,3 +426,7 @@
   font-size: 0.8125rem;
 }
 
+// Inline fill keeps the color in saved PNGs; this keeps it in step if the theme changes after render
+.sankey-empty-message {
+  fill: var(--react-autoql-text-color-primary);
+}
