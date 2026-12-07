@@ -27,6 +27,7 @@ import { BiSelectMultiple } from '@react-icons/all-files/bi/BiSelectMultiple'
 import { BsArrowBarUp } from '@react-icons/all-files/bs/BsArrowBarUp'
 import { BsArrowBarDown } from '@react-icons/all-files/bs/BsArrowBarDown'
 import { BsLightning } from '@react-icons/all-files/bs/BsLightning'
+import { BsStopFill } from '@react-icons/all-files/bs/BsStopFill'
 
 import { FaMicrophoneAlt } from '@react-icons/all-files/fa/FaMicrophoneAlt'
 
@@ -564,6 +565,10 @@ export default class Icon extends React.Component {
       }
       case 'send': {
         icon = <FiArrowUp />
+        break
+      }
+      case 'stop': {
+        icon = <BsStopFill />
         break
       }
       case 'sparks':

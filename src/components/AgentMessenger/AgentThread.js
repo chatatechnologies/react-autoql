@@ -280,6 +280,13 @@ const AgentThread = ({
                 <span />
                 <span />
               </div>
+              {/* The backend writes these ("Fetching data…") and they're shown as they
+                  come. Keyed so each new line fades in rather than swapping silently. */}
+              {!!thread.progress?.text && (
+                <span key={thread.progress.text} className='react-autoql-agent-thinking-text' aria-live='polite'>
+                  {thread.progress.text}
+                </span>
+              )}
             </div>
           )}
         </div>
@@ -306,6 +313,7 @@ AgentThread.propTypes = {
     revealedItemIds: PropTypes.shape({}),
     sessionId: PropTypes.string,
     isSessionComplete: PropTypes.bool,
+    progress: PropTypes.shape({ text: PropTypes.string, phase: PropTypes.string }),
   }).isRequired,
   isActive: PropTypes.bool,
   dataFormatting: dataFormattingType,

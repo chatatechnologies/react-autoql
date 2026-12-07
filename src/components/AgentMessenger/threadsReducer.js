@@ -66,6 +66,7 @@ export const Actions = {
   THREAD_MODEL_SET: 'THREAD_MODEL_SET',
   MESSAGE_SENDING: 'MESSAGE_SENDING',
   SESSION_ESTABLISHED: 'SESSION_ESTABLISHED',
+  PROGRESS_RECEIVED: 'PROGRESS_RECEIVED',
   RESPONSE_RECEIVED: 'RESPONSE_RECEIVED',
   REQUEST_FAILED: 'REQUEST_FAILED',
   REQUEST_CANCELLED: 'REQUEST_CANCELLED',
@@ -108,6 +109,9 @@ export const createThread = ({ llmModel, title } = {}) => ({
   messages: [],
   status: ThreadStatuses.IDLE,
   error: null,
+  // The latest status line ({ text, phase }) streamed while a request is in flight.
+  // The backend writes the text; it's shown as-is beside the thinking dots.
+  progress: null,
   // The phase the last response came back on, and whether the session behind this
   // thread is still accepting messages. A closed session takes the composer with it.
   phase: null,
@@ -244,6 +248,7 @@ export const threadsReducer = (state, action) => {
         return {
           status: ThreadStatuses.SENDING,
           error: null,
+          progress: null,
           title: thread.messages.length ? thread.title : getThreadTitle(action.userInquiry),
           messages: appendMessage(thread, message, action.maxMessages),
           // The user's own text is never typed out - only agent responses are.
@@ -256,6 +261,16 @@ export const threadsReducer = (state, action) => {
       // and must not clear the id the thread already has.
       return action.sessionId ? updateThread(state, action.threadId, () => ({ sessionId: action.sessionId })) : state
 
+    case Actions.PROGRESS_RECEIVED:
+      // A line that lands after the request settled would stick under an idle thread.
+      if (state.threads[action.threadId]?.status !== ThreadStatuses.SENDING) {
+        return state
+      }
+
+      return updateThread(state, action.threadId, () => ({
+        progress: { text: action.text, phase: action.phase ?? null },
+      }))
+
     case Actions.RESPONSE_RECEIVED:
       return updateThread(state, action.threadId, (thread) => {
         const message = createMessage({ role: 'agent', llmModel: thread.llmModel, phase: action.phase })
@@ -265,6 +280,7 @@ export const threadsReducer = (state, action) => {
         return {
           status: ThreadStatuses.IDLE,
           error: null,
+          progress: null,
           // A response with no phase leaves the thread on the last one it knew, rather
           // than blanking a label the reader has already seen.
           phase: action.phase ?? thread.phase,
@@ -304,6 +320,7 @@ export const threadsReducer = (state, action) => {
           // retry, they just read it and decide what to do next.
           status: isSpoken ? ThreadStatuses.IDLE : ThreadStatuses.ERROR,
           error: isSpoken ? null : action.error,
+          progress: null,
           isSessionComplete: thread.isSessionComplete || !!action.isSessionExpired,
           endedReason: thread.endedReason ?? (action.isSessionExpired ? EndedReasons.EXPIRED : null),
           messages: appendMessage(thread, message, action.maxMessages),
@@ -311,7 +328,26 @@ export const threadsReducer = (state, action) => {
       })
 
     case Actions.REQUEST_CANCELLED:
-      return updateThread(state, action.threadId, () => ({ status: ThreadStatuses.IDLE }))
+      return updateThread(state, action.threadId, (thread) => {
+        // The session id only comes with the answer, so a question stopped before then
+        // never started a session: the next message creates one with no memory of it.
+        // The question is dropped from the transcript (AgentMessenger puts it back in
+        // the composer) so it doesn't look like the agent still has it.
+        const last = thread.messages[thread.messages.length - 1]
+        if (thread.sessionId || last?.role !== 'user') {
+          return { status: ThreadStatuses.IDLE, progress: null }
+        }
+
+        const messages = thread.messages.slice(0, -1)
+        const otherTitles = state.order.filter((id) => id !== thread.id).map((id) => state.threads[id].title)
+
+        return {
+          status: ThreadStatuses.IDLE,
+          progress: null,
+          messages,
+          title: messages.length ? thread.title : getUntitledTitle(otherTitles),
+        }
+      })
 
     case Actions.ITEM_REVEALED:
       return updateThread(state, action.threadId, (thread) => ({

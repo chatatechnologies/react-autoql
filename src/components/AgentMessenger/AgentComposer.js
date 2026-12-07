@@ -94,6 +94,7 @@ const AgentComposer = forwardRef(
       // models, modelsStatus, llmModel, onModelChange and popoverParentElement are
       // still accepted (see propTypes) but unused while the picker is off.
       onSubmit,
+      onStop,
       tooltipID,
     },
     ref,
@@ -330,18 +331,34 @@ const AgentComposer = forwardRef(
               />
             </div>
           )}
-          {/* No stop button while a request is in flight: cancelling only drops the
-              request on our side - the backend session keeps running and can end
-              without the user ever seeing it. The send button just stays disabled
-              until the response lands. */}
-          <button
-            className={`react-autoql-agent-composer-btn is-send${canSend && !isSending ? ' can-send' : ''}`}
-            onClick={submit}
-            disabled={!canSend || isSending}
-            aria-label='Send message'
-          >
-            <Icon type='send' />
-          </button>
+          {/* Stop aborts the request, and the backend cancels the run when the
+              connection drops, so it really stops rather than just hiding the
+              spinner. Without onStop the send button just stays disabled until the
+              response lands. One element either way, so a keyboard user's focus
+              survives the swap. */}
+          {isSending && onStop ? (
+            <button
+              key='action'
+              className='react-autoql-agent-composer-btn is-stop'
+              onClick={() => {
+                onStop()
+                textareaRef.current?.focus()
+              }}
+              aria-label='Stop'
+            >
+              <Icon type='stop' />
+            </button>
+          ) : (
+            <button
+              key='action'
+              className={`react-autoql-agent-composer-btn is-send${canSend && !isSending ? ' can-send' : ''}`}
+              onClick={submit}
+              disabled={!canSend || isSending}
+              aria-label='Send message'
+            >
+              <Icon type='send' />
+            </button>
+          )}
         </div>
 
         {/* The toolbar row - model picker and the "↵ to send" hint - is turned off
@@ -371,6 +388,8 @@ AgentComposer.propTypes = {
   llmModel: PropTypes.string,
   onModelChange: PropTypes.func,
   onSubmit: PropTypes.func.isRequired,
+  /** Stops the request in flight. Shown in place of send while sending. */
+  onStop: PropTypes.func,
   popoverParentElement: PropTypes.any,
   tooltipID: PropTypes.string,
 }
@@ -391,6 +410,7 @@ AgentComposer.defaultProps = {
   modelsStatus: undefined,
   llmModel: undefined,
   onModelChange: () => {},
+  onStop: undefined,
   popoverParentElement: undefined,
   tooltipID: undefined,
 }
