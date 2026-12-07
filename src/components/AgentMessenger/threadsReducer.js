@@ -328,7 +328,26 @@ export const threadsReducer = (state, action) => {
       })
 
     case Actions.REQUEST_CANCELLED:
-      return updateThread(state, action.threadId, () => ({ status: ThreadStatuses.IDLE, progress: null }))
+      return updateThread(state, action.threadId, (thread) => {
+        // The session id only comes with the answer, so a question stopped before then
+        // never started a session: the next message creates one with no memory of it.
+        // The question is dropped from the transcript (AgentMessenger puts it back in
+        // the composer) so it doesn't look like the agent still has it.
+        const last = thread.messages[thread.messages.length - 1]
+        if (thread.sessionId || last?.role !== 'user') {
+          return { status: ThreadStatuses.IDLE, progress: null }
+        }
+
+        const messages = thread.messages.slice(0, -1)
+        const otherTitles = state.order.filter((id) => id !== thread.id).map((id) => state.threads[id].title)
+
+        return {
+          status: ThreadStatuses.IDLE,
+          progress: null,
+          messages,
+          title: messages.length ? thread.title : getUntitledTitle(otherTitles),
+        }
+      })
 
     case Actions.ITEM_REVEALED:
       return updateThread(state, action.threadId, (thread) => ({

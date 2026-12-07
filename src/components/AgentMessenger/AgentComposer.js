@@ -334,13 +334,23 @@ const AgentComposer = forwardRef(
           {/* Stop aborts the request, and the backend cancels the run when the
               connection drops, so it really stops rather than just hiding the
               spinner. Without onStop the send button just stays disabled until the
-              response lands. */}
+              response lands. One element either way, so a keyboard user's focus
+              survives the swap. */}
           {isSending && onStop ? (
-            <button className='react-autoql-agent-composer-btn is-stop' onClick={onStop} aria-label='Stop'>
+            <button
+              key='action'
+              className='react-autoql-agent-composer-btn is-stop'
+              onClick={() => {
+                onStop()
+                textareaRef.current?.focus()
+              }}
+              aria-label='Stop'
+            >
               <Icon type='stop' />
             </button>
           ) : (
             <button
+              key='action'
               className={`react-autoql-agent-composer-btn is-send${canSend && !isSending ? ' can-send' : ''}`}
               onClick={submit}
               disabled={!canSend || isSending}

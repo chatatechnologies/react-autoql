@@ -405,9 +405,11 @@ describe('AgentMessenger', () => {
 
       await sendMessage('How did the Eagles do?')
 
-      await waitFor(() => expect(screen.getByText('Fetching data…')).toBeInTheDocument(), { timeout: 3000 })
+      // The create payload comes back on the planning phase, so that's as far as it gets.
+      await waitFor(() => expect(screen.getByText('Thinking…')).toBeInTheDocument(), { timeout: 3000 })
       await waitFor(() => expect(screen.getByText(CREATE_TEXT)).toBeInTheDocument(), { timeout: 3000 })
-      expect(screen.queryByText('Fetching data…')).not.toBeInTheDocument()
+      expect(screen.queryByText('Thinking…')).not.toBeInTheDocument()
+      expect(screen.queryByText('Writing the summary…')).not.toBeInTheDocument()
     })
   })
 
@@ -473,9 +475,15 @@ describe('AgentMessenger', () => {
       const { signal } = global.fetch.mock.calls[0][1]
       expect(signal.aborted).toBe(false)
 
+      const stopButton = screen.getByLabelText('Stop')
+      stopButton.focus()
       await act(async () => {
-        fireEvent.click(screen.getByLabelText('Stop'))
+        fireEvent.click(stopButton)
       })
+
+      // Same element, now Send, and focus is back in the input for the next question.
+      expect(screen.getByLabelText('Send message')).toBe(stopButton)
+      expect(document.activeElement).toBe(screen.getByRole('textbox'))
 
       // The signal is what makes the backend cancel the run - not just the UI.
       expect(signal.aborted).toBe(true)
@@ -483,6 +491,50 @@ describe('AgentMessenger', () => {
       expect(screen.getByLabelText('Send message')).toBeInTheDocument()
       expect(screen.queryByText('Try again')).not.toBeInTheDocument()
       expect(onErrorCallback).not.toHaveBeenCalled()
+    })
+
+    it('treats a thread stopped before its first answer as new, with the question back in the input', async () => {
+      holdStreamOpen([{ type: 'status', data: { phase: 'planning', text: 'Thinking…' } }])
+
+      renderMessenger()
+      await sendMessage('How did the Eagles do?')
+      await waitFor(() => expect(screen.getByText('Thinking…')).toBeInTheDocument())
+
+      await act(async () => {
+        fireEvent.click(screen.getByLabelText('Stop'))
+      })
+
+      // No session was started, so nothing in the transcript suggests the agent has it.
+      expect(screen.getByRole('textbox')).toHaveValue('How did the Eagles do?')
+      expect(document.querySelector('.react-autoql-session-tab-title').textContent).toBe('New thread')
+      expect(document.querySelector('.react-autoql-agent-message')).toBeNull()
+
+      installFetchFromPost(post)
+      post.mockResolvedValueOnce(CREATE_RESPONSE)
+      await sendMessage('How did the Eagles do?')
+
+      await waitFor(() => expect(screen.getByText(CREATE_TEXT)).toBeInTheDocument())
+      expect(post.mock.calls[0][0]).not.toContain('/resume')
+    })
+
+    it('keeps the transcript when a later message is stopped, since the session goes on', async () => {
+      post.mockResolvedValueOnce(CREATE_RESPONSE)
+
+      renderMessenger()
+      await sendMessage('How did the Eagles do?')
+      await waitFor(() => expect(screen.getByText(CREATE_TEXT)).toBeInTheDocument())
+
+      holdStreamOpen([{ type: 'status', data: { phase: 'data', text: 'Fetching data…' } }])
+      await sendMessage('Compare it to last season')
+      await waitFor(() => expect(screen.getByText('Fetching data…')).toBeInTheDocument())
+
+      await act(async () => {
+        fireEvent.click(screen.getByLabelText('Stop'))
+      })
+
+      expect(screen.getByText('Compare it to last season')).toBeInTheDocument()
+      expect(screen.getByText(CREATE_TEXT)).toBeInTheDocument()
+      expect(screen.getByRole('textbox')).toHaveValue('')
     })
   })
 

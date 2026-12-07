@@ -89,6 +89,7 @@ const AgentMessenger = ({
     onSessionCreated,
     onSessionStatusChange,
     onErrorCallback,
+    debug,
   })
 
   // Whether the page occupies layout. Separate from shouldRender the same way
@@ -116,12 +117,6 @@ const AgentMessenger = ({
     },
     [activeThread, submit],
   )
-
-  const onStop = useCallback(() => {
-    if (activeThread) {
-      stopThread(activeThread.id)
-    }
-  }, [activeThread, stopThread])
 
   const onCloseThread = useCallback(
     (threadId) => {
@@ -179,6 +174,21 @@ const AgentMessenger = ({
     const lastUserMessage = [...(thread?.messages ?? [])].reverse().find((message) => message.role === 'user')
     return lastUserMessage?.items?.[0]?.data?.text
   }, [])
+
+  const onStop = useCallback(() => {
+    if (!activeThread) {
+      return
+    }
+
+    // Stopped before the session existed: the question leaves the transcript (see
+    // REQUEST_CANCELLED) and comes back here, ready to edit or send again.
+    const unsentText = activeThread.sessionId ? null : getLastUserText(activeThread)
+    stopThread(activeThread.id)
+
+    if (unsentText) {
+      composerRef.current?.setText(unsentText)
+    }
+  }, [activeThread, stopThread, getLastUserText])
 
   // "Try again" on an error item re-sends the question that failed - the user
   // message just above the errored one, not the most recent question in the

@@ -4,7 +4,7 @@ import { v4 as uuid } from 'uuid'
 import { getAuthentication } from 'autoql-fe-utils'
 
 import { createSession, resumeSession, fetchModels, isCancelError, FALLBACK_MODELS } from './sessionService'
-import { getMockSessionResponse, MOCK_STATUS_LINES } from './mockSessionResponses'
+import { getMockSessionResponse, getMockStatusLines } from './mockSessionResponses'
 import { Actions, createInitialState, threadsReducer } from './threadsReducer'
 
 // Long enough for the thinking indicator to be visible, short enough not to annoy.
@@ -29,8 +29,9 @@ const createMockRequest = (value, delay, onStatus) => {
     },
     promise: new Promise((resolve, reject) => {
       rejectRequest = reject
-      timers = MOCK_STATUS_LINES.map((status, index) =>
-        setTimeout(() => onStatus?.(status), (delay / MOCK_STATUS_LINES.length) * index),
+      const statusLines = getMockStatusLines(value?.phase)
+      timers = statusLines.map((status, index) =>
+        setTimeout(() => onStatus?.(status), (delay / statusLines.length) * index),
       )
       timers.push(setTimeout(() => resolve(value), delay))
     }),
@@ -52,6 +53,7 @@ export const useAgentSession = ({
   onSessionCreated,
   onSessionStatusChange,
   onErrorCallback,
+  debug,
 }) => {
   const [state, dispatch] = useReducer(threadsReducer, { defaultModelId }, createInitialState)
 
@@ -125,6 +127,7 @@ export const useAgentSession = ({
           authentication,
           signal: controller.signal,
           onStatus,
+          debug,
         }
 
         request = thread.sessionId ? resumeSession({ ...params, sessionId: thread.sessionId }) : createSession(params)
@@ -203,6 +206,7 @@ export const useAgentSession = ({
       onSessionCreated,
       onSessionStatusChange,
       onErrorCallback,
+      debug,
     ],
   )
 

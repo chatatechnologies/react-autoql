@@ -621,6 +621,13 @@ export const MOCK_STATUS_LINES = [
   { phase: 'summary', text: 'Writing the summary…' },
 ]
 
+// The lines a run sends on its way to `phase`: a planning turn stops after "Thinking…",
+// so it never shows "Writing the summary…".
+export const getMockStatusLines = (phase) => {
+  const index = MOCK_STATUS_LINES.findIndex((status) => status.phase === phase)
+  return MOCK_STATUS_LINES.slice(0, index < 0 ? 1 : index + 1)
+}
+
 // Normalized the same way sessionService does, so mock mode and the real request path
 // hand the reducer an identical shape. `turnIndex` is how many agent turns this thread
 // has already had, which is what decides where in the phase sequence the mock is.

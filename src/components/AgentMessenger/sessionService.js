@@ -145,16 +145,21 @@ const readHttpError = async (response) => {
   return { response: { status: response.status, data } }
 }
 
-// Calls onLine for every line of the body as it arrives. Without a readable body
-// (an older browser) the lines all come at once when the response finishes, so the
-// result is the same, just without the progress in between.
-// TEMPORARY: logs the stream as it arrives, to confirm in the browser that lines come
-// in over the run rather than all at once at the end. Remove before merging.
-const createStreamLog = (method) => {
+// With the debug prop on, logs the stream as it arrives, with the time since the
+// request was sent - lines spread over the run mean it is streaming, lines all at the
+// end mean something between the backend and the browser is buffering it.
+const createStreamLog = (method, debug) => {
+  if (!debug) {
+    return () => {}
+  }
+
   const startedAt = Date.now()
   return (...args) => console.log(`[AgentMessenger stream] ${method} +${Date.now() - startedAt}ms`, ...args)
 }
 
+// Calls onLine for every line of the body as it arrives. Without a readable body
+// (an older browser) the lines all come at once when the response finishes, so the
+// result is the same, just without the progress in between.
 const readLines = async (response, onLine, log = () => {}) => {
   const reader = response.body?.getReader?.()
 
@@ -210,8 +215,8 @@ const readLines = async (response, onLine, log = () => {}) => {
  *
  * Aborting the signal cancels the fetch, and the backend cancels the run with it.
  */
-const streamSession = async ({ method, path, body, authentication, signal, onStatus }) => {
-  const log = createStreamLog(method)
+const streamSession = async ({ method, path, body, authentication, signal, onStatus, debug }) => {
+  const log = createStreamLog(method, debug)
   const url = getStreamUrl({ authentication, path })
   log('request sent', url.replace(/key=[^&]*/, 'key=…'))
   signal?.addEventListener?.('abort', () => log('aborted by the client (Stop / closed thread)'))
@@ -293,7 +298,7 @@ const streamSession = async ({ method, path, body, authentication, signal, onSta
 }
 
 // llm_model is left out for now - the backend picks the model.
-export const createSession = ({ userInquiry, authentication, signal, onStatus }) =>
+export const createSession = ({ userInquiry, authentication, signal, onStatus, debug }) =>
   streamSession({
     method: 'createSession',
     path: SESSIONS_ENDPOINT,
@@ -301,17 +306,59 @@ export const createSession = ({ userInquiry, authentication, signal, onStatus })
     authentication,
     signal,
     onStatus,
+    debug,
   })
 
-export const resumeSession = ({ sessionId, userInquiry, authentication, signal, onStatus }) =>
-  streamSession({
-    method: 'resumeSession',
-    path: `${SESSIONS_ENDPOINT}/${sessionId}/resume`,
-    body: { user_inquiry: userInquiry },
-    authentication,
-    signal,
-    onStatus,
+// A resume sent while the previous run is still being cancelled (eg. right after Stop)
+// gets 423 (session busy) until the backend lets go of the session, usually within a
+// second or two. It's retried quietly for up to this long before the 423 is shown.
+export const SESSION_BUSY_RETRY_MS = 3000
+export const SESSION_BUSY_RETRY_DELAY_MS = 500
+
+// Settles as cancelled if the signal aborts first, so Stop still works mid-wait.
+const wait = (ms, signal) =>
+  new Promise((resolve, reject) => {
+    const cancelled = { message: REQUEST_CANCELLED_ERROR, isCancelled: true }
+
+    if (signal?.aborted) {
+      reject(cancelled)
+      return
+    }
+
+    const timer = setTimeout(resolve, ms)
+    signal?.addEventListener?.(
+      'abort',
+      () => {
+        clearTimeout(timer)
+        reject(cancelled)
+      },
+      { once: true },
+    )
   })
+
+export const resumeSession = async ({ sessionId, userInquiry, authentication, signal, onStatus, debug }) => {
+  const startedAt = Date.now()
+
+  for (;;) {
+    try {
+      return await streamSession({
+        method: 'resumeSession',
+        path: `${SESSIONS_ENDPOINT}/${sessionId}/resume`,
+        body: { user_inquiry: userInquiry },
+        authentication,
+        signal,
+        onStatus,
+        debug,
+      })
+    } catch (error) {
+      if (error?.status !== 423 || Date.now() - startedAt + SESSION_BUSY_RETRY_DELAY_MS > SESSION_BUSY_RETRY_MS) {
+        throw error
+      }
+
+      await wait(SESSION_BUSY_RETRY_DELAY_MS, signal)
+    }
+  }
+}
 
 /**
  * The models endpoint isn't finalized yet, so accept either a list of plain strings

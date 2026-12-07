@@ -5,7 +5,14 @@ import {
   MOCK_CREATE_SESSION_RESPONSE as createSessionResponse,
   MOCK_RESUME_SESSION_RESPONSE as resumeSessionResponse,
 } from './mockSessionResponses'
-import { createSession, resumeSession, fetchModels, normalizeModels } from './sessionService'
+import {
+  createSession,
+  resumeSession,
+  fetchModels,
+  normalizeModels,
+  SESSION_BUSY_RETRY_DELAY_MS,
+  SESSION_BUSY_RETRY_MS,
+} from './sessionService'
 import { installFetchFromPost, installTextCoding, ndjson, streamResponse } from './streamTestUtils'
 
 jest.mock('axios')
@@ -242,13 +249,77 @@ describe('sessionService', () => {
       })
     })
 
-    it('rejects a 423 (session busy) before the stream starts like any other HTTP error', async () => {
-      post.mockRejectedValueOnce({ response: { status: 423, data: { detail: 'Session is busy' } } })
+    describe('423 (session busy)', () => {
+      const BUSY = { response: { status: 423, data: { detail: 'Session is busy' } } }
 
-      await expect(resumeSession({ sessionId: 'abc-123', userInquiry: 'hi', authentication })).rejects.toMatchObject({
-        message: 'Session is busy',
-        status: 423,
+      beforeEach(() => jest.useFakeTimers())
+      afterEach(() => jest.useRealTimers())
+
+      it('retries a resume quietly until the session frees up', async () => {
+        post.mockRejectedValueOnce(BUSY).mockRejectedValueOnce(BUSY).mockResolvedValueOnce(RESUME_RESPONSE)
+
+        const request = resumeSession({ sessionId: 'abc-123', userInquiry: 'hi', authentication })
+        await jest.advanceTimersByTimeAsync(SESSION_BUSY_RETRY_DELAY_MS * 2)
+
+        await expect(request).resolves.toMatchObject({ sessionId: null })
+        expect(post).toHaveBeenCalledTimes(3)
       })
+
+      it('shows the 423 once the session has stayed busy past the retry window', async () => {
+        post.mockRejectedValue(BUSY)
+
+        const request = resumeSession({ sessionId: 'abc-123', userInquiry: 'hi', authentication })
+        const settled = expect(request).rejects.toMatchObject({ message: 'Session is busy', status: 423 })
+        await jest.advanceTimersByTimeAsync(SESSION_BUSY_RETRY_MS + SESSION_BUSY_RETRY_DELAY_MS)
+
+        await settled
+        expect(post.mock.calls.length).toBeGreaterThan(1)
+      })
+
+      it('does not retry a create, which has no earlier run to wait for', async () => {
+        post.mockRejectedValueOnce(BUSY)
+
+        await expect(createSession({ userInquiry: 'hi', authentication })).rejects.toMatchObject({ status: 423 })
+        expect(post).toHaveBeenCalledTimes(1)
+      })
+
+      it('stops waiting as soon as the request is aborted', async () => {
+        post.mockRejectedValue(BUSY)
+        const controller = new AbortController()
+
+        const request = resumeSession({
+          sessionId: 'abc-123',
+          userInquiry: 'hi',
+          authentication,
+          signal: controller.signal,
+        })
+        const settled = expect(request).rejects.toMatchObject({ isCancelled: true })
+        await jest.advanceTimersByTimeAsync(SESSION_BUSY_RETRY_DELAY_MS / 2)
+        controller.abort()
+
+        await settled
+        expect(post).toHaveBeenCalledTimes(1)
+      })
+    })
+
+    it('logs the stream only with debug on', async () => {
+      const log = jest.spyOn(console, 'log').mockImplementation(() => {})
+      const lines = [
+        ndjson([
+          { type: 'status', data: { phase: 'planning', text: 'Thinking…' } },
+          { type: 'result', data: RESULT },
+        ]),
+      ]
+
+      respondWith(lines)
+      await createSession({ userInquiry: 'hi', authentication })
+      expect(log).not.toHaveBeenCalled()
+
+      respondWith(lines)
+      await createSession({ userInquiry: 'hi', authentication, debug: true })
+      expect(log.mock.calls.some(([prefix]) => prefix.startsWith('[AgentMessenger stream] createSession'))).toBe(true)
+
+      log.mockRestore()
     })
 
     it('aborts the fetch through the signal and rejects as cancelled', async () => {
