@@ -270,8 +270,8 @@ export class OptionsToolbar extends React.Component {
         document.body.appendChild(link)
         link.click()
 
-        const exportLimit = parseInt(response?.headers?.export_limit)
-        const limitReached = response?.headers?.limit_reached?.toLowerCase() == 'true' ? true : false
+        const exportLimit = parseInt(response?.headers?.['export-limit'])
+        const limitReached = response?.headers?.['limit-reached']?.toLowerCase() === 'true'
 
         this.props.onCSVDownloadFinish({
           id: uniqueId,
