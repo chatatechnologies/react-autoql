@@ -344,4 +344,35 @@ describe('CombinedAlertModal', () => {
     expect(fetchDataAlerts).not.toHaveBeenCalled()
     expect(previewDataAlert).not.toHaveBeenCalled()
   })
+
+  it('keeps showing the same window while it fades out', async () => {
+    const wrapper = mount(
+      <CombinedAlertModal authentication={authentication} currentDataAlert={existingComposite} isVisible />,
+    )
+    await settle(wrapper)
+    expect(wrapper.find('.react-autoql-modal-header-title-text').text()).toBe('Edit combined alert')
+
+    jest.useFakeTimers()
+    try {
+      // The host closes the window and lets go of the alert it was editing.
+      act(() => {
+        wrapper.setProps({ isVisible: false, currentDataAlert: undefined })
+      })
+      wrapper.update()
+
+      expect(wrapper.find('.react-autoql-combined-alert-content').exists()).toBe(true)
+      expect(wrapper.find('.react-autoql-modal-header-title-text').text()).toBe('Edit combined alert')
+      expect(findButton(wrapper, 'Save changes').exists()).toBe(true)
+
+      act(() => {
+        jest.advanceTimersByTime(200)
+      })
+      wrapper.update()
+
+      expect(wrapper.find('.react-autoql-combined-alert-content').exists()).toBe(false)
+    } finally {
+      wrapper.unmount()
+      jest.useRealTimers()
+    }
+  })
 })
