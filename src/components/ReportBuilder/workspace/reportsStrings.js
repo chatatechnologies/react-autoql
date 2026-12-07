@@ -144,9 +144,9 @@ export const REPORTS_STRINGS = {
     categoryGone: 'the category no longer exists (it may have been deleted)',
     categoryNameTaken: 'there’s already a category with that name',
     templateHasData: 'some of the report’s data couldn’t be taken out of it',
-    // A block AutoQL's report service doesn't take in a template yet: an Image block (RW-391), until RW-392.
-    templateBlockUnknown:
-      'one of its blocks is a kind a template can’t keep yet, such as an image — take it out, then try again',
+    // A block AutoQL's report service doesn't know, so a template can't keep it (`unknown_block_type`). Since RW-392 the
+    // service keeps Image blocks, so the message doesn't name one (RW-400).
+    templateBlockUnknown: 'one of its blocks is a kind a template can’t keep yet — take it out, then try again',
     blockNotPortable: 'one of its data blocks has no question a template can keep — give it one, or remove it',
     notYourOrganization: 'templates can only be changed for your own organization',
     organizationUnavailable: 'your organization couldn’t be checked just now',
