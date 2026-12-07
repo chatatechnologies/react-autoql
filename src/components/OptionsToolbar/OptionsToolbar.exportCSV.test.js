@@ -130,3 +130,35 @@ describe('OptionsToolbar fetchCSVAndExport failures', () => {
     wrapper.unmount()
   })
 })
+
+describe('OptionsToolbar fetchCSVAndExport size limit headers', () => {
+  beforeEach(() => {
+    exportCSV.mockClear()
+  })
+
+  // axios lowercases header names, so Export-Limit / Limit-Reached arrive hyphenated
+  it('reads the hyphenated Export-Limit and Limit-Reached headers', async () => {
+    exportCSV.mockImplementationOnce(() =>
+      Promise.resolve({ data: '', headers: { 'export-limit': '10', 'limit-reached': 'True' } }),
+    )
+    const onCSVDownloadFinish = jest.fn()
+    const wrapper = setup({}, { onCSVDownloadFinish })
+
+    await wrapper.instance().fetchCSVAndExport()
+
+    expect(onCSVDownloadFinish).toHaveBeenCalledWith(expect.objectContaining({ exportLimit: 10, limitReached: true }))
+
+    wrapper.unmount()
+  })
+
+  it('reports limitReached false when the header is missing', async () => {
+    const onCSVDownloadFinish = jest.fn()
+    const wrapper = setup({}, { onCSVDownloadFinish })
+
+    await wrapper.instance().fetchCSVAndExport()
+
+    expect(onCSVDownloadFinish).toHaveBeenCalledWith(expect.objectContaining({ limitReached: false }))
+
+    wrapper.unmount()
+  })
+})
