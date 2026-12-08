@@ -162,6 +162,15 @@ describe('recaptureFromResponse', () => {
     expect(capture.table).toStrictEqual({ columnIndices: [2, 0], sort: sorted, filtered: false })
   })
 
+  it('drops how the Query view asked the answer kept before (RW-409)', () => {
+    const askedWith = { sessionFilterLocks: [{ key: 'household', value: 'Brown Family' }], filtered: false }
+    const kept = { ...KEPT, askedWith }
+    const { capture } = recaptureFromResponse(answer({ columns: LIST, rows: listed(3) }), { kept, orders: sorted })
+    expect(capture).not.toHaveProperty('askedWith')
+    // What it was given is left as it was.
+    expect(kept.askedWith).toBe(askedWith)
+  })
+
   it('shows it as the block does, else as it was kept, else as AutoQL would, while the answer can be', () => {
     const response = answer({ rows: grouped(6) })
     const chart = { ...KEPT, displayType: 'column', table: undefined, config: { displayType: 'column' } }

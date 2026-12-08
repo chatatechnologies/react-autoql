@@ -1,5 +1,11 @@
 // The builder's copy, carried over from the prototype. Kept in one place so it reads as one voice.
 
+// "1 answer was", "2 answers were".
+const answersWere = (n) => (n === 1 ? '1 answer was' : `${n} answers were`)
+
+// A filter lock as Rerun asks with it: "for Brown Family", or "without a filter lock".
+const lockPhrase = (lock) => (lock ? `for ${lock}` : 'without a filter lock')
+
 export const STRINGS = {
   untitled: 'Untitled report',
   titlePlaceholder: 'Untitled report',
@@ -83,6 +89,15 @@ export const STRINGS = {
     // The report's filter lock changed after its questions were asked.
     lockChanged: (lock) => `This report is now for ${lock}. Rerun all asks every question for it.`,
     lockRemoved: 'This report is no longer locked to a filter. Rerun all asks every question without one.',
+    // Answers added from the Query view with another filter lock than the report's (RW-409).
+    otherLock: (n, lock) =>
+      `This report is for ${lock}, but ${answersWere(
+        n,
+      )} asked with another filter lock. Rerun all asks every question for ${lock}.`,
+    lockOnAnswers: (n) =>
+      `This report isn’t locked to a filter, but ${answersWere(
+        n,
+      )} asked with one. Rerun all asks every question without one.`,
   },
   // The organisation's branding (enableBranding), as the prototype's Branding dialog has it, with what RW-332
   // asks for: a logo and a wordmark, where they sit, brand colours, and fonts.
@@ -407,6 +422,15 @@ export const STRINGS = {
     rerunNote: 'Asks the question again, and shows the new answer in place of this one, set up the same way.',
     firstAskNote: 'Asks the question, and shows the answer the way this block is set up.',
     askedForLock: (lock) => `It’s asked for ${lock}, as is every question in this report.`,
+    // An answer added from the Query view with another filter lock than the report's, which Rerun replaces (RW-409).
+    askedOtherwise: (asked, lock) =>
+      `This answer was asked ${lockPhrase(asked)}. Rerun asks it ${lockPhrase(
+        lock,
+      )}, as it does every question in this report.`,
+    // Why an answer added from the Query view can't be rerun (blockView's whyNoRerun).
+    noRerunShaped:
+      'It can’t be rerun: Rerun asks only its question, and in the Query view it was filtered, drilled into or given other columns.',
+    noRerunUnknown: 'It can’t be rerun: it was added before reports kept the filter lock it was asked with.',
 
     analysisResult: 'Result',
     chooseResult: 'Choose a result…',
@@ -519,8 +543,8 @@ export const STRINGS = {
 
 // Why AutoQL couldn't fill in a Data block's answer (a view in the 'unfilled' state): the reason in plain words, with
 // the query's own when it didn't run, and that Rerun asks it again where it can.
-export const unfilledText = ({ reason, message, asksQuestion } = {}, { canRerun = false } = {}) => {
+export const unfilledText = ({ reason, message, rerunnable } = {}, { canRerun = false } = {}) => {
   const why = STRINGS.data.unfilled[reason] || STRINGS.data.unfilled.unknown
   const said = reason === 'query_failed' && message ? `${why} ${message}` : why
-  return asksQuestion && canRerun ? `${said} ${STRINGS.data.unfilledRerun}` : said
+  return rerunnable && canRerun ? `${said} ${STRINGS.data.unfilledRerun}` : said
 }

@@ -242,7 +242,7 @@ const statusText = (view, canRun, canCapture) => {
       if (canRun) {
         return STRINGS.data.notRun
       }
-      if (view.asksQuestion) {
+      if (view.rerunnable) {
         return canCapture ? STRINGS.data.notAsked : STRINGS.data.noAnswer
       }
       return STRINGS.data.noCapture

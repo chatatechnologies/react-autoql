@@ -1,4 +1,4 @@
-import { asksQuestion, getDataBlockView } from '../model/blockView'
+import { asksQuestion, canRerun, getDataBlockView, otherLockOf, whyNoRerun } from '../model/blockView'
 import { buildTileIndex } from '../model/tiles'
 import { executeReport } from '../run/reportRun'
 
@@ -224,7 +224,7 @@ describe('a block whose answer AutoQL fills in', () => {
     expect(view(unanswered, undefined, { fill: { state: 'template' } })).toMatchObject({
       state: 'template',
       title: 'aum by account',
-      asksQuestion: true,
+      rerunnable: true,
     })
     expect(view(unanswered, undefined, { fill: { state: 'filling' } }).state).toBe('filling')
   })
@@ -260,5 +260,70 @@ describe('asksQuestion (RW-409)', () => {
     expect(asksQuestion(block(null))).toBe(false)
     expect(asksQuestion({ id: 'h', type: 'heading', text: 'Title' })).toBe(false)
     expect(asksQuestion(undefined)).toBe(false)
+  })
+})
+
+describe('which questions Rerun can ask again (RW-409)', () => {
+  const BROWN = { key: 'household', value: 'Brown Family', filter_type: 'include', format_txt: 'Brown Family' }
+  const NGUYEN = { key: 'household', value: 'Nguyen Family', filter_type: 'include', format_txt: 'Nguyen Family' }
+  const QUESTION = { type: 'query', query: 'aum by account' }
+  const answer = (askedWith) => ({
+    version: 1,
+    capturedAt: '2026-12-01T00:00:00.000Z',
+    displayType: 'table',
+    data: { columns: COLUMNS, rows: rowsOf(2), count_rows: 2 },
+    config: { displayType: 'table' },
+    ...(askedWith ? { askedWith } : {}),
+  })
+  // How "Add to Report…" says the Query view asked it: by default without a lock, and shaped by nothing there.
+  const howAsked = (rest = {}) => ({ sessionFilterLocks: [], filtered: false, columnsChanged: false, ...rest })
+  // An answer added from the Query view.
+  const added = (askedWith) => block(QUESTION, { capture: answer(askedWith) })
+  const askedHere = (askedWith) => block(QUESTION, { askedHere: true, capture: answer(askedWith) })
+
+  it('can for a question asked in the builder, and one with no answer yet', () => {
+    expect(canRerun(askedHere())).toBe(true)
+    // Asked again here since it was added: the answer is the builder's.
+    expect(canRerun(askedHere(howAsked({ filtered: true })))).toBe(true)
+    // Saved while running (enableRunReport) or made from a template, with no answer: asking it loses nothing.
+    expect(canRerun(block(QUESTION))).toBe(true)
+    expect(canRerun(block(QUESTION, { capture: { version: 1, displayType: 'table', config: {} } }))).toBe(true)
+    expect(view(block(QUESTION)).rerunnable).toBe(true)
+  })
+
+  it('can for an answer added from the Query view that its question alone gives, whatever its lock', () => {
+    expect(canRerun(added(howAsked()))).toBe(true)
+    expect(canRerun(added(howAsked({ sessionFilterLocks: [NGUYEN] })))).toBe(true)
+    expect(whyNoRerun(added(howAsked()))).toBeNull()
+  })
+
+  it('can’t for one filtered, drilled into or given other columns there, nor one added before that was kept', () => {
+    expect(canRerun(added(howAsked({ filtered: true })))).toBe(false)
+    expect(canRerun(added(howAsked({ columnsChanged: true })))).toBe(false)
+    expect(whyNoRerun(added(howAsked({ filtered: true })))).toBe('shaped')
+    expect(whyNoRerun(added(howAsked({ columnsChanged: true })))).toBe('shaped')
+    expect(canRerun(added())).toBe(false)
+    expect(whyNoRerun(added())).toBe('unknown')
+    expect(view(added()).rerunnable).toBe(false)
+  })
+
+  it('can’t for a dashboard tile’s block, or one without a question, and says nothing of why', () => {
+    expect(canRerun(tileBlock('t1', { capture: answer() }))).toBe(false)
+    expect(canRerun(block({ type: 'query', query: ' ' }, { capture: answer() }))).toBe(false)
+    expect(whyNoRerun(tileBlock('t1', { capture: answer() }))).toBeNull()
+    expect(whyNoRerun(block(null, { capture: answer() }))).toBeNull()
+  })
+
+  it('says what an answer added from the Query view was asked for, when it isn’t the report’s lock', () => {
+    const nguyen = added(howAsked({ sessionFilterLocks: [NGUYEN] }))
+    expect(otherLockOf(nguyen, undefined)).toStrictEqual([NGUYEN])
+    expect(otherLockOf(nguyen, [BROWN])).toStrictEqual([NGUYEN])
+    expect(otherLockOf(nguyen, [{ ...NGUYEN, format_txt: 'The Nguyens' }])).toBeNull()
+    // Asked without one, for a report with one.
+    expect(otherLockOf(added(howAsked()), [BROWN])).toStrictEqual([])
+    expect(otherLockOf(added(howAsked()), [])).toBeNull()
+    // Not known, or asked in the builder, which asks with the report's lock.
+    expect(otherLockOf(added(), [BROWN])).toBeNull()
+    expect(otherLockOf(askedHere(howAsked({ sessionFilterLocks: [NGUYEN] })), [BROWN])).toBeNull()
   })
 })

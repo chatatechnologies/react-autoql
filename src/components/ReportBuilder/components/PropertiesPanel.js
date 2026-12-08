@@ -16,7 +16,7 @@ import {
   WIDTH_OPTIONS,
 } from '../constants'
 import { STRINGS, unfilledText } from '../strings'
-import { asksQuestion } from '../model/blockView'
+import { canRerun, otherLockOf, whyNoRerun } from '../model/blockView'
 import { getRowOptions } from '../model/dataBlock'
 import { summarizeFilterLocks } from '../model/filterLocks'
 import { getTileKey, getTileSupport, tileSource } from '../model/tiles'
@@ -376,6 +376,20 @@ const SourcePicker = ({ dashboards, dashboardId, tileKey, onDashboard, onTile })
   )
 }
 
+// What Rerun asks a question for: the report's filter lock (`reportLocks`), with a warning when the answer was added
+// from the Query view with another lock, which Rerun would replace (RW-409).
+const rerunLockNote = (block, reportLocks) => {
+  const lock = summarizeFilterLocks(reportLocks)
+  const other = otherLockOf(block, reportLocks)
+  if (other) {
+    return <Note tone='warning'>{P.askedOtherwise(summarizeFilterLocks(other), lock)}</Note>
+  }
+  return lock ? <Note>{P.askedForLock(lock)}</Note> : null
+}
+
+// Why an answer added from the Query view can't be rerun, by blockView's whyNoRerun.
+const NO_RERUN = { shaped: P.noRerunShaped, unknown: P.noRerunUnknown }
+
 // Keyed by block id, so moving to another block starts from a clean picker.
 class DataProperties extends React.Component {
   state = { editing: false, dashboardId: null }
@@ -405,10 +419,10 @@ class DataProperties extends React.Component {
     const dashboardId = this.state.dashboardId ?? (source?.type === 'tile' ? source.dashboardId : null)
     const question = pending?.kind === 'question' ? pending : null
     const asking = !!question && !question.error
-    // A question can be asked again, one added from the Query view included; a dashboard tile's block can't.
-    const rerunnable = !canRun && canCapture && !!onRerun && asksQuestion(block)
-    // The report's filter lock, which it's asked with.
-    const lock = summarizeFilterLocks(this.props.report?.sessionFilterLocks)
+    // A question Rerun can ask again (blockView's canRerun); a dashboard tile's block can't, nor can some answers
+    // added from the Query view, which say why (whyNoRerun).
+    const rerunnable = !canRun && canCapture && !!onRerun && canRerun(block)
+    const noRerun = !canRun && canCapture && !!onRerun ? NO_RERUN[whyNoRerun(block)] : null
 
     return (
       <>
@@ -460,6 +474,7 @@ class DataProperties extends React.Component {
               </Note>
             )}
             {!canRun && !captured && !rerunnable ? <Note>{P.noCaptureNote}</Note> : null}
+            {noRerun ? <Note>{noRerun}</Note> : null}
             {rerunnable ? (
               <>
                 <button
@@ -477,7 +492,7 @@ class DataProperties extends React.Component {
                 ) : (
                   <Note>{captured ? P.rerunNote : P.firstAskNote}</Note>
                 )}
-                {lock ? <Note>{P.askedForLock(lock)}</Note> : null}
+                {rerunLockNote(block, this.props.report?.sessionFilterLocks)}
               </>
             ) : null}
             {canRun ? (
