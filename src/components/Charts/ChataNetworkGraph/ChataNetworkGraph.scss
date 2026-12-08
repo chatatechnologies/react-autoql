@@ -597,3 +597,34 @@
 .network-extra-node {
   fill: var(--react-autoql-background-color-secondary);
 }
+
+// An open group's dotted circle goes solid in the accent color while the pointer is on it (or on its collapse
+// button), so it reads as something to click
+.network-open-group-ring.is-hovered {
+  stroke: var(--react-autoql-accent-color);
+  stroke-dasharray: none;
+  stroke-width: 2.5px;
+}
+
+// An open group's collapse button. Shown in the browser only (opacity 0 as an attribute keeps it out of the
+// exported PNG), like the chart's control buttons.
+.network-open-group-collapse {
+  opacity: 1 !important;
+
+  circle {
+    fill: var(--react-autoql-background-color-secondary);
+    stroke: var(--react-autoql-border-color);
+    stroke-width: 1px;
+    transition: stroke 0.2s ease;
+  }
+
+  line {
+    stroke: var(--react-autoql-text-color-primary);
+    stroke-width: 1.5px;
+    stroke-linecap: round;
+  }
+
+  &:hover circle {
+    stroke: var(--react-autoql-accent-color);
+  }
+}

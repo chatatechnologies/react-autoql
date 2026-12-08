@@ -101,6 +101,10 @@ const GROUP_COUNT_FONT_SIZE = 10
 // a dashed ring this far outside them
 const MEMBER_SPACING = 2.4
 const OPEN_GROUP_RING_PADDING = 8
+// How far outside an open group's dotted circle its extra members go (clear of the circle's 12px click band)
+const OPEN_GROUP_EXTRA_OFFSET = 14
+// The open group's collapse button, on screen
+const COLLAPSE_BUTTON_RADIUS = 9
 // The transfers panel's width
 const TRANSFERS_PANEL_WIDTH = 320
 // Node labels keep clear of the control buttons down the right side (to the bottom of the play button)
@@ -1651,6 +1655,8 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       let groupCounts = null
       // An open group that draws only its largest members says how many of them it draws
       let openGroupCounts = null
+      // Each open group's collapse button, on its dotted circle's top left
+      let openGroupButtons = null
       const getGroupCountsLayer = () => {
         if (!groupCountsLayer) {
           groupCountsLayer = svg.append('g').attr('class', 'network-group-counts').style('pointer-events', 'none')
@@ -1676,6 +1682,13 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
         openGroupCounts
           ?.attr('x', (d) => transform.applyX(d.x) + d.r * transform.k * 0.7 + 2)
           .attr('y', (d) => transform.applyY(d.y) - d.r * transform.k * 0.7)
+        openGroupButtons?.attr(
+          'transform',
+          (d) =>
+            `translate(${transform.applyX(d.x) - d.r * transform.k * 0.7}, ${
+              transform.applyY(d.y) - d.r * transform.k * 0.7
+            })`,
+        )
       }
       const moveGroupCounts = (transform) => {
         if (!groupCountsLayer) {
@@ -2088,7 +2101,14 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
         .attr('stroke-dasharray', '5 4')
         .attr('vector-effect', 'non-scaling-stroke')
         .style('pointer-events', 'none')
-      openGroupSelection
+      // The ring's click area is drawn over the nodes (just the band along the line), so a member near or on the
+      // line can't take the click meant for collapsing the group
+      const openGroupHits = container
+        .append('g')
+        .attr('class', 'network-open-group-hits')
+        .selectAll('circle')
+        .data(openGroupRings)
+        .enter()
         .append('circle')
         .attr('class', 'network-open-group-hit')
         .attr('fill', 'none')
@@ -2105,6 +2125,48 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
           event.stopPropagation()
           focusHandlersRef.current?.closeGroup(d.group)
         })
+      // The line goes solid in the accent color while the pointer is on it or on the collapse button, so it
+      // reads as something to click
+      const highlightRing = (group, isHovered) =>
+        openGroupSelection
+          .select('circle.network-open-group-ring')
+          .filter((d) => d.group === group)
+          .classed('is-hovered', isHovered)
+      openGroupHits
+        .on('pointerenter.highlight', (event, d) => highlightRing(d.group, true))
+        .on('pointerleave.highlight', (event, d) => highlightRing(d.group, false))
+      // A visible way to collapse the group: a small "−" button on the circle, the same size on screen at any
+      // zoom (placed with the group counts). Left out of the exported PNG (opacity 0 as an attribute, shown by
+      // the stylesheet), like the chart's control buttons.
+      if (openGroupRings.length) {
+        openGroupButtons = getGroupCountsLayer()
+          .selectAll('g.network-open-group-collapse')
+          .data(openGroupRings)
+          .enter()
+          .append('g')
+          .attr('class', 'network-open-group-collapse')
+          .attr('opacity', 0)
+          .style('pointer-events', 'all')
+          .style('cursor', 'pointer')
+          .style('outline', 'none')
+          .attr('role', 'button')
+          .attr('aria-label', (d) => `Collapse ${d.group}`)
+          .attr('data-tooltip-id', props.chartTooltipID)
+          .attr('data-tooltip-content', (d) => `Collapse ${d.group}`)
+          .on('pointerenter.highlight', (event, d) => highlightRing(d.group, true))
+          .on('pointerleave.highlight', (event, d) => highlightRing(d.group, false))
+          .on('click', (event, d) => {
+            event.stopPropagation()
+            focusHandlersRef.current?.closeGroup(d.group)
+          })
+        openGroupButtons.append('circle').attr('r', COLLAPSE_BUTTON_RADIUS)
+        openGroupButtons
+          .append('line')
+          .attr('x1', -COLLAPSE_BUTTON_RADIUS / 2)
+          .attr('x2', COLLAPSE_BUTTON_RADIUS / 2)
+          .attr('y1', 0)
+          .attr('y2', 0)
+      }
       // "200 of 413" beside the ring of a group drawing only its largest members, themed as the group counts
       const shownMembers = openGroupsRef.current?.shownMembers
       const cappedRings = openGroupRings.filter((ring) => {
@@ -2148,11 +2210,12 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
           ring.y = y
           ring.r = radius + OPEN_GROUP_RING_PADDING
         })
-        openGroupSelection
-          .selectAll('circle')
-          .attr('cx', (d) => d.x)
-          .attr('cy', (d) => d.y)
-          .attr('r', (d) => d.r)
+        ;[openGroupSelection.selectAll('circle'), openGroupHits].forEach((circles) =>
+          circles
+            .attr('cx', (d) => d.x)
+            .attr('cy', (d) => d.y)
+            .attr('r', (d) => d.r),
+        )
       }
       // A new graph is drawn in full
       appliedReplayRef.current = null
@@ -2735,7 +2798,9 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
           hash = (hash * 31 + id.charCodeAt(i)) | 0
         }
         const angle = ((hash >>> 0) % 3600) * (Math.PI / 1800)
-        positions.set(id, { x: ring.x + ring.r * Math.cos(angle), y: ring.y + ring.r * Math.sin(angle), onGroupRing: true })
+        // Just outside the line, clear of the ring's click area
+        const distance = ring.r + OPEN_GROUP_EXTRA_OFFSET
+        positions.set(id, { x: ring.x + distance * Math.cos(angle), y: ring.y + distance * Math.sin(angle), onGroupRing: true })
       }
     })
     return positions
