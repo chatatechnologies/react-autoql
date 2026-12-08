@@ -1,3 +1,4 @@
+import { isDrilldown } from 'autoql-fe-utils'
 import { MAX_TABLE_ROWS } from '../constants'
 import { MAX_CHART_ROWS, rowsForCapture } from '../model/capture'
 import { normalizeFilterLocks } from '../model/filterLocks'
@@ -31,6 +32,27 @@ const CAPTURE_ERRORS = {
   'not-found': () => C.notFound,
 }
 
+const hasItems = (value) => Array.isArray(value) && value.length > 0
+
+// How the toolbar's answer was asked (`data`, what the toolbar hands over, and `capture`, the answer as it's shown),
+// or null when the toolbar doesn't say. Its rows were filtered on screen by the table's filters (as the toolbar hands
+// them over, a drilldown's among them, or as captured), by a drilldown made in the browser, or are a drilldown's own
+// answer. Its columns were added to (additional_selects) or renamed (display_overrides).
+const howAsked = (data, capture) => {
+  if (!data || typeof data !== 'object' || !('filters' in data)) {
+    return null
+  }
+  return {
+    sessionFilterLocks: normalizeFilterLocks(data.filters),
+    filtered:
+      hasItems(data.tableFilters) ||
+      !!capture?.table?.filtered ||
+      !!data.queryResponse?.isClientSideFilter ||
+      isDrilldown(data.queryResponse),
+    columnsChanged: hasItems(data.columnSelects) || hasItems(data.displayOverrides),
+  }
+}
+
 // The block for what was chosen: the answer as it's shown now, and where it came from — the dashboard tile when there
 // is one, else the question. `data` is the toolbar's payload, `extra` its second argument (older versions of
 // react-autoql pass none), and `dashboard` ({ id, name, tiles }) the one the tile is on, for the labels the block
@@ -39,6 +61,11 @@ const CAPTURE_ERRORS = {
 // An answer asked with a filter lock (a household, say: `data.filters`, its session_filter_locks) brings it along
 // for a new report made from it to have (AddToReportDialog). A tile's filters are its own and its dashboard's, so a
 // tile brings none.
+//
+// A question's answer also keeps how it was asked (`capture.askedWith`, blockView's askedWithOf), where the toolbar
+// says (`filters` is in what it hands over): Rerun asks only the question, with the report's filter lock, so the
+// report has to know the lock this answer was asked with, and whether the Query view showed more than the question's
+// answer (RW-409).
 export const captureReportBlock = ({ data, extra, dashboard } = {}) => {
   const result = extra?.captureForReport?.(LIMITS)
   if (!result) {
@@ -74,9 +101,17 @@ export const captureReportBlock = ({ data, extra, dashboard } = {}) => {
   }
 
   const sessionFilterLocks = source?.type === 'query' ? normalizeFilterLocks(data?.filters) : []
+  const askedWith = source?.type === 'query' ? howAsked(data, capture) : null
   return {
     ok: true,
-    block: { id: newReportId(), type: 'data', width: 'full', rows: rowsForCapture(capture), source, capture },
+    block: {
+      id: newReportId(),
+      type: 'data',
+      width: 'full',
+      rows: rowsForCapture(capture),
+      source,
+      capture: askedWith ? { ...capture, askedWith } : capture,
+    },
     ...(sessionFilterLocks.length ? { sessionFilterLocks } : {}),
   }
 }

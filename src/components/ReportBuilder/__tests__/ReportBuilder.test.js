@@ -1357,6 +1357,16 @@ describe('questions asked in the builder (enableDataBlocks)', () => {
     askedHere: true,
   }
 
+  // An answer added with "Add to Report…" from the Query view, kept with how it was asked there (RW-409): by default
+  // without a filter lock, and shaped by nothing there but its question.
+  const QUERY_VIEW = { sessionFilterLocks: [], filtered: false, columnsChanged: false }
+  const addedAnswer = (id, askedWith = QUERY_VIEW) => ({
+    ...ASKED,
+    id,
+    askedHere: undefined,
+    capture: { ...captureOfRows(2), askedWith },
+  })
+
   const setupAsking = (initial, props = {}) => setup(initial, { enableDataBlocks: true, ...props })
   const ask = (text) => {
     const input = screen.getByTestId('report-builder-ask')
@@ -1422,16 +1432,16 @@ describe('questions asked in the builder (enableDataBlocks)', () => {
     await waitFor(() => expect(spy).toHaveBeenCalledTimes(1))
   })
 
-  it('reruns only a question asked here, keeping how the block is shown', async () => {
-    const added = { ...ASKED, id: 'x', askedHere: undefined }
+  it('reruns a question, one added from the Query view too, keeping how the block is shown', async () => {
+    // An answer added with "Add to Report…" from the Query view: a question, not marked as asked here (RW-409).
+    const added = addedAnswer('x')
     const tile = { ...ASKED, id: 't', source: tileSourceOf('t1'), askedHere: undefined }
     const axes = { tableConfig: { stringColumnIndex: 0, numberColumnIndices: [1] } }
     const { lastReport } = setupAsking(
       createEmptyReport({ blocks: [{ ...ASKED, rows: 50, dataConfig: axes }, added, tile] }),
     )
 
-    selectBlock('Data', 1)
-    expect(within(panel()).queryByTestId('report-builder-rerun')).toBeNull()
+    // A dashboard tile's block keeps what its dashboard showed.
     selectBlock('Data', 2)
     expect(within(panel()).queryByTestId('report-builder-rerun')).toBeNull()
 
@@ -1444,6 +1454,44 @@ describe('questions asked in the builder (enableDataBlocks)', () => {
     expect(runQuery.mock.calls[0][0]).toMatchObject({ query: 'aum by account' })
     expect(lastReport().blocks[0]).toMatchObject({ id: 'q', rows: 50, askedHere: true, dataConfig: axes })
     expect(within(panel()).getByTestId('report-builder-rerun').textContent).toBe('Rerun')
+
+    selectBlock('Data', 1)
+    runQuery.mockResolvedValue(responseOf(rowsOf(4)))
+    fireEvent.click(within(panel()).getByTestId('report-builder-rerun'))
+    await waitFor(() => expect(lastReport()?.blocks[1].capture.data.rows).toHaveLength(4))
+    expect(runQuery).toHaveBeenCalledTimes(2)
+    // Its answer is asked here now: what was kept of how the Query view asked the one before goes.
+    expect(lastReport().blocks[1]).toMatchObject({
+      id: 'x',
+      source: { type: 'query', query: 'aum by account' },
+      askedHere: true,
+    })
+    expect(lastReport().blocks[1].capture).not.toHaveProperty('askedWith')
+    expect(lastReport().blocks[2].capture.data.rows).toHaveLength(2)
+  })
+
+  it('doesn’t rerun an answer the Query view showed more of than its question, and says why (RW-409)', () => {
+    // Filtered there (or drilled into), given other columns there, and added before how it was asked was kept.
+    const filtered = addedAnswer('f', { ...QUERY_VIEW, filtered: true })
+    const columns = addedAnswer('c', { ...QUERY_VIEW, columnsChanged: true })
+    const older = { ...ASKED, id: 'o', askedHere: undefined }
+    setupAsking(createEmptyReport({ blocks: [filtered, columns, older] }))
+
+    const shaped = /Rerun asks only its question, and in the Query view it was filtered, drilled into or given other/
+    ;[
+      [0, shaped],
+      [1, shaped],
+      [2, /it was added before reports kept the filter lock it was asked with/],
+    ].forEach(([index, why]) => {
+      selectBlock('Data', index)
+      expect(within(panel()).queryByTestId('report-builder-rerun')).toBeNull()
+      expect(within(panel()).getByText(/what the answer showed when it was added/)).toBeTruthy()
+      expect(within(panel()).getByText(why)).toBeTruthy()
+    })
+    // Nor does Rerun all ask them.
+    expect(screen.queryByTestId('report-builder-rerun-all')).toBeNull()
+    fireEvent.click(screen.getByTestId('report-builder-options'))
+    expect(screen.queryByRole('menuitem', { name: 'Rerun all' })).toBeNull()
   })
 
   it('reruns in the block’s table and chart settings, asking in the order its table is sorted by', async () => {
@@ -1519,29 +1567,45 @@ describe('questions asked in the builder (enableDataBlocks)', () => {
 
     it('asks every question in the report again, three at a time, each kept as its block is set up', async () => {
       const waiting = answers()
-      const added = { ...ASKED, id: 'x', askedHere: undefined }
+      // An answer added from the Query view is asked again too (RW-409); a dashboard tile's block isn't.
+      const added = addedAnswer('x')
+      const tile = { ...ASKED, id: 't', source: tileSourceOf('t1'), askedHere: undefined }
       const { lastReport } = setupAsking(
-        createEmptyReport({ blocks: [unanswered('a'), unanswered('b'), added, unanswered('c'), unanswered('d')] }),
+        createEmptyReport({
+          blocks: [unanswered('a'), unanswered('b'), added, unanswered('c'), tile, unanswered('d')],
+        }),
       )
       expect(bar()?.textContent).toContain('4 blocks have no answer yet.')
 
       fireEvent.click(screen.getByTestId('report-builder-rerun-all-start'))
-      expect(waiting.map((w) => w.query)).toEqual(['question a', 'question b', 'question c'])
-      expect(bar()?.textContent).toContain('Rerunning: 0 of 4 done…')
+      expect(waiting.map((w) => w.query)).toEqual(['question a', 'question b', 'aum by account'])
+      expect(bar()?.textContent).toContain('Rerunning: 0 of 5 done…')
 
       await act(async () => waiting[0].resolve(responseOf(rowsOf(2))))
-      expect(waiting.map((w) => w.query)).toEqual(['question a', 'question b', 'question c', 'question d'])
-      expect(bar()?.textContent).toContain('Rerunning: 1 of 4 done…')
+      expect(waiting.map((w) => w.query)).toEqual(['question a', 'question b', 'aum by account', 'question c'])
+      expect(bar()?.textContent).toContain('Rerunning: 1 of 5 done…')
       await act(async () => waiting.slice(1).forEach((w) => w.resolve(responseOf(rowsOf(3)))))
+      await waitFor(() => expect(waiting.map((w) => w.query)).toContain('question d'))
+      await act(async () => waiting[4].resolve(responseOf(rowsOf(3))))
 
       await waitFor(() => expect(bar()).toBeNull())
       const blocks = lastReport().blocks
-      expect(blocks.filter((block) => block.capture?.data).map((block) => block.id)).toEqual(['a', 'b', 'x', 'c', 'd'])
+      expect(blocks.filter((block) => block.capture?.data).map((block) => block.id)).toEqual([
+        'a',
+        'b',
+        'x',
+        'c',
+        't',
+        'd',
+      ])
       expect(blocks[0].capture.config.columnVisibility).toStrictEqual({ account: true, aum: false })
-      expect(runQuery).toHaveBeenCalledTimes(4)
+      expect(runQuery).toHaveBeenCalledTimes(5)
+      // The Query view's answer is asked again; the tile's block is as it was.
+      expect(blocks[2].capture.data.rows).toHaveLength(3)
+      expect(blocks[4].capture.data.rows).toHaveLength(2)
       // All as of when Rerun all started.
-      const asOf = new Set(blocks.filter((block) => block.askedHere).map((block) => block.capture.capturedAt))
-      expect(asOf.size).toBe(1)
+      const asked = blocks.filter((block) => block.source?.type === 'query')
+      expect(new Set(asked.map((block) => block.capture.capturedAt)).size).toBe(1)
     })
 
     it('is in Report options too, for questions that have answers already', async () => {
@@ -1613,6 +1677,43 @@ describe('questions asked in the builder (enableDataBlocks)', () => {
       expect(bar()).toBeNull()
       unmount()
       setupAsking(report, { readOnly: true })
+      expect(bar()).toBeNull()
+    })
+
+    it('asks a question kept with no answer and not marked as asked here, as a report saved running has (RW-409)', async () => {
+      runQuery.mockResolvedValue(responseOf(rowsOf(3)))
+      // Saved while Run report was on (enableRunReport), which keeps no answer, or by an older builder.
+      const saved = {
+        id: 'r',
+        type: 'data',
+        width: 'full',
+        rows: 25,
+        source: { type: 'query', query: 'aum by account' },
+      }
+      const { lastReport } = setupAsking(createEmptyReport({ blocks: [saved] }))
+      expect(screen.getByText('No answer yet. Rerun asks the question.')).toBeTruthy()
+      expect(bar()?.textContent).toContain('1 block has no answer yet.')
+      selectBlock('Data')
+      expect(within(panel()).getByText(/has its question and how to show the answer, but no answer yet/)).toBeTruthy()
+
+      fireEvent.click(screen.getByTestId('report-builder-rerun-all-start'))
+      await waitFor(() => expect(lastReport()?.blocks[0].capture?.data?.rows).toHaveLength(3))
+      expect(runQuery.mock.calls[0][0]).toMatchObject({ query: 'aum by account' })
+      expect(lastReport().blocks[0].askedHere).toBe(true)
+      await waitFor(() => expect(bar()).toBeNull())
+    })
+
+    it('doesn’t count a question cleared while it was asked as one that didn’t answer', async () => {
+      const waiting = answers()
+      const { ref, lastReport } = setupAsking(createEmptyReport({ blocks: [unanswered('a'), unanswered('b')] }))
+      fireEvent.click(screen.getByTestId('report-builder-rerun-all-start'))
+      expect(waiting.map((w) => w.query)).toEqual(['question a', 'question b'])
+      // The second block's question goes while it's asked (an undo, or the host, say).
+      act(() => ref.current.change(updateBlock(ref.current.getLatestReport(), 'b', { source: null })))
+
+      await act(async () => waiting.forEach((w) => w.resolve(responseOf(rowsOf(2)))))
+      await waitFor(() => expect(lastReport()?.blocks[0].capture.data?.rows).toHaveLength(2))
+      expect(lastReport().blocks[1].capture.data).toBeUndefined()
       expect(bar()).toBeNull()
     })
   })
@@ -2553,6 +2654,12 @@ describe('a report’s filter lock (RW-351)', () => {
   const locked = (blocks, locks = [BROWN]) => ({ ...createEmptyReport({ blocks }), sessionFilterLocks: locks })
   const setupLocked = (initial, props = {}) => setup(initial, { enableDataBlocks: true, ...props })
   const rerunAllBar = () => screen.queryByTestId('report-builder-rerun-all')
+  // An answer added with "Add to Report…" from the Query view, asked there with `locks` (RW-409).
+  const added = (id, locks, query) => {
+    const block = asked(id, query)
+    const askedWith = { sessionFilterLocks: locks, filtered: false, columnsChanged: false }
+    return { ...block, askedHere: undefined, capture: { ...block.capture, askedWith } }
+  }
 
   it('asks every question with it, and says so in the panel', async () => {
     runQuery.mockResolvedValue(responseOf(rowsOf(4)))
@@ -2605,6 +2712,76 @@ describe('a report’s filter lock (RW-351)', () => {
     expect(runQuery).toHaveBeenCalledTimes(2)
     runQuery.mock.calls.forEach(([request]) => expect(request.filters).toStrictEqual([NGUYEN]))
     expect(lastReport().blocks.every((block) => block.capture.data.rows.length === 3)).toBe(true)
+  })
+
+  it('offers Rerun all for answers added from the Query view too, once it changes (RW-409)', async () => {
+    runQuery.mockResolvedValue(responseOf(rowsOf(3)))
+    // Answers added with "Add to Report…" from the Query view, asked there for the report's lock, and a dashboard
+    // tile's block.
+    const tile = { ...asked('t'), source: tileSourceOf('t1'), askedHere: undefined }
+    const { ref, lastReport } = setupLocked(locked([added('a', [BROWN]), tile, added('b', [BROWN])]))
+    expect(rerunAllBar()).toBeNull()
+
+    act(() => ref.current.onFilterLocksChange([NGUYEN]))
+    expect(rerunAllBar()?.textContent).toContain(
+      'This report is now for Nguyen Family. Rerun all asks every question for it.',
+    )
+    fireEvent.click(screen.getByTestId('report-builder-rerun-all-start'))
+
+    await waitFor(() => expect(rerunAllBar()).toBeNull())
+    expect(runQuery.mock.calls.map(([request]) => request.query)).toEqual(['question a', 'question b'])
+    runQuery.mock.calls.forEach(([request]) => expect(request.filters).toStrictEqual([NGUYEN]))
+    const [a, t, b] = lastReport().blocks
+    expect(a.capture.data.rows).toHaveLength(3)
+    expect(b.capture.data.rows).toHaveLength(3)
+    // The tile's block keeps what its dashboard showed.
+    expect(t.capture.data.rows).toHaveLength(2)
+  })
+
+  it('warns that Rerun asks an answer added for one household without the lock this report doesn’t have (RW-409)', async () => {
+    runQuery.mockResolvedValue(responseOf(rowsOf(5)))
+    // Asked for Nguyen Family in the Query view, then added to a report without a lock.
+    const { lastReport } = setupLocked(createEmptyReport({ blocks: [added('a', [NGUYEN], 'aum by account')] }))
+    expect(rerunAllBar()?.textContent).toContain(
+      'This report isn’t locked to a filter, but 1 answer was asked with one. Rerun all asks every question without one.',
+    )
+    selectBlock('Data')
+    const warning = within(panel()).getByText(
+      'This answer was asked for Nguyen Family. Rerun asks it without a filter lock, as it does every question in this report.',
+    )
+    expect(warning.closest('[data-tone]')?.getAttribute('data-tone')).toBe('warning')
+
+    fireEvent.click(within(panel()).getByTestId('report-builder-rerun'))
+    await waitFor(() => expect(lastReport()?.blocks[0].capture.data.rows).toHaveLength(5))
+    expect(runQuery.mock.calls[0][0]).toMatchObject({ query: 'aum by account' })
+    expect(runQuery.mock.calls[0][0]).not.toHaveProperty('filters')
+    // Asked here now, with the report's lock: there's nothing more to warn of.
+    expect(lastReport().blocks[0]).toMatchObject({ askedHere: true })
+    expect(lastReport().blocks[0].capture).not.toHaveProperty('askedWith')
+    expect(rerunAllBar()).toBeNull()
+    expect(within(panel()).queryByText(/This answer was asked for/)).toBeNull()
+  })
+
+  it('says which answers weren’t asked for the report’s lock, which Rerun all asks them for (RW-409)', async () => {
+    runQuery.mockResolvedValue(responseOf(rowsOf(3)))
+    const { lastReport } = setupLocked(locked([added('a', [NGUYEN]), added('b', [BROWN]), added('c', [])]))
+    expect(rerunAllBar()?.textContent).toContain(
+      'This report is for Brown Family, but 2 answers were asked with another filter lock. Rerun all asks every question for Brown Family.',
+    )
+    selectBlock('Data', 1)
+    expect(within(panel()).getByText('It’s asked for Brown Family, as is every question in this report.')).toBeTruthy()
+    selectBlock('Data', 2)
+    expect(
+      within(panel()).getByText(
+        'This answer was asked without a filter lock. Rerun asks it for Brown Family, as it does every question in this report.',
+      ),
+    ).toBeTruthy()
+
+    fireEvent.click(screen.getByTestId('report-builder-rerun-all-start'))
+    await waitFor(() => expect(rerunAllBar()).toBeNull())
+    expect(runQuery).toHaveBeenCalledTimes(3)
+    runQuery.mock.calls.forEach(([request]) => expect(request.filters).toStrictEqual([BROWN]))
+    expect(lastReport().blocks.every((block) => block.askedHere && block.capture.data.rows.length === 3)).toBe(true)
   })
 
   it('stops offering it once every answer is from after the change', async () => {

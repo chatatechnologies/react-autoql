@@ -228,6 +228,62 @@ describe('captureReportBlock', () => {
     expect(messageOf(extraOf({ ok: false, reason: 'too-large' }))).toContain('draws too many rows')
   })
 
+  describe('how an answer was asked, kept with it for Rerun (RW-409)', () => {
+    const lock = { key: 'household', value: 'Brown Family', filter_type: 'include', isSession: true }
+    // What OptionsToolbar hands over for an answer in the Query view.
+    const toolbar = (data = {}) => ({
+      query: 'total aum by region',
+      queryResponse: { data: { data: { text: 'total aum by region' } } },
+      columnSelects: undefined,
+      displayOverrides: undefined,
+      filters: undefined,
+      tableFilters: [],
+      ...data,
+    })
+    const askedWith = (data, shown = capture(3)) =>
+      captureReportBlock({ data: toolbar(data), extra: extraOf({ ok: true, capture: shown }) }).block.capture.askedWith
+
+    it('keeps the lock it was asked with, as a report keeps one', () => {
+      expect(askedWith({})).toStrictEqual({ sessionFilterLocks: [], filtered: false, columnsChanged: false })
+      expect(askedWith({ filters: [lock] })).toStrictEqual({
+        sessionFilterLocks: [{ key: 'household', value: 'Brown Family', filter_type: 'include' }],
+        filtered: false,
+        columnsChanged: false,
+      })
+    })
+
+    it('says when its rows were filtered: by the table’s filters, a drilldown’s, or as a drilldown’s own answer', () => {
+      expect(askedWith({ tableFilters: [{ name: 'region', value: 'West', operator: '=' }] }).filtered).toBe(true)
+      const shownFiltered = {
+        ...capture(3),
+        table: { sort: [], filters: [{ name: 'region', value: 'W' }], filtered: true },
+      }
+      expect(askedWith({}, shownFiltered).filtered).toBe(true)
+      // Drilled into in the browser, from the rows the answer had.
+      const picked = { isClientSideFilter: true, data: { data: { text: 'total aum by region' } } }
+      expect(askedWith({ queryResponse: picked }).filtered).toBe(true)
+      const drilldown = { data: { data: { text: 'Drilldown: total aum by region, West' } } }
+      expect(askedWith({ queryResponse: drilldown }).filtered).toBe(true)
+    })
+
+    it('says when its columns were added to or renamed', () => {
+      expect(askedWith({ columnSelects: [{ columns: ['sum(aum)'] }] }).columnsChanged).toBe(true)
+      expect(askedWith({ displayOverrides: [{ english: 'Total AUM', table_column: 'aum' }] }).columnsChanged).toBe(true)
+      expect(askedWith({ columnSelects: [], displayOverrides: [] }).columnsChanged).toBe(false)
+    })
+
+    it('keeps nothing of it for a tile, or where the toolbar doesn’t say', () => {
+      const tile = captureReportBlock({
+        data: toolbar({ tileKey: 'a', dashboardId: 'db_1', filters: [lock] }),
+        extra: extraOf({ ok: true, capture: capture(3) }),
+        dashboard: DASHBOARD,
+      })
+      expect(tile.block.capture).toStrictEqual(capture(3))
+      const untold = captureReportBlock({ data: { query: 'q' }, extra: extraOf({ ok: true, capture: capture(3) }) })
+      expect(untold.block.capture).toStrictEqual(capture(3))
+    })
+  })
+
   it('gives every block an id of its own', () => {
     const extra = extraOf({ ok: true, capture: capture(3) })
     const ids = [1, 2, 3].map(() => captureReportBlock({ data: { query: 'q' }, extra }).block.id)

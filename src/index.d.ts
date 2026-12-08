@@ -559,6 +559,15 @@ export interface ReportCapture {
     filtered: boolean
   }
   config: Record<string, any>
+  // How an answer added from the Query view was asked, kept by captureReportBlock (optional: answers added before
+  // it was kept have none, and answers asked in the builder don't need it). Rerun asks only the question, with the
+  // report's filter lock: an answer filtered there (by the table's filters or a drilldown), or whose columns were
+  // added or renamed there, can't be rerun, and one asked with another lock than the report's says so.
+  askedWith?: {
+    sessionFilterLocks: ReportFilterLock[]
+    filtered: boolean
+    columnsChanged: boolean
+  }
 }
 
 export type ReportCaptureResult =
@@ -578,8 +587,11 @@ export interface ReportDataBlock {
   // How it's shown, when not as captured: 'table' or a chart type its data supports ('bar', 'line', …).
   // Chosen in the properties panel; a choice the data can't be drawn as is ignored.
   displayType?: string
-  // A question asked in the builder (enableDataBlocks), or one a template's report asks, which its Rerun button can
-  // ask (again). Rerun keeps the block's table and chart settings.
+  // Its answer was asked in the builder (enableDataBlocks): its question asked there, or asked again there (Rerun),
+  // or one a template's report asks. Rerun can always ask such a question again, and one with no answer yet. An
+  // answer added with "Add to Report…" from the Query view can be rerun when its capture says how it was asked
+  // (`askedWith`) and nothing there shaped it beyond its question. A dashboard tile's block keeps what it showed.
+  // Rerun keeps the block's table and chart settings.
   askedHere?: boolean
   // Its chart's axes and aggregation, when chosen in the builder with the chart's own axis selectors: what
   // QueryOutput reports (onTableConfigChange, onAggConfigChange). Kept across Rerun; set right when drawn if the

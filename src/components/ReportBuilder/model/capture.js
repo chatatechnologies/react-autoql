@@ -134,6 +134,8 @@ export const captureFromResponse = (response, { capturedAt = new Date().toISOStr
 // - The table's columns (`table.columnIndices`) follow their names to where they are in the new answer; when one
 //   can't be placed, they're left to `config.columnVisibility`, which goes by name. Its filters, typed against the
 //   rows kept before, are dropped: the new rows aren't filtered.
+// - What was kept of how the Query view asked the answer before (`capture.askedWith`, blockView's askedWithOf) is
+//   dropped: it was about that answer.
 export const recaptureFromResponse = (
   response,
   { kept, displayType: shownAs, orders: askedWith, capturedAt = new Date().toISOString() } = {},
@@ -143,7 +145,8 @@ export const recaptureFromResponse = (
     return answer
   }
   const { data, rows, columns, countRows } = answer
-  const before = isObject(kept) ? kept : {}
+  const before = isObject(kept) ? { ...kept } : {}
+  delete before.askedWith
   const config = isObject(before.config) ? { ...before.config } : {}
   const keptAs =
     before.displayType === 'table' && typeof config.tableInsteadOf === 'string' && config.tableInsteadOf
