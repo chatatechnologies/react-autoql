@@ -18,9 +18,35 @@ const SETTINGS_ICON_SIZE = 14
 
 const formatSpeed = (speed) => `${speed}×`
 
-// Space belongs to whatever is being typed in or pressed (including the settings' own buttons)
-const isOwnedBySpaceTarget = (target) =>
-  !!target?.closest?.('input, textarea, select, button, a[href], [contenteditable=""], [contenteditable="true"]')
+// Space belongs to whatever is being typed in or pressed (including the settings' own buttons): native
+// controls, custom ones (by role), editable text, and any other focused element that isn't the chart or a
+// container holding it (eg. a dashboard tile with a tabindex). The play button itself leaves space to this control.
+const SPACE_OWNER_SELECTOR = [
+  'input',
+  'textarea',
+  'select',
+  'button',
+  'summary',
+  'a[href]',
+  '[contenteditable]:not([contenteditable="false"])',
+  '[role="button"]',
+  '[role="checkbox"]',
+  '[role="switch"]',
+  '[role="radio"]',
+  '[role="tab"]',
+  '[role="menuitem"]',
+  '[role="option"]',
+  '[role="link"]',
+].join(', ')
+const isOwnedBySpaceTarget = (target, chartSvg, control) => {
+  if (control?.contains?.(target)) {
+    return false
+  }
+  if (target?.closest?.(SPACE_OWNER_SELECTOR)) {
+    return true
+  }
+  return !!target?.matches?.('[tabindex]') && !target.contains(chartSvg)
+}
 
 // The chart's own svg: a control can sit in an svg nested inside it (eg. the network graph's)
 const getChartSvg = (element) => {
@@ -60,7 +86,7 @@ const TimeAnimationControl = ({ animation, columns, x, y, size, chartTooltipID }
         return
       }
       const svg = getChartSvg(controlRef.current)
-      if (!svg || isOwnedBySpaceTarget(event.target)) {
+      if (!svg || isOwnedBySpaceTarget(event.target, svg, controlRef.current)) {
         return
       }
       if (!svg.matches(':hover') && !svg.contains(document.activeElement)) {

@@ -1,5 +1,5 @@
 import { findNetworkColumns } from 'autoql-fe-utils'
-import { getDrawnEnd } from './networkGrouping'
+import { formatNodeName, getDrawnEnd, getRowWeight } from './networkGrouping'
 import { compareByRarity } from './networkBudget'
 
 // Playing the network over time: each period's links and nodes are drawn in full, everything else is faded,
@@ -46,9 +46,6 @@ export const resolveNetworkColumns = (
   }
 }
 
-// Same node names and weights as the chart's processNetworkData, so a row lands on the link it's drawn as
-const formatNodeName = (name) => (typeof name === 'string' ? name.trim() : String(name || 'Unknown'))
-
 // With groups open (`openGroups`, see getDrawnEnd), an end in an open group is its member
 export const getRowEdge = (row, { sourceColumnIndex, targetColumnIndex, weightColumnIndex, openGroups }) => {
   if (!row || sourceColumnIndex === -1 || targetColumnIndex === -1) {
@@ -57,7 +54,7 @@ export const getRowEdge = (row, { sourceColumnIndex, targetColumnIndex, weightCo
   return {
     source: getDrawnEnd(row, formatNodeName(row[sourceColumnIndex]), 'source', openGroups),
     target: getDrawnEnd(row, formatNodeName(row[targetColumnIndex]), 'target', openGroups),
-    weight: weightColumnIndex === null || weightColumnIndex === undefined ? 1 : parseFloat(row[weightColumnIndex]) || 1,
+    weight: getRowWeight(row, weightColumnIndex),
   }
 }
 

@@ -218,10 +218,14 @@ const clickNode = async (wrapper, id) => {
   await wait(10)
   wrapper.update()
 }
+// Escape with the pointer over the chart (jsdom has no hover, so the chart's svg says it's hovered)
 const pressEscape = (wrapper) => {
+  const chart = wrapper.getDOMNode().querySelector('svg.react-autoql-network-viz')
+  chart.matches = (selector) => selector === ':hover' || Element.prototype.matches.call(chart, selector)
   act(() => {
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
   })
+  delete chart.matches
   wrapper.update()
 }
 

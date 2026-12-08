@@ -13,6 +13,8 @@ import { ErrorBoundary } from '../../containers/ErrorHOC'
 
 import './Select.scss'
 
+export const SELECT_MENU_SCROLLBAR_OPTIONS = { scrollYMarginOffset: 1 }
+
 export default class Select extends React.Component {
   constructor(props) {
     super(props)
@@ -175,6 +177,10 @@ export default class Select extends React.Component {
             maxHeight='100%'
             // Labels truncate with an ellipsis, so the menu never scrolls sideways
             suppressScrollX
+            // perfect-scrollbar rounds the box's height down but the content's to the nearest pixel, so a menu
+            // with a fractional height that its options exactly fill reads as a pixel too big, and gets a
+            // scrollbar it can't scroll
+            options={SELECT_MENU_SCROLLBAR_OPTIONS}
           >
             <Menu options={this.props.options}>
               {this.props.options?.map((option, i) => {

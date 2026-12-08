@@ -103,6 +103,35 @@ describe('TimeAnimationControl keys', () => {
     expect(animation.togglePlay).not.toHaveBeenCalled()
   })
 
+  test('space on a custom control or editable text is left to it', () => {
+    const animation = getAnimation()
+    setup([animation])
+    const svg = container.querySelector('svg')
+    svg.matches = (selector) => selector === ':hover'
+    const roleButton = document.createElement('div')
+    roleButton.setAttribute('role', 'button')
+    const focusable = document.createElement('div')
+    focusable.setAttribute('tabindex', '0')
+    const editable = document.createElement('div')
+    editable.setAttribute('contenteditable', 'plaintext-only')
+    container.append(roleButton, focusable, editable)
+    pressKey(' ', {}, roleButton)
+    pressKey(' ', {}, focusable)
+    pressKey(' ', {}, editable)
+    expect(animation.togglePlay).not.toHaveBeenCalled()
+  })
+
+  test('space on a focused container holding the chart (eg. a dashboard tile) still plays it', () => {
+    const animation = getAnimation()
+    setup([animation])
+    const svg = container.querySelector('svg')
+    svg.matches = (selector) => selector === ':hover'
+    container.setAttribute('tabindex', '0')
+    pressKey(' ', {}, container)
+    container.removeAttribute('tabindex')
+    expect(animation.togglePlay).toHaveBeenCalledTimes(1)
+  })
+
   test('Enter on the focused play button plays', () => {
     const animation = getAnimation()
     setup([animation])

@@ -36,6 +36,14 @@ describe('filterNetworkRows', () => {
     expect(result.nodeCount).toBe(3)
   })
 
+  test('a link of zero amounts is under a minimum amount of 1', () => {
+    const zero = [
+      ['Fay', 'Gus', 0],
+      ['Fay', 'Gus', '0'],
+    ]
+    expect(filterNetworkRows([...rows, ...zero], networkColumns, { minAmount: 1 }).rows).toEqual(rows)
+  })
+
   test('the minimum amount is for all of a link, not each row', () => {
     const repeated = [
       ['Fay', 'Gus', 20],

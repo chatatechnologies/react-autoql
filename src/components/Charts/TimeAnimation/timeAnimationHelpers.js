@@ -81,14 +81,23 @@ const getPrecisionGrouping = (column) => {
   return SUB_DAY_PRECISION_GROUPINGS[precision] ?? (GROUPINGS.includes(precision) ? precision : PrecisionTypes.DAY)
 }
 
+// The grouping a precision is exactly (eg. DATE_HOUR is HOUR). Milliseconds, or a precision that isn't known,
+// are no grouping exactly.
+const getExactGrouping = (precision) =>
+  precision === 'DATE_MILLISECOND'
+    ? undefined
+    : SUB_DAY_PRECISION_GROUPINGS[precision] ?? (GROUPINGS.includes(precision) ? precision : undefined)
+
 // Groupings a column can be bucketed into: its own precision and coarser. Grouped (aggregated) data is
 // locked to the query's own precision: re-bucketing it would add up values like averages that can't be added.
+// With no grouping exactly its precision, each of its values is a frame.
 export const getGroupingOptions = (column, isAggregated) => {
   if (!isDateColumn(column)) {
     return []
   }
   if (isAggregated) {
-    return column.precision ? [getPrecisionGrouping(column)] : []
+    const grouping = getExactGrouping(column.precision)
+    return grouping ? [grouping] : []
   }
   return GROUPINGS.slice(GROUPINGS.indexOf(getPrecisionGrouping(column)))
 }
@@ -159,16 +168,22 @@ export const getAvailableGroupings = (data = [], columnIndex, column, isAggregat
   if (!minDate) {
     return []
   }
-  const underLimit = options.filter(
-    (grouping) => countBuckets(minDate, maxDate, grouping, column) <= MAX_TIME_ANIMATION_FRAMES,
-  )
-  const steppable = underLimit.filter((grouping) => countBuckets(minDate, maxDate, grouping, column) > 1)
+  // Each grouping's periods are counted once: a fine grouping over a long range walks up to the frame limit
+  const counts = new Map(options.map((grouping) => [grouping, countBuckets(minDate, maxDate, grouping, column)]))
+  const underLimit = options.filter((grouping) => counts.get(grouping) <= MAX_TIME_ANIMATION_FRAMES)
+  const steppable = underLimit.filter((grouping) => counts.get(grouping) > 1)
   return steppable.length ? steppable : underLimit
 }
 
-// The column's own precision; when that makes too many periods, the closest to it that doesn't
-export const getDefaultGrouping = (data = [], columnIndex, column, isAggregated) => {
-  const available = getAvailableGroupings(data, columnIndex, column, isAggregated)
+// The column's own precision; when that makes too many periods, the closest to it that doesn't. Pass
+// `available` (from getAvailableGroupings) when it's already worked out, so it isn't again.
+export const getDefaultGrouping = (
+  data = [],
+  columnIndex,
+  column,
+  isAggregated,
+  available = getAvailableGroupings(data, columnIndex, column, isAggregated),
+) => {
   if (!available.length) {
     return undefined
   }

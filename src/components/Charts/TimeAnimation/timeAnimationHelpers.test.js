@@ -112,6 +112,13 @@ describe('getGroupingOptions', () => {
     expect(getGroupingOptions({ type: 'DATE', precision: 'DATE_MINUTE' }, true)).toEqual(['MINUTE'])
   })
 
+  // A coarser bucket would add up values like averages, and drill down on one of its values
+  test('grouped data with no grouping exactly its precision steps through each value', () => {
+    expect(getGroupingOptions({ type: 'DATE', precision: 'DATE_MILLISECOND' }, true)).toEqual([])
+    expect(getGroupingOptions({ type: 'DATE', precision: 'NOT_A_PRECISION' }, true)).toEqual([])
+    expect(getGroupingOptions({ type: 'DATE' }, true)).toEqual([])
+  })
+
   test('date strings cannot be regrouped', () => {
     expect(getGroupingOptions({ type: 'DATE_STRING', precision: 'MONTHONLY' }, false)).toEqual([])
   })

@@ -148,6 +148,15 @@ const clickLink = (wrapper, source, target) => {
 }
 
 // Focus dims with its own attributes (playback fades with `opacity`), so both show in an exported PNG
+// Escape with the pointer over the chart (jsdom has no hover, so the chart's svg says it's hovered)
+const pressEscapeOnChart = (wrapper) => {
+  const chart = wrapper.getDOMNode().querySelector('svg.react-autoql-network-viz')
+  chart.matches = (selector) => selector === ':hover' || Element.prototype.matches.call(chart, selector)
+  act(() => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  })
+  delete chart.matches
+}
 const isDimmed = (element) =>
   element.classList.contains('node')
     ? element.hasAttribute('fill-opacity') && Number(element.getAttribute('fill-opacity')) < 1
@@ -185,13 +194,21 @@ describe('ChataNetworkGraph: focus', () => {
     expect(onChartClick).not.toHaveBeenCalled()
   })
 
+  test('B2 Escape elsewhere on the page (another chart, a modal) leaves focus alone', async () => {
+    const wrapper = await setup(people)
+    await clickNode(wrapper, 'Alice')
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    wrapper.update()
+    expect(isDimmed(getNode(wrapper, 'Dan'))).toBe(true)
+  })
+
   test('B2 Escape and a background click clear focus', async () => {
     const wrapper = await setup(people)
     await clickNode(wrapper, 'Alice')
     expect(isDimmed(getNode(wrapper, 'Dan'))).toBe(true)
-    act(() => {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-    })
+    pressEscapeOnChart(wrapper)
     wrapper.update()
     expect(isDimmed(getNode(wrapper, 'Dan'))).toBe(false)
     expect(getPanel()).toBeNull()
@@ -221,9 +238,7 @@ describe('ChataNetworkGraph: focus', () => {
     expect(dan().getAttribute('opacity')).toBe(`${REPLAY_FADED_NODE_OPACITY}`)
 
     // Clearing focus leaves playback's fading
-    act(() => {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-    })
+    pressEscapeOnChart(wrapper)
     expect(isDimmed(dan())).toBe(false)
     expect(dan().getAttribute('opacity')).toBe(`${REPLAY_FADED_NODE_OPACITY}`)
 
@@ -485,9 +500,7 @@ describe('ChataNetworkGraph: beams while something is focused', () => {
     expect(getBeamKeys(wrapper)).toEqual(['Dan->Erin'])
 
     // Focus cleared: the other link's beam is back
-    act(() => {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-    })
+    pressEscapeOnChart(wrapper)
     wrapper.update()
     await wait(50)
     expect(getAnimation(wrapper).frameIndex).toBe(2)
@@ -572,6 +585,31 @@ describe('ChataNetworkGraph: Drill down', () => {
       activeKey: 'node-Bob',
       useOrLogic: true,
     })
+  })
+
+  test('B6 with drilldowns turned off, the panel has no Drill down button', async () => {
+    const onChartClick = jest.fn()
+    const wrapper = await setup({ ...people, onChartClick, autoQLConfig: { enableDrilldowns: false } })
+    await clickNode(wrapper, 'Alice')
+    expect(getPanel()).not.toBeNull()
+    expect(getPanel().textContent).not.toContain('Drill down')
+  })
+
+  // A drag still going when the chart goes (eg. a dashboard tile refreshed) leaves no listeners on the window
+  test('B6 unmounting mid-drag removes the panel drag listeners', async () => {
+    const removed = jest.spyOn(window, 'removeEventListener')
+    const wrapper = await setup(people)
+    await clickNode(wrapper, 'Alice')
+    const header = getPanel().querySelector('.network-transfers-header')
+    act(() => {
+      header.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientX: 10, clientY: 10, button: 0 }))
+    })
+    removed.mockClear()
+    act(() => wrapper.unmount())
+    mounted.splice(mounted.indexOf(wrapper), 1)
+    const removedTypes = removed.mock.calls.map(([type]) => type)
+    removed.mockRestore()
+    expect(removedTypes).toEqual(expect.arrayContaining(['pointermove', 'pointerup', 'pointercancel']))
   })
 
   test('B6 a link drills down on its two ends, limited to the period shown', async () => {

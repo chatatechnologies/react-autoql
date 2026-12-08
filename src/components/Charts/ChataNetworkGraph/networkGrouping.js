@@ -10,8 +10,18 @@ import { ColumnTypes } from 'autoql-fe-utils'
 // few wallets with a second organization (a data slip, or a move) don't hide the grouping.
 export const GROUP_MIN_CONSISTENCY = 0.95
 
-// Same node names as the chart's processNetworkData, so a group's members are the nodes it's drawn from
-const formatNodeName = (name) => (typeof name === 'string' ? name.trim() : String(name || 'Unknown'))
+// Same node names as the chart's processNetworkData, so a group's members are the nodes it's drawn from, and
+// rows land on the links they're drawn as. Shared by the chart, grouping and replay.
+export const formatNodeName = (name) => (typeof name === 'string' ? name.trim() : String(name || 'Unknown'))
+
+// A row's weight: its amount (zero, or a value that isn't a number, counts as 0), or 1 with no weight column
+export const getRowWeight = (row, weightColumnIndex) => {
+  if (weightColumnIndex === null || weightColumnIndex === undefined || weightColumnIndex === -1) {
+    return 1
+  }
+  const weight = parseFloat(row?.[weightColumnIndex])
+  return Number.isFinite(weight) ? weight : 0
+}
 
 // The leading part of a column's name, before its first space, to break ties between equally good columns
 // (eg. Sender Organization for Sender Wallet). A plain string comparison: no words are looked for.
@@ -206,9 +216,7 @@ export const getLargestMembers = (rows = [], nodeColumns, grouping, group, max =
   const weights = new Map()
   const { weightColumnIndex } = nodeColumns
   const add = (member, row) => {
-    const weight =
-      weightColumnIndex === null || weightColumnIndex === undefined ? 1 : parseFloat(row[weightColumnIndex]) || 1
-    weights.set(member, (weights.get(member) ?? 0) + Math.abs(weight))
+    weights.set(member, (weights.get(member) ?? 0) + Math.abs(getRowWeight(row, weightColumnIndex)))
   }
   rows.forEach((row) => {
     if (formatNodeName(row[grouping.sourceColumnIndex]) === group) {

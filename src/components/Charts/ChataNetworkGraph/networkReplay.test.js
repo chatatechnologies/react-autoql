@@ -22,8 +22,22 @@ describe('getRowEdge', () => {
       target: 'Bob',
       weight: 25.5,
     })
-    // As processNetworkData: a weight that doesn't parse counts as 1
-    expect(getRowEdge(['Alice', 'Bob', 'n/a'], networkColumns).weight).toBe(1)
+    // A zero amount, or one that doesn't parse, is 0: it isn't counted in totals or over a minimum amount
+    expect(getRowEdge(['Alice', 'Bob', 0], networkColumns).weight).toBe(0)
+    expect(getRowEdge(['Alice', 'Bob', 'n/a'], networkColumns).weight).toBe(0)
+  })
+
+  test("a period's total leaves out zero amounts", () => {
+    const frames = [
+      {
+        rows: [
+          ['Alice', 'Bob', 0],
+          ['Alice', 'Bob', 0],
+        ],
+      },
+      { rows: [['Alice', 'Bob', 5]] },
+    ]
+    expect(getFrameTotals(frames, false, networkColumns)).toEqual([0, 5])
   })
 
   test('weighs each row as 1 with no weight column', () => {

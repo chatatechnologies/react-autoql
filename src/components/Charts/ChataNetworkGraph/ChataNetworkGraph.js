@@ -25,10 +25,12 @@ import RecenterButton from './RecenterButton'
 import { DEFAULT_NETWORK_MAX_NODES, filterNetworkRows } from './networkFilters'
 import {
   findNetworkGroupings,
+  formatNodeName,
   getGroupMembership,
   getLargestMembers,
   getDrawnEnd,
   getMemberNodeId,
+  getRowWeight,
   isAvailableGrouping,
   isDrawnRow,
   isSameGrouping,
@@ -864,10 +866,8 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       const targetIsMember = !!open?.groups.has(targetGroup)
       const source = getDrawnEnd(row, sourceGroup, 'source', open)
       const target = getDrawnEnd(row, targetGroup, 'target', open)
-      const weight =
-        countAsWeight || weightColumnIndex === -1 || weightColumnIndex === null
-          ? 1
-          : parseFloat(row[weightColumnIndex]) || 1 // -1 here = auto-detect found no numeric column
+      // A drawn link keeps a weight of at least 1 for a zero amount, so it still shows
+      const weight = countAsWeight ? 1 : getRowWeight(row, weightColumnIndex) || 1
 
       // Track roles
       if (!nodeRoles.has(source)) {
@@ -1246,13 +1246,6 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
   focusHandlersRef.current = { focusNode, focusLink, closeGroup, clearFocus: () => setFocus(null) }
 
   // Helper functions
-  const formatNodeName = useCallback((name) => {
-    if (typeof name === 'string') {
-      return name.trim()
-    }
-    return String(name || 'Unknown')
-  }, [])
-
   const getWeightCategory = useCallback((weight) => {
     if (weight > 1000) return 'large'
     if (weight > 100) return 'medium'
@@ -3038,13 +3031,24 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
     applyFocus()
   }, [focus, openGroups])
 
-  // Escape clears focus, as a click on the background does
+  // Escape clears focus, as a click on the background does: only on the chart under the pointer, or the one
+  // (or its transfers panel) with keyboard focus, and not when something else already handled it
   useEffect(() => {
     if (!focus) {
       return
     }
     const handleKeyDown = (event) => {
-      if (event.key === 'Escape') {
+      if (event.key !== 'Escape' || event.defaultPrevented) {
+        return
+      }
+      const chart = chartRef.current
+      const panel = transfersPanelRef.current
+      const isOwnChart =
+        chart?.matches(':hover') ||
+        chart?.contains(document.activeElement) ||
+        panel?.matches(':hover') ||
+        panel?.contains(document.activeElement)
+      if (isOwnChart) {
         setFocus(null)
       }
     }
@@ -3241,6 +3245,9 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
   // window. The library popover puts it where this says, relative to its parent element.
   const transfersAnchorRef = useRef(null)
   const transfersPanelRef = useRef(null)
+  // Ends a panel drag in progress, so its window listeners don't outlive the chart
+  const endPanelDragRef = useRef(null)
+  useEffect(() => () => endPanelDragRef.current?.(), [])
   const getPanelOffset = () => panelOffset ?? getDefaultPanelOffset(chartWidth, TRANSFERS_PANEL_WIDTH)
   // A dragged panel keeps the chart's size it was dragged at: once the chart is resized, it's kept within it
   const isPanelResized =
@@ -3293,7 +3300,10 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       window.removeEventListener('pointermove', move)
       window.removeEventListener('pointerup', end)
       window.removeEventListener('pointercancel', end)
+      endPanelDragRef.current = null
     }
+    endPanelDragRef.current?.()
+    endPanelDragRef.current = end
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', end)
     window.addEventListener('pointercancel', end)
@@ -3459,6 +3469,7 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
           {/* No Collapse button: closing the panel (×) collapses the group it's for, and so does its dotted circle */}
           <div className='network-transfers-actions'>
             {props.onChartClick &&
+              getAutoQLConfig(props.autoQLConfig).enableDrilldowns &&
               (canDrillDown ? (
                 <Button size='small' type='primary' onClick={drillDown}>
                   Drill down

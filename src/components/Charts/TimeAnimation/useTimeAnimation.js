@@ -74,7 +74,7 @@ export const useTimeAnimation = ({
   )
   const grouping = groupingOptions.includes(savedGrouping)
     ? savedGrouping
-    : getDefaultGrouping(data, validColumnIndex, column, isAggregated)
+    : getDefaultGrouping(data, validColumnIndex, column, isAggregated, groupingOptions)
 
   const frames = useMemo(
     () =>

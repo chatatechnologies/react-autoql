@@ -4,6 +4,7 @@ import PerfectScrollbar from 'react-perfect-scrollbar'
 import PerfectScrollbarCore from 'perfect-scrollbar'
 
 import CustomScrollbars from './CustomScrollbars'
+import { SELECT_MENU_SCROLLBAR_OPTIONS } from '../Select/Select'
 
 describe('CustomScrollbars', () => {
   // Hiding the rail with CSS isn't enough: perfect-scrollbar still scrolls a suppressed axis on wheel
@@ -51,12 +52,22 @@ describe('a box with a fractional height and nothing to scroll', () => {
     expect(isScrollbarShown({})).toBe(true)
   })
 
-  test('gets no scrollbar with the margin CustomScrollbars gives it', () => {
+  // Only a dropdown's menu gets the margin: elsewhere, content a pixel too big still scrolls that pixel
+  test('gets no scrollbar with the margin a dropdown menu passes CustomScrollbars', () => {
+    const wrapper = shallow(
+      <CustomScrollbars options={SELECT_MENU_SCROLLBAR_OPTIONS}>
+        <div />
+      </CustomScrollbars>,
+    )
+    expect(isScrollbarShown(wrapper.find(PerfectScrollbar).prop('options'))).toBe(false)
+  })
+
+  test('still gets a scrollbar through CustomScrollbars without that margin', () => {
     const wrapper = shallow(
       <CustomScrollbars>
         <div />
       </CustomScrollbars>,
     )
-    expect(isScrollbarShown(wrapper.find(PerfectScrollbar).prop('options'))).toBe(false)
+    expect(isScrollbarShown(wrapper.find(PerfectScrollbar).prop('options'))).toBe(true)
   })
 })
