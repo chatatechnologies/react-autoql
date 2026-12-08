@@ -64,4 +64,20 @@ describe('filterNetworkRows', () => {
     const result = filterNetworkRows([...rows, ['Alice', 'Bob', 1]], counted, { minAmount: 2 })
     expect(result.rows).toEqual([rows[0], ['Alice', 'Bob', 1]])
   })
+
+  test('L4 keeps the nodes of the rarest transfers, even when they are not among the largest', () => {
+    // Twelve large wallets trading often, and two tiny ones trading once
+    const big = Array.from({ length: 12 }, (_, i) => `Big ${i}`)
+    const frequent = []
+    big.forEach((a, i) => {
+      for (let n = 0; n < 3; n++) {
+        frequent.push([a, big[(i + 1) % 12], 1000 + i])
+      }
+    })
+    const all = [...frequent, ['Tiny A', 'Tiny B', 1]]
+    // 10 nodes: the 8 largest, and 2 for the rarest transfers
+    const result = filterNetworkRows(all, networkColumns, { maxNodes: 10 })
+    expect(result.nodeCount).toBe(10)
+    expect(result.rows).toContainEqual(['Tiny A', 'Tiny B', 1])
+  })
 })

@@ -196,22 +196,32 @@ export const getGroupMembership = (rows = [], nodeColumns, grouping) => {
 // name of a group: then it gets an id of its own, so the two aren't drawn as one node.
 export const getMemberNodeId = (member, groupNames) => (groupNames?.has(member) ? `${member} (member)` : member)
 
-// What one end of a row is drawn as: its group, or with the group open, its member. `openGroups` holds the open
-// groups, the member (node) columns, and every group's name: { groups, sourceColumnIndex, targetColumnIndex,
-// groupNames }.
+// An open group drawing only its largest members draws the rest as one node, "+N more", inside its circle
+export const getMoreNodeId = (group) => `+more:${group}`
+
+// What one end of a row is drawn as: its group, or with the group open, its member (or the group's "+N more"
+// node, for a member it leaves out). `openGroups` holds the open groups, the member (node) columns, every
+// group's name, and each open group's drawn members: { groups, sourceColumnIndex, targetColumnIndex,
+// groupNames, shownMembers }.
 export const getDrawnEnd = (row, groupId, side, openGroups) => {
   if (!openGroups?.groups.size || !openGroups.groups.has(groupId)) {
     return groupId
   }
   const memberColumnIndex = side === 'source' ? openGroups.sourceColumnIndex : openGroups.targetColumnIndex
-  return getMemberNodeId(formatNodeName(row[memberColumnIndex]), openGroups.groupNames)
+  const member = formatNodeName(row[memberColumnIndex])
+  const shown = openGroups.shownMembers?.get(groupId)
+  if (shown && !shown.members.has(member)) {
+    return getMoreNodeId(groupId)
+  }
+  return getMemberNodeId(member, openGroups.groupNames)
 }
 
 // Opening a group with a very large membership draws only its largest members, by the weight through them
 export const MAX_OPEN_GROUP_MEMBERS = 200
 
-// A group's `max` largest members by the weight through them (sent and received, by size), and how many it has.
-// `nodeColumns` are the member columns (and the weight); `grouping` the group columns.
+// A group's `max` largest members by the weight through them (sent and received, by size), how many it has, and
+// the ones left out, largest first. `nodeColumns` are the member columns (and the weight); `grouping` the group
+// columns.
 export const getLargestMembers = (rows = [], nodeColumns, grouping, group, max = MAX_OPEN_GROUP_MEMBERS) => {
   const weights = new Map()
   const { weightColumnIndex } = nodeColumns
@@ -230,22 +240,5 @@ export const getLargestMembers = (rows = [], nodeColumns, grouping, group, max =
   if (members.length > max) {
     members.sort((a, b) => weights.get(b) - weights.get(a))
   }
-  return { members: new Set(members.slice(0, max)), total: members.length }
-}
-
-// Whether a row is drawn with groups open: not when one of its ends is a member an open group leaves out (see
-// getLargestMembers; `openGroups.shownMembers` holds each open group's drawn members). `groupColumns` are the
-// group columns.
-export const isDrawnRow = (row, groupColumns, openGroups) => {
-  if (!openGroups?.shownMembers) {
-    return true
-  }
-  const isShown = (groupColumnIndex, memberColumnIndex) => {
-    const shown = openGroups.shownMembers.get(formatNodeName(row[groupColumnIndex]))
-    return !shown || shown.members.has(formatNodeName(row[memberColumnIndex]))
-  }
-  return (
-    isShown(groupColumns.sourceColumnIndex, openGroups.sourceColumnIndex) &&
-    isShown(groupColumns.targetColumnIndex, openGroups.targetColumnIndex)
-  )
+  return { members: new Set(members.slice(0, max)), total: members.length, hidden: members.slice(max) }
 }

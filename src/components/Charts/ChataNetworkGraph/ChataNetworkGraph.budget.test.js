@@ -3,8 +3,6 @@ import { mount } from 'enzyme'
 import { act } from 'react-dom/test-utils'
 import ChataNetworkGraph from './ChataNetworkGraph'
 import NodeFilterButton from './NodeFilterButton'
-import RecenterButton from './RecenterButton'
-import { zoomTransform } from 'd3-zoom'
 import { TimeAnimationControl } from '../TimeAnimation'
 import { REPLAY_FADE_DURATION, REPLAY_FADED_OPACITY } from './networkReplay'
 import { getGroupMembership } from './networkGrouping'
@@ -146,67 +144,71 @@ const getShownLinkKeys = (wrapper) => getLinks(wrapper).filter(isShown).map(getL
 const getBeamKeys = (wrapper) =>
   Array.from(wrapper.getDOMNode().querySelectorAll('g.network-replay-beam')).map((beam) => beam.__data__.key)
 
-describe('ChataNetworkGraph: drawing within a budget while playing', () => {
-  test('C1 a rare transfer with a node outside the drawn graph appears in its period, at its place', async () => {
+// Every node drawn, so a period has more links than the budget
+const playAllSlowly = {
+  initialChartControls: { timeAnimation: { grouping: 'MONTH', speed: 0.25 }, networkMaxNodes: 0 },
+}
+const getIds = (wrapper) =>
+  getNodes(wrapper)
+    .map((node) => node.__data__.id)
+    .sort()
+const getNoticeText = (wrapper) => wrapper.getDOMNode().querySelector('text.network-filter-notice')?.textContent ?? ''
+
+describe('ChataNetworkGraph: one drawn set, static and playing', () => {
+  test('L1 playing never adds or removes a node: the same node elements before, in each period, and paused', async () => {
+    const wrapper = await setup(playSlowly)
+    const nodesBefore = getNodes(wrapper)
+    const ids = getIds(wrapper)
+    expect(ids).toHaveLength(5)
+    const positionsBefore = positionsOf(nodesBefore)
+
+    for (const frameIndex of [0, 1, 2]) {
+      await run(wrapper, (animation) => animation.goToFrame(frameIndex))
+      expect(getIds(wrapper)).toEqual(ids)
+      expectSameElements(getNodes(wrapper), nodesBefore)
+    }
+    await run(wrapper, (animation) => animation.play(), 100)
+    expect(getAnimation(wrapper).isPlaying).toBe(true)
+    expectSameElements(getNodes(wrapper), nodesBefore)
+    await run(wrapper, (animation) => animation.pause())
+    expectSameElements(getNodes(wrapper), nodesBefore)
+    expect(positionsOf(getNodes(wrapper))).toEqual(positionsBefore)
+    act(() => getAnimation(wrapper).exit())
+    await wait(REPLAY_FADE_DURATION + 100)
+    expectSameElements(getNodes(wrapper), nodesBefore)
+  })
+
+  test('L4 the drawn set has the nodes of the rarest transfers, even when they are not among the largest', async () => {
+    // Twelve large wallets trading often, and two tiny ones trading once
+    const big = Array.from({ length: 12 }, (_, i) => `Big ${i}`)
+    const rows = []
+    big.forEach((a, i) => {
+      ;[JAN, FEB, MAR].forEach((month) => rows.push([a, big[(i + 1) % 12], month, 1000 + i]))
+    })
+    rows.push(['Tiny A', 'Tiny B', FEB, 1])
+    const wrapper = await setup({
+      data: rows,
+      initialChartControls: { timeAnimation: { grouping: 'MONTH' }, networkMaxNodes: 10 },
+    })
+    const ids = getIds(wrapper)
+    expect(ids).toHaveLength(10)
+    expect(ids).toContain('Tiny A')
+    expect(ids).toContain('Tiny B')
+    expect(getLinks(wrapper).map(getLinkKey)).toContain('Tiny A->Tiny B')
+  })
+
+  test('L5 nothing is drawn outside the drawn graph while playing, and the notice says nothing about it', async () => {
     const wrapper = await setup()
-    expect(
-      getNodes(wrapper)
-        .map((node) => node.__data__.id)
-        .sort(),
-    ).toEqual(BIGS)
-    const bigs = BIGS.map((id) => getNode(wrapper, id))
-    const before = positionsOf(bigs)
-
-    await run(wrapper, (animation) => animation.goToFrame(2))
-    const lonely = getNode(wrapper, 'Lonely')
-    expect(lonely).toBeDefined()
-    const link = getLinks(wrapper).find((line) => getLinkKey(line) === 'Big 1->Lonely')
-    expect(link).toBeDefined()
-    expect(isShown(link)).toBe(true)
-    expect(Number(lonely.getAttribute('opacity') ?? 1)).toBe(1)
-    // Beside Big 1, its only drawn neighbour, where its link ends
-    const big1 = getNode(wrapper, 'Big 1').__data__
-    const distance = Math.hypot(lonely.__data__.x - big1.x, lonely.__data__.y - big1.y)
-    expect(distance).toBeLessThan(80)
-    expect(lonely.getAttribute('cx')).toBe(`${lonely.__data__.x}`)
-    // Its link ends at Lonely's edge
-    const endGap = Math.hypot(
-      Number(link.getAttribute('x2')) - lonely.__data__.x,
-      Number(link.getAttribute('y2')) - lonely.__data__.y,
-    )
-    expect(endGap).toBeCloseTo(lonely.__data__.originalRadius, 5)
-    // The strays, with no drawn neighbour, are outside the drawn graph
-    const xs = bigs.map((node) => node.__data__.x)
-    const ys = bigs.map((node) => node.__data__.y)
-    const stray = getNode(wrapper, 'Stray A').__data__
-    const outside =
-      stray.x < Math.min(...xs) || stray.x > Math.max(...xs) || stray.y < Math.min(...ys) || stray.y > Math.max(...ys)
-    expect(outside).toBe(true)
-
-    // The drawn graph's nodes haven't moved, and are the same elements
-    expect(positionsOf(BIGS.map((id) => getNode(wrapper, id)))).toEqual(before)
-    BIGS.forEach((id, i) => expect(getNode(wrapper, id)).toBe(bigs[i]))
-
-    // It has a tooltip with the period's numbers, and a click focuses it: its transfer is listed, and the
-    // drawn graph away from it dims
-    act(() => {
-      lonely.dispatchEvent(new Event('pointerenter'))
-    })
-    expect(lonely.getAttribute('data-tooltip-html')).toContain('<strong>Lonely</strong>')
-    expect(lonely.getAttribute('data-tooltip-html')).toContain('March 2024')
-    act(() => {
-      lonely.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    })
-    wrapper.update()
-    expect(document.querySelector('.network-transfers-title').textContent).toBe('Lonely')
-    expect(document.querySelectorAll('.network-transfers-row')).toHaveLength(1)
-    expect(getNode(wrapper, 'Big 1').hasAttribute('fill-opacity')).toBe(false)
-    expect(getNode(wrapper, 'Big 2').getAttribute('fill-opacity')).toBe('0.15')
-    expect(link.hasAttribute('stroke-opacity')).toBe(false)
+    // January: Big 0 pays 700 small wallets, none of them drawn
+    await run(wrapper, (animation) => animation.goToFrame(0))
+    expect(wrapper.getDOMNode().querySelectorAll('.network-extra-node, .network-extra-link')).toHaveLength(0)
+    expect(getNodes(wrapper)).toHaveLength(5)
+    expect(getNoticeText(wrapper)).not.toContain('active outside')
+    expect(getNoticeText(wrapper)).toContain('Showing 5 of')
   })
 
   test("C2 playing, no more than 500 of a period's links are drawn, rarest first", async () => {
-    const wrapper = await setup(playSlowly)
+    const wrapper = await setup(playAllSlowly)
     await run(wrapper, (animation) => animation.play(), 100)
     expect(getAnimation(wrapper).frameIndex).toBe(0)
     const shown = getShownLinkKeys(wrapper)
@@ -217,7 +219,7 @@ describe('ChataNetworkGraph: drawing within a budget while playing', () => {
   })
 
   test('C3 paused on a period, all of its links are drawn', async () => {
-    const wrapper = await setup(playSlowly)
+    const wrapper = await setup(playAllSlowly)
     await run(wrapper, (animation) => animation.play(), 100)
     await run(wrapper, (animation) => animation.pause())
     expect(getAnimation(wrapper).frameIndex).toBe(0)
@@ -227,53 +229,12 @@ describe('ChataNetworkGraph: drawing within a budget while playing', () => {
     smallKeysByRarity.forEach((key) => expect(shown).toContain(key))
   })
 
-  test('C4 extra links and nodes are removed when the period no longer needs them; the drawn graph is untouched', async () => {
-    const wrapper = await setup()
-    const nodesBefore = getNodes(wrapper)
-    const linksBefore = getLinks(wrapper)
-    const hoverBefore = getLinks(wrapper, 'hover-layer')
-    const positionsBefore = positionsOf(nodesBefore)
-
-    await run(wrapper, (animation) => animation.goToFrame(0))
-    expect(getNodes(wrapper).length).toBe(5 + SMALL_COUNT)
-    await run(wrapper, (animation) => animation.goToFrame(1))
-    // February has only the large wallets
-    expectSameElements(getNodes(wrapper), nodesBefore)
-    expectSameElements(getLinks(wrapper), linksBefore)
-    expectSameElements(getLinks(wrapper, 'hover-layer'), hoverBefore)
-    expect(positionsOf(getNodes(wrapper))).toEqual(positionsBefore)
-
-    await run(wrapper, (animation) => animation.goToFrame(2))
-    expect(getNode(wrapper, 'Lonely')).toBeDefined()
-    act(() => getAnimation(wrapper).exit())
-    await wait(REPLAY_FADE_DURATION + 100)
-    expectSameElements(getNodes(wrapper), nodesBefore)
-    expectSameElements(getLinks(wrapper), linksBefore)
-    expect(positionsOf(getNodes(wrapper))).toEqual(positionsBefore)
-  })
-
   test('C5 beams go to the rarest links first', async () => {
-    const wrapper = await setup(playSlowly)
+    const wrapper = await setup(playAllSlowly)
     await run(wrapper, (animation) => animation.play(), 100)
     expect(getAnimation(wrapper).frameIndex).toBe(0)
     expect(getBeamKeys(wrapper)).toEqual(smallKeysByRarity.slice(0, 200))
     act(() => getAnimation(wrapper).pause())
-  })
-
-  test('C6 an extra node is in the same place every time it appears, placed without the layout', async () => {
-    const wrapper = await setup()
-    await run(wrapper, (animation) => animation.goToFrame(2))
-    const first = getNode(wrapper, 'Lonely')
-    const place = [first.getAttribute('cx'), first.getAttribute('cy')]
-    // Never given to the force simulation, which numbers its nodes and gives them a velocity
-    expect(first.__data__.index).toBeUndefined()
-    expect(first.__data__.vx).toBeUndefined()
-
-    await run(wrapper, (animation) => animation.goToFrame(1))
-    expect(getNode(wrapper, 'Lonely')).toBeUndefined()
-    await run(wrapper, (animation) => animation.goToFrame(2))
-    const again = getNode(wrapper, 'Lonely')
-    expect([again.getAttribute('cx'), again.getAttribute('cy')]).toEqual(place)
   })
 })
 
@@ -342,77 +303,123 @@ describe('ChataNetworkGraph: opening a large group', () => {
     { sourceColumnIndex: 2, targetColumnIndex: 5 },
   )
 
-  test('C8 opening a group with more than 200 members draws its 200 largest, and says "200 of N"', async () => {
-    const wrapper = await setup({
-      columns: walletColumns,
-      data: walletRows,
-      networkColumnConfig: { sourceColumnIndex: 1, targetColumnIndex: 4, weightColumnIndex: 3 },
-      numberColumnIndices: [3],
-      stringColumnIndices: [1, 4],
-      visibleSeriesIndices: [3],
-      initialChartControls: {},
+  const openGroupProps = {
+    columns: walletColumns,
+    data: walletRows,
+    networkColumnConfig: { sourceColumnIndex: 1, targetColumnIndex: 4, weightColumnIndex: 3 },
+    numberColumnIndices: [3],
+    stringColumnIndices: [1, 4],
+    visibleSeriesIndices: [3],
+    initialChartControls: { timeAnimation: { grouping: 'MONTH', speed: 0.25 } },
+  }
+  // Each Acme member's weight, and its members largest first
+  const weights = new Map()
+  const addWeight = (member, weight) => weights.set(member, (weights.get(member) ?? 0) + weight)
+  walletRows.forEach((row) => {
+    if (row[2] === 'Acme') addWeight(row[1], row[3])
+    if (row[5] === 'Acme') addWeight(row[4], row[3])
+  })
+  const acmeBySize = Array.from(weights.keys()).sort((a, b) => weights.get(b) - weights.get(a))
+  const largest = acmeBySize.slice(0, 200)
+  const hidden = acmeBySize.slice(200)
+
+  const click = async (wrapper, node) => {
+    act(() => {
+      node.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, view: window, button: 0 }))
+      window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, view: window, button: 0 }))
     })
-    expect(
-      getNodes(wrapper)
-        .map((node) => node.__data__.id)
-        .sort(),
-    ).toEqual(ORGS)
+    await wait(10)
+    wrapper.update()
+  }
+  const openGroup = async (wrapper, group) => {
+    await click(wrapper, getNode(wrapper, group))
+    await waitFor(wrapper, () => !getNode(wrapper, group))
+  }
+  const getMoreNodes = (wrapper) => getNodes(wrapper).filter((node) => node.__data__.isMore)
+
+  test('C8 opening a group with more than 200 members draws its 200 largest, and says "200 of N"', async () => {
+    const wrapper = await setup(openGroupProps)
+    expect(getIds(wrapper)).toEqual(ORGS)
     const total = membership.members.get('Acme').size
     expect(total).toBeGreaterThan(200)
 
-    // The 200 largest by the weight through them
-    const weights = new Map()
-    const add = (member, weight) => weights.set(member, (weights.get(member) ?? 0) + weight)
-    walletRows.forEach((row) => {
-      if (row[2] === 'Acme') add(row[1], row[3])
-      if (row[5] === 'Acme') add(row[4], row[3])
-    })
-    const largest = Array.from(weights.keys())
-      .sort((a, b) => weights.get(b) - weights.get(a))
-      .slice(0, 200)
-
-    const click = async (id) => {
-      const node = getNode(wrapper, id)
-      act(() => {
-        node.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, view: window, button: 0 }))
-        window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, view: window, button: 0 }))
-      })
-      await wait(10)
-      wrapper.update()
-    }
-    await click('Acme')
-    await waitFor(wrapper, () => !getNode(wrapper, 'Acme'))
-
+    await openGroup(wrapper, 'Acme')
     const members = getNodes(wrapper)
       .map((node) => node.__data__)
-      .filter((d) => d.isMember)
+      .filter((d) => d.isMember && !d.isMore)
       .map((d) => d.id)
     expect(members).toHaveLength(200)
-    expect(members.sort()).toEqual(largest.sort())
+    expect(members.sort()).toEqual(largest.slice().sort())
     const label = `200 of ${total}`
     expect(document.querySelector('.network-transfers-subtitle').textContent).toContain(label)
     expect(wrapper.getDOMNode().querySelector('text.network-open-group-count').textContent).toBe(label)
   })
-})
 
-describe('ChataNetworkGraph: fitting to screen while playing', () => {
-  test('K4 Fit to screen includes the nodes drawn outside the drawn graph', async () => {
-    const wrapper = await setup()
-    // January: Big 0's 700 small wallets are drawn around it
-    await run(wrapper, (animation) => animation.goToFrame(0))
-    const extras = Array.from(wrapper.getDOMNode().querySelectorAll('g.network-extra-nodes circle.node'))
-    expect(extras.length).toBe(SMALL_COUNT)
+  test('L2 an open group over its cap draws one "+N more" node for the rest, inside its circle; none when all fit', async () => {
+    const wrapper = await setup(openGroupProps)
+    const total = membership.members.get('Acme').size
+    await openGroup(wrapper, 'Acme')
+    const more = getMoreNodes(wrapper)
+    expect(more).toHaveLength(1)
+    const d = more[0].__data__
+    expect(d.group).toBe('Acme')
+    expect(d.name).toBe(`+${total - 200} more`)
+    expect(more[0].classList.contains('network-more-node')).toBe(true)
+    // Inside the group's dotted circle
+    const ring = wrapper.getDOMNode().querySelector('circle.network-open-group-ring')
+    const distance = Math.hypot(d.x - Number(ring.getAttribute('cx')), d.y - Number(ring.getAttribute('cy')))
+    expect(distance + d.originalRadius).toBeLessThanOrEqual(Number(ring.getAttribute('r')))
+    // 200 members and the "+N more" node are drawn for Acme
+    expect(getNodes(wrapper).filter((node) => node.__data__.group === 'Acme')).toHaveLength(201)
 
-    act(() => wrapper.find(RecenterButton).prop('onRecenter')())
-    wrapper.update()
-    const transform = zoomTransform(wrapper.getDOMNode().querySelector('svg.react-autoql-network-viz'))
-    // Every node, drawn or extra, is on screen
-    getNodes(wrapper).forEach((node) => {
-      const { x, y } = node.__data__
-      expect(transform.applyX(x)).toBeGreaterThanOrEqual(0)
-      expect(transform.applyX(x)).toBeLessThanOrEqual(700)
-      expect(transform.applyY(y)).toBeGreaterThanOrEqual(0)
-      expect(transform.applyY(y)).toBeLessThanOrEqual(400)
+    // Globex has fewer than 200 members: all are drawn, with no "+N more"
+    expect(membership.members.get('Globex').size).toBeLessThan(200)
+    await openGroup(wrapper, 'Globex')
+    expect(getMoreNodes(wrapper)).toHaveLength(0)
+    expect(getNodes(wrapper).filter((node) => node.__data__.group === 'Globex')).toHaveLength(
+      membership.members.get('Globex').size,
+    )
+  })
+
+  test('L3 the hidden members\' activity goes to the "+N more" node: its links, beams, tooltip and transfers', async () => {
+    const wrapper = await setup(openGroupProps)
+    await openGroup(wrapper, 'Acme')
+    const [more] = getMoreNodes(wrapper)
+    const moreId = more.__data__.id
+    const isHidden = new Set(hidden)
+    // Its links go to whatever the hidden members' counterparties are drawn as
+    const moreLinks = getLinks(wrapper).filter((line) => line.__data__.source.id === moreId)
+    const hiddenRows = walletRows.filter((row) => row[2] === 'Acme' && isHidden.has(row[1]))
+    expect(hiddenRows.length).toBeGreaterThan(0)
+    expect(moreLinks.length).toBeGreaterThan(0)
+
+    // Its tooltip names the biggest hidden members
+    act(() => {
+      more.dispatchEvent(new Event('pointerenter'))
     })
+    const html = more.getAttribute('data-tooltip-html')
+    hidden.slice(0, 5).forEach((member) => expect(html).toContain(member))
+    expect(html).not.toContain(`${hidden[5]},`)
+    expect(html).toContain(`and ${hidden.length - 5} more`)
+
+    // Focusing it lists the hidden members' transfers
+    await click(wrapper, more)
+    expect(document.querySelector('.network-transfers-title').textContent).toBe(`+${hidden.length} more`)
+    expect(document.querySelector('.network-transfers-subtitle').textContent).toContain(
+      `${hiddenRows.length} transfers`,
+    )
+
+    // Playing, January's hidden activity lights up its links and runs beams along them
+    await run(wrapper, (animation) => animation.play(), 100)
+    expect(getAnimation(wrapper).frameIndex).toBe(0)
+    // A receiver in Acme is drawn as itself; any other, as its group
+    const january = new Set(
+      hiddenRows.filter((row) => row[0] === JAN).map((row) => `${moreId}->${row[5] === 'Acme' ? row[4] : row[5]}`),
+    )
+    expect(january.size).toBeGreaterThan(0)
+    const lit = moreLinks.filter((line) => isShown(line)).map(getLinkKey)
+    january.forEach((key) => expect(lit).toContain(key))
+    expect(getBeamKeys(wrapper).some((key) => key.startsWith(`${moreId}->`))).toBe(true)
+    act(() => getAnimation(wrapper).pause())
   })
 })

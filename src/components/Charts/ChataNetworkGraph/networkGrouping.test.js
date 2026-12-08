@@ -3,7 +3,9 @@ import {
   findNodeGroupColumns,
   getGroupByOptions,
   getGroupMembership,
+  getDrawnEnd,
   getLargestMembers,
+  getMoreNodeId,
   isAvailableGrouping,
   isSameGrouping,
 } from './networkGrouping'
@@ -247,5 +249,32 @@ describe('H5 ranked by the data, not by words', () => {
     expect(grouping.getMemberLabel).toBeUndefined()
     expect(grouping.labelGroupings).toBeUndefined()
     expect(grouping.getGroupingLabel).toBeUndefined()
+  })
+})
+
+describe('the "+N more" node of an open group', () => {
+  test('L2 a member an open group leaves out is drawn as its "+N more" node; one it draws, as itself', () => {
+    const rows = makeRows()
+    const grouping = { sourceColumnIndex: 4, targetColumnIndex: 7 }
+    const largest = getLargestMembers(rows, nodeColumns, grouping, 'Acme', 5)
+    // The ones left out, largest first
+    expect(largest.hidden).toHaveLength(15)
+    expect(largest.hidden.some((member) => largest.members.has(member))).toBe(false)
+    const openGroups = {
+      groups: new Set(['Acme']),
+      sourceColumnIndex: 3,
+      targetColumnIndex: 6,
+      groupNames: new Set(ORGS),
+      shownMembers: new Map([['Acme', largest]]),
+    }
+    const drawn = rows.find((row) => row[4] === 'Acme' && largest.members.has(row[3]))
+    const hidden = rows.find((row) => row[4] === 'Acme' && !largest.members.has(row[3]))
+    expect(getDrawnEnd(drawn, 'Acme', 'source', openGroups)).toBe(drawn[3])
+    expect(getDrawnEnd(hidden, 'Acme', 'source', openGroups)).toBe(getMoreNodeId('Acme'))
+    // Every member fits: no "+N more"
+    const all = getLargestMembers(rows, nodeColumns, grouping, 'Acme', 200)
+    expect(all.hidden).toEqual([])
+    const allShown = { ...openGroups, shownMembers: new Map([['Acme', all]]) }
+    expect(getDrawnEnd(hidden, 'Acme', 'source', allShown)).toBe(hidden[3])
   })
 })

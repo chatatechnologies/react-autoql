@@ -592,9 +592,9 @@
   border-top: 1px solid var(--react-autoql-border-color);
 }
 
-// Nodes outside the drawn graph, shown while they're active: hollow and dashed. The fill attribute is for the
+// An open group's "+N more" node, standing for the members it leaves out: hollow. The fill attribute is for the
 // exported PNG; this keeps it in step with the theme.
-.network-extra-node {
+.network-more-node {
   fill: var(--react-autoql-background-color-secondary);
 }
 

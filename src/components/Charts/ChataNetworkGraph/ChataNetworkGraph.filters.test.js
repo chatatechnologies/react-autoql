@@ -95,11 +95,13 @@ const changeFilters = async (wrapper, updates, nodeCount) => {
 }
 
 describe('ChataNetworkGraph: cutting a large network down', () => {
-  test('shows its 500 largest nodes by default, and says so', async () => {
+  test('shows 500 nodes by default, the largest and some in the rarest transfers, and says so', async () => {
     const wrapper = await setup()
     expect(getNodeCount(wrapper)).toBe(500)
     expect(getNotice(wrapper).textContent).toBe('Showing 500 of 600 nodes')
-    expect(getNotice(wrapper).getAttribute('data-tooltip-content')).toContain('500 largest nodes by total Amount')
+    expect(getNotice(wrapper).getAttribute('data-tooltip-content')).toContain(
+      'Up to 500 nodes are shown: the largest by total Amount, and some in the rarest transfers',
+    )
     // The smallest pairs are the ones left out
     const names = Array.from(wrapper.getDOMNode().querySelectorAll('circle.node')).map((node) => node.__data__.id)
     expect(names).toContain('From 299')
