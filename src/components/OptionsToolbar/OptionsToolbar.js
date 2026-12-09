@@ -664,8 +664,12 @@ export class OptionsToolbar extends React.Component {
     )
   }
 
+  // Filters describing a client-side drilldown (isClientSideFilter) can't be edited or sent, so they don't count
   hasActiveFilters = (responseRef) =>
-    !!(responseRef?.formattedTableParams?.filters?.length || responseRef?.props?.drilldownFilters?.length)
+    !!(
+      responseRef?.formattedTableParams?.filters?.length ||
+      responseRef?.props?.drilldownFilters?.some((filter) => !filter?.isClientSideFilter)
+    )
 
   renderFilterBtn = () => {
     const responseData = this.props.responseRef?.queryResponse?.data?.data

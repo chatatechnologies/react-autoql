@@ -87,6 +87,7 @@ import { ChataTable } from '../ChataTable'
 import { AddColumnBtn } from '../AddColumnBtn'
 import CustomColumnModal from '../AddColumnBtn/CustomColumnModal'
 import { ChataChart } from '../Charts/ChataChart'
+import { isRowInPeriod } from '../Charts/TimeAnimation/timeAnimationHelpers'
 import { ReverseTranslation } from '../ReverseTranslation'
 import ErrorBoundary from '../../containers/ErrorHOC/ErrorHOC'
 import { QueryValidationMessage } from '../QueryValidationMessage'
@@ -481,6 +482,20 @@ export class QueryOutput extends React.Component {
       }),
       sankeyPathColumnIndices: PropTypes.arrayOf(PropTypes.number),
       sankeyValueColumnIndex: PropTypes.number,
+      // Cutting a large network graph down: its largest nodes (null for all), and minimums
+      // 0 (or null, saved before): every node
+      networkMaxNodes: PropTypes.number,
+      networkMinAmount: PropTypes.number,
+      networkMinConnections: PropTypes.number,
+      // Grouping each side of a network graph by a column (a side not grouped keeps its node column); false (or
+      // null, saved before): not grouped
+      networkGroupBy: PropTypes.oneOfType([
+        PropTypes.oneOf([false]),
+        PropTypes.shape({
+          sourceColumnIndex: PropTypes.number,
+          targetColumnIndex: PropTypes.number,
+        }),
+      ]),
       splitBy: PropTypes.shape({
         columnIndex: PropTypes.number,
         valueColumnIndex: PropTypes.number, // SPLIT_SERIES_COUNT for Count
@@ -2556,10 +2571,15 @@ export class QueryOutput extends React.Component {
     }
   }
 
-  getFilterDrilldownWithOr = ({ stringColumnIndices, rows }) => {
+  getFilterDrilldownWithOr = ({ stringColumnIndices, rows, period }) => {
     try {
+      // eg. the time period a chart is showing while it plays over time, which the rows must also be in
+      const periodColumn = period ? this.state.columns?.[period.columnIndex] : undefined
       // Filter rows where ANY of the column/value pairs match (OR logic)
       const filteredRows = this.tableData?.filter((origRow) => {
+        if (period && !isRowInPeriod(origRow, period, periodColumn)) {
+          return false
+        }
         return stringColumnIndices.some((colIndex, i) => {
           const row = rows[i]
           return `${origRow[colIndex]}` === `${row[colIndex]}`
@@ -2575,6 +2595,34 @@ export class QueryOutput extends React.Component {
       return drilldownResponse
     } catch (error) {
       console.error(error)
+    }
+  }
+
+  // What a client-side OR drilldown is filtered by, for the host to show: each column's value, and the period
+  // it's limited to. Only a description of rows filtered here (see getFilterDrilldownWithOr), so they're never
+  // sent with a request from the drilldown's answer (see getCombinedFilters).
+  getOrDrilldownFilters = ({ stringColumnIndices, rows, period }) => {
+    try {
+      const describe = (column, filter) => ({
+        ...filter,
+        columnName: column?.title,
+        ...(column?.type ? { column_type: column.type } : {}),
+        isClientSideFilter: true,
+      })
+      const filters = stringColumnIndices.map((columnIndex, i) => {
+        const column = this.state.columns[columnIndex]
+        return describe(column, { ...this.constructFilter({ column, value: rows[i][columnIndex] }), useOrLogic: true })
+      })
+      const periodColumn = period ? this.state.columns?.[period.columnIndex] : undefined
+      if (periodColumn) {
+        const value = period.values ? period.values.join(',') : `${period.start},${period.end}`
+        const operator = period.values ? (period.values.length === 1 ? '=' : 'in') : 'between'
+        filters.push(describe(periodColumn, { name: periodColumn.name, operator, value }))
+      }
+      return filters
+    } catch (error) {
+      console.error(error)
+      return []
     }
   }
 
@@ -2635,11 +2683,12 @@ export class QueryOutput extends React.Component {
               response = this.getFilterDrilldownWithOr({
                 stringColumnIndices: clickedFilter.stringColumnIndices,
                 rows: clickedFilter.rows,
+                period: clickedFilter.period,
               })
               this.props.onDrilldownEnd({
                 response,
                 originalQueryID: this.queryID,
-                drilldownFilters: [],
+                drilldownFilters: this.getOrDrilldownFilters(clickedFilter),
               })
             }, 800)
           } else {
@@ -2702,9 +2751,13 @@ export class QueryOutput extends React.Component {
     const tableFilters = this.formattedTableParams?.filters || []
     const allFilters = [...tableFilters]
 
-    // Include the drilldown filters if they exist
+    // Include the drilldown filters if they exist (not those describing rows filtered here, which the backend
+    // can't apply: see getOrDrilldownFilters)
     if (this.props.drilldownFilters && this.props.drilldownFilters.length > 0) {
       this.props.drilldownFilters.forEach((drilldownFilter) => {
+        if (drilldownFilter?.isClientSideFilter) {
+          return
+        }
         const existingDrilldownFilterIndex = allFilters.findIndex((filter) => filter.name === drilldownFilter.name)
         if (existingDrilldownFilterIndex >= 0) {
           // Filter already exists, overwrite existing filter with drilldown value
@@ -2817,6 +2870,7 @@ export class QueryOutput extends React.Component {
     rows,
     useOrLogic,
     extraFilters,
+    period,
     groupBys: explicitGroupBys,
   }) => {
     const stringCol = columns?.[stringColumnIndex]
@@ -2885,6 +2939,8 @@ export class QueryOutput extends React.Component {
             stringColumnIndices,
             rows,
             useOrLogic: true,
+            // eg. the time period a chart is showing while it plays over time (see getFramePeriod)
+            period,
           },
           useOrLogic: true,
         })

@@ -121,6 +121,23 @@ describe('ChataRoseChart time animation', () => {
     expect(looping.find(TimeAnimationTimeline).prop('frameIndex')).toBe(0)
   })
 
+  test('looping back to the first period jumps there, rather than sweeping back across the timeline', () => {
+    const wrapper = setup()
+    clickPlay(wrapper)
+    advanceFrames(wrapper, 1)
+    // Moving on a period glides over the whole period
+    expect(wrapper.find(TimeAnimationTimeline).prop('frameIndex')).toBe(1)
+    expect(wrapper.find(TimeAnimationTimeline).prop('tweenDuration')).toBe(700)
+
+    advanceFrames(wrapper, 2)
+    expect(wrapper.find(TimeAnimationTimeline).prop('frameIndex')).toBe(0)
+    expect(wrapper.find(TimeAnimationTimeline).prop('tweenDuration')).toBe(0)
+
+    // And glides again from there
+    advanceFrames(wrapper, 1)
+    expect(wrapper.find(TimeAnimationTimeline).prop('tweenDuration')).toBe(700)
+  })
+
   test('running totals add up the periods so far', () => {
     const wrapper = setup({ initialChartControls: { timeAnimation: { grouping: 'MONTH', cumulative: true } } })
     clickPlay(wrapper)
@@ -296,16 +313,65 @@ describe('ChataRoseChart time animation', () => {
     expect(wrapper.find(TimeAnimationTimeline).prop('frameIndex')).toBe(2)
   })
 
-  // AQLP-1094: no date column, but an unused number column: it's picked, so play works straight away
-  test('without a date column, the first unused number column is ready to play over', () => {
+  // No date column, but an unused number column: most number columns are measures, not points in time,
+  // so play is off until one is picked (this replaces AQLP-1094's picking the first one)
+  test('without a date column, nothing is stepped through until a number column is picked', () => {
     const round = { name: 'sales.round', display_name: 'Round', type: 'QUANTITY', is_visible: true }
     const wrapper = setup({
       columns: [columns[0], round, columns[2]],
       data: data.map((row, i) => [row[0], (i % 2) + 1, row[2]]),
       initialChartControls: { roseValueColumnIndices: [2] },
     })
-    const animation = wrapper.find(TimeAnimationControl).prop('animation')
-    expect(animation.settings.columnIndex).toBe(1)
+    let animation = wrapper.find(TimeAnimationControl).prop('animation')
+    expect(animation.columnOptionIndices).toEqual([1])
+    expect(animation.settings.columnIndex).toBeUndefined()
+    expect(animation.isAvailable).toBe(false)
+    expect(wrapper.find('rect.time-animation-play-button-rect').prop('data-tooltip-content')).toBe(
+      'Pick a column to step through in the settings below',
+    )
+
+    act(() => animation.updateSettings({ columnIndex: 1 }))
+    wrapper.update()
+    animation = wrapper.find(TimeAnimationControl).prop('animation')
     expect(animation.isAvailable).toBe(true)
+    clickPlay(wrapper)
+    expect(wrapper.find(TimeAnimationTimeline).exists()).toBe(true)
+  })
+
+  test('a date column is stepped through ahead of a number column', () => {
+    const round = { name: 'sales.round', display_name: 'Round', type: 'QUANTITY', is_visible: true }
+    const wrapper = setup({
+      columns: [columns[0], round, ...columns.slice(1)],
+      data: data.map((row, i) => [row[0], i + 1, ...row.slice(1)]),
+      initialChartControls: { roseValueColumnIndices: [3], timeAnimation: { grouping: 'MONTH' } },
+    })
+    expect(wrapper.find(TimeAnimationControl).prop('animation').settings.columnIndex).toBe(2)
+  })
+
+  // "March" or "Monday" come round again, so date strings are never stepped through
+  test('a date string column is not offered, so there is no play control', () => {
+    const month = { name: 'sales.month', display_name: 'Month', type: 'DATE_STRING', is_visible: true }
+    const wrapper = setup({
+      columns: [columns[0], month, columns[2]],
+      data: data.map((row, i) => [row[0], ['January', 'February'][i % 2], row[2]]),
+      initialChartControls: undefined,
+    })
+    expect(wrapper.find(TimeAnimationControl).prop('animation').columnOptionIndices).toEqual([])
+    expect(wrapper.find('g.time-animation-control').exists()).toBe(false)
+  })
+
+  // Saved before date strings stopped being offered: it falls back to the date column without saving over
+  // the dashboard's controls, so a dashboard doesn't save itself in a loop
+  test('a saved date string column falls back to the date column, and nothing is saved', () => {
+    const month = { name: 'sales.month', display_name: 'Month', type: 'DATE_STRING', is_visible: true }
+    const onChartControlsChange = jest.fn()
+    const wrapper = setup({
+      columns: [...columns, month],
+      data: data.map((row, i) => [...row, ['January', 'March'][i % 2]]),
+      initialChartControls: { timeAnimation: { columnIndex: 3, grouping: 'MONTH' } },
+      onChartControlsChange,
+    })
+    expect(wrapper.find(TimeAnimationControl).prop('animation').settings.columnIndex).toBe(1)
+    expect(onChartControlsChange).not.toHaveBeenCalled()
   })
 })

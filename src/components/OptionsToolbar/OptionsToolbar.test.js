@@ -738,6 +738,22 @@ describe('filter badge (isFiltered)', () => {
     expect(icon.prop('showBadge')).toBe(true)
   })
 
+  // A client-side (OR) drilldown's filters only describe rows filtered here: they can't be edited or sent
+  test('filter badge is hidden when the only drilldownFilters describe a client-side drilldown', () => {
+    const responseRef = buildResponseRef({
+      formattedTableParams: { filters: [], sorters: [] },
+      props: {
+        drilldownFilters: [
+          { name: 'tx.sender', value: 'Bob', operator: '=', useOrLogic: true, isClientSideFilter: true },
+          { name: 'tx.receiver', value: 'Bob', operator: '=', useOrLogic: true, isClientSideFilter: true },
+        ],
+      },
+    })
+    const wrapper = shallow(<OptionsToolbar {...OptionsToolbar.defaultProps} responseRef={responseRef} />)
+    const icon = wrapper.find('[data-test="react-autoql-filter-button"]').find('Icon')
+    expect(icon.prop('showBadge')).toBe(false)
+  })
+
   test('filter badge is hidden for original tile — drilldownFilters not on original tile QueryOutput', () => {
     // Original tile's QueryOutput receives no drilldownFilters prop
     const responseRef = buildResponseRef({

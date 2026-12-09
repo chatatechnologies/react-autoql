@@ -1,10 +1,11 @@
-import React from 'react'
+import React, { useRef } from 'react'
 import PropTypes from 'prop-types'
 import { isMobile } from 'react-device-detect'
 import { isColumnNumberType } from 'autoql-fe-utils'
 import { Popover } from '../../Popover'
 import { CustomScrollbars } from '../../CustomScrollbars'
 import { sourceColumnIcon, targetColumnIcon, amountColumnIcon } from '../../../svgIcons'
+import { isInsideNetworkMenu } from './networkMenus'
 
 /** Must match `NETWORK_WEIGHT_COUNT_SENTINEL` in ChataNetworkGraph — weight edges by row count. */
 const NETWORK_WEIGHT_COUNT_SENTINEL = -1
@@ -33,6 +34,9 @@ const ColumnSelector = (props) => {
     amountButtonY,
     buttonSize,
   } = props
+
+  // The source button's group sits in the chart's, beside its graph and other buttons
+  const groupRef = useRef()
 
   const dropdownWidth = 180
   const dropdownItemHeight = 28
@@ -225,12 +229,16 @@ const ColumnSelector = (props) => {
   return (
     <>
       {/* Source column button */}
-      <g className='source-button-group'>
+      <g className='source-button-group' ref={groupRef}>
         <Popover
           isOpen={showSourceDropdown}
+          containerClassName='react-autoql-chart-popover'
           content={renderSourceDropdownContent}
-          onClickOutside={() => {
-            setShowSourceDropdown(false)
+          onClickOutside={(e) => {
+            // Not while a popover opened from it is in use: it opens outside the menu
+            if (!isInsideNetworkMenu(e?.target, groupRef.current?.parentNode)) {
+              setShowSourceDropdown(false)
+            }
           }}
           parentElement={popoverParentElement}
           boundaryElement={popoverParentElement}
@@ -267,9 +275,13 @@ const ColumnSelector = (props) => {
       <g className='target-button-group'>
         <Popover
           isOpen={showTargetDropdown}
+          containerClassName='react-autoql-chart-popover'
           content={renderTargetDropdownContent}
-          onClickOutside={() => {
-            setShowTargetDropdown(false)
+          onClickOutside={(e) => {
+            // Not while a popover opened from it is in use: it opens outside the menu
+            if (!isInsideNetworkMenu(e?.target, groupRef.current?.parentNode)) {
+              setShowTargetDropdown(false)
+            }
           }}
           parentElement={popoverParentElement}
           boundaryElement={popoverParentElement}
@@ -306,9 +318,13 @@ const ColumnSelector = (props) => {
       <g className='amount-button-group'>
         <Popover
           isOpen={showAmountDropdown}
+          containerClassName='react-autoql-chart-popover'
           content={renderAmountDropdownContent}
-          onClickOutside={() => {
-            setShowAmountDropdown(false)
+          onClickOutside={(e) => {
+            // Not while a popover opened from it is in use: it opens outside the menu
+            if (!isInsideNetworkMenu(e?.target, groupRef.current?.parentNode)) {
+              setShowAmountDropdown(false)
+            }
           }}
           parentElement={popoverParentElement}
           boundaryElement={popoverParentElement}
