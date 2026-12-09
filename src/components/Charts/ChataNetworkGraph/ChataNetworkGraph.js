@@ -1,20 +1,161 @@
 import React, { useEffect, useRef, useState, useCallback, forwardRef, useMemo } from 'react'
 import PropTypes from 'prop-types'
+import { v4 as uuid } from 'uuid'
 import { select } from 'd3-selection'
+import 'd3-transition'
 import { drag } from 'd3-drag'
 import { forceSimulation, forceLink, forceManyBody, forceCenter, forceCollide } from 'd3-force'
-import { zoom, zoomIdentity } from 'd3-zoom'
-import { findNetworkColumns, formatElement, getAutoQLConfig } from 'autoql-fe-utils'
+import { zoom, zoomIdentity, zoomTransform } from 'd3-zoom'
+import {
+  ColumnTypes,
+  findNetworkColumns,
+  formatElement,
+  getAutoQLConfig,
+  getChartColorVars,
+  getDataFormatting,
+  getThemeValue,
+} from 'autoql-fe-utils'
 import { chartDefaultProps, chartPropTypes } from '../chartPropHelpers'
 import { Tooltip } from '../../Tooltip'
+import { Popover } from '../../Popover'
+import { Button } from '../../Button'
 import ColumnSelector from './ColumnSelector'
 import NodeFilterButton from './NodeFilterButton'
 import RecenterButton from './RecenterButton'
+import { DEFAULT_NETWORK_MAX_NODES, filterNetworkRows } from './networkFilters'
+import {
+  findNetworkGroupings,
+  formatNodeName,
+  getGroupMembership,
+  getLargestMembers,
+  getDrawnEnd,
+  getMemberNodeId,
+  getMoreNodeId,
+  getRowWeight,
+  isAvailableGrouping,
+  isSameGrouping,
+} from './networkGrouping'
+import { MAX_PAUSED_LINKS, MAX_PLAYING_LINKS, getBudgetedLinks } from './networkBudget'
+import { FOCUS_DIMMED_OPACITY, getFocusedElements, getFocusTransfers } from './networkFocus'
+import { NODE_LABEL_FONT_SIZE, placeNodeLabels } from './networkLabels'
+import { PANEL_INSET, clampToWindow, getDefaultPanelOffset, getPanelPosition, getWindowSize } from './networkPanel'
+import { isInsideNetworkMenu } from './networkMenus'
+import {
+  MAX_REPLAY_DOTS,
+  MAX_REPLAY_FADES,
+  REPLAY_FADE_DURATION,
+  REPLAY_FADED_NODE_OPACITY,
+  REPLAY_FADED_OPACITY,
+  addNetworkActivity,
+  aggregateNetworkRows,
+  getFrameTotals,
+  getLinkDatumKey,
+  getLinkEndId,
+  getPeriodRows,
+  getReplayDots,
+  resolveNetworkColumns,
+} from './networkReplay'
+import {
+  useTimeAnimation,
+  TimeAnimationControl,
+  TimeAnimationTimeline,
+  getTimelineLayout,
+  TIMELINE_GAP,
+} from '../TimeAnimation'
 
 import './ChataNetworkGraph.scss'
 
 /** Persisted in `networkColumnConfig.weightColumnIndex` to weight edges by row count (not a column value). */
 export const NETWORK_WEIGHT_COUNT_SENTINEL = -1
+
+// The right-side buttons: the play control goes under the amount button
+const BUTTON_SIZE = 30
+const BUTTON_RIGHT_OFFSET = 37
+const PLAY_BUTTON_Y = 185
+// A beam of light runs along each link in the period: its core's width on screen, thinnest to widest by the
+// link's weight in the period; its halo's and glowing head's size against the core; how much of the link its
+// tail covers, up to a length on screen; and how quickly it fades in as it leaves and out as it arrives
+const BEAM_MIN_WIDTH = 1.5
+const BEAM_MAX_WIDTH = 3.5
+const BEAM_HALO_SCALE = 3.5
+const BEAM_HEAD_SCALE = 2.5
+const BEAM_TAIL_RATIO = 0.45
+const BEAM_MAX_TAIL = 90
+const BEAM_FADE = 8
+// Under the timeline the graph fades out over this much height, from clear to nearly the chart's background,
+// and the fade runs a pixel past the bottom of the graph, so no sliver of graph shows along the bottom edge
+// where it falls between pixels
+const TIMELINE_SCRIM_FADE = 24
+const TIMELINE_SCRIM_BLEED = 1
+const TIMELINE_SCRIM_STOPS = [
+  { offset: '0%', opacity: 0 },
+  { offset: '40%', opacity: 0.85 },
+  { offset: '100%', opacity: 0.95 },
+]
+
+// A group node has a thin second ring around it, this far out, and its member count beside it at a fixed size
+const GROUP_RING_GAP = 3
+const GROUP_COUNT_FONT_SIZE = 10
+// An open group's members are laid out around where it was, this far apart (as a share of their size), with
+// a dashed ring this far outside them
+const MEMBER_SPACING = 2.4
+const OPEN_GROUP_RING_PADDING = 8
+// How many of the members an open group leaves out its "+N more" node's tooltip names
+const MORE_NODE_TOOLTIP_NAMES = 5
+// The open group's collapse button, on screen
+const COLLAPSE_BUTTON_RADIUS = 9
+// The transfers panel's width
+const TRANSFERS_PANEL_WIDTH = 320
+// Node labels keep clear of the control buttons down the right side (to the bottom of the play button)
+const LABEL_BUTTONS_WIDTH = 44
+// The "Showing X of Y" notice, at the top left
+const FILTER_NOTICE_X = 10
+const FILTER_NOTICE_Y = 20
+const FILTER_NOTICE_FONT_SIZE = 11
+const NO_OPEN_GROUPS = new Set()
+
+const escapeHtml = (value = '') =>
+  `${value}`.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+
+// An open group's member is in the member columns. Its "+N more" node stands for the group's other members, so
+// it's in the group columns, as the group is.
+const isMemberEnd = (d) => !!d?.isMember && !d.isMore
+
+// The box around every node. A loop, not Math.min(...): spreading tens of thousands of values goes past
+// Safari's argument limit, and it's one pass instead of four.
+// A member count's box on screen, for the count at x (its left) with its baseline at y
+const getGroupCountBox = (x, y, text) => ({
+  left: x,
+  top: y - GROUP_COUNT_FONT_SIZE,
+  width: `${text}`.length * GROUP_COUNT_FONT_SIZE * 0.6 + 2,
+  height: GROUP_COUNT_FONT_SIZE + 3,
+})
+
+const getNodeBounds = (nodes) => {
+  const bounds = { xMin: Infinity, xMax: -Infinity, yMin: Infinity, yMax: -Infinity }
+  nodes.forEach((d) => {
+    bounds.xMin = Math.min(bounds.xMin, d.x)
+    bounds.xMax = Math.max(bounds.xMax, d.x)
+    bounds.yMin = Math.min(bounds.yMin, d.y)
+    bounds.yMax = Math.max(bounds.yMax, d.y)
+  })
+  return bounds
+}
+
+// A point part way along a link, from the edge of its source node to the edge of its target node
+const getPointAlongLink = (link, progress) => {
+  const { source, target } = link
+  const dx = target.x - source.x
+  const dy = target.y - source.y
+  const distance = Math.sqrt(dx * dx + dy * dy)
+  if (!distance) {
+    return { x: source.x, y: source.y }
+  }
+  const startRatio = (source.originalRadius || 0) / distance
+  const endRatio = 1 - (target.originalRadius || 0) / distance
+  const ratio = startRatio + (endRatio - startRatio) * progress
+  return { x: source.x + dx * ratio, y: source.y + dy * ratio }
+}
 
 const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
   const chartRef = useRef()
@@ -69,6 +210,31 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
 
   const nodeSelectionRef = useRef(null)
   const linkSelectionRef = useRef(null)
+  // Playing over time: the dots' layer, the period they're for and how far along they are, their animation
+  // frame, and the styling for the period being shown (called again when the graph is rebuilt)
+  const dotsLayerRef = useRef(null)
+  const dotsRef = useRef({ key: null, progress: 0, beams: [] })
+  const dotsAnimationRef = useRef(null)
+  // The frame the graph is drawn on (see createNetworkVisualization)
+  const drawFrameRef = useRef(null)
+  const applyReplayRef = useRef(null)
+  // The dimming for what's focused (called again when the graph is rebuilt)
+  const applyFocusRef = useRef(null)
+  // Arrowhead marker ids, unique to this chart: a url(#id) resolves to the first in the document, which could be
+  // another chart's (eg. a hidden dashboard tile's)
+  const arrowheadIdRef = useRef(`network-arrowhead-${uuid()}`)
+  // Each drawn link by its key and node by its id, and the links and nodes drawn in full for the period shown
+  // (null: all of them), so a period only touches what changes
+  const linkElementsRef = useRef(new Map())
+  const nodeElementsRef = useRef(new Map())
+  const appliedReplayRef = useRef(null)
+  const layoutSettledRef = useRef(false)
+  const updateVisibilityRef = useRef(null)
+  // The node labels' layer, made with each drawing: `place()` labels the nodes where they are, `clear()` takes the
+  // labels away while the nodes move
+  const nodeLabelsRef = useRef(null)
+  // What else is drawn over the graph that labels keep clear of: the "Showing X of Y" notice and the timeline
+  const labelReservedRef = useRef([])
 
   // Sync with persisted config when it changes from props
   useEffect(() => {
@@ -142,6 +308,227 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
     [props.onNetworkColumnChange, selectedSourceColumnIndex, selectedTargetColumnIndex],
   )
 
+  // Playing over time. The graph is laid out once from all of the data; each period only restyles it.
+  const formattingConfig = useMemo(
+    () => getDataFormatting(props.dataFormatting || getAutoQLConfig(props.autoQLConfig)?.dataFormatting),
+    [props.dataFormatting, props.autoQLConfig],
+  )
+  // The network's own nodes: the picked (or detected) source and target, before any grouping
+  const nodeColumns = useMemo(
+    () =>
+      resolveNetworkColumns(props.columns || [], {
+        sourceColumnIndex: selectedSourceColumnIndex,
+        targetColumnIndex: selectedTargetColumnIndex,
+        weightColumnIndex: selectedWeightColumnIndex,
+        countAsWeight: selectedWeightColumnIndex === NETWORK_WEIGHT_COUNT_SENTINEL,
+      }),
+    [props.columns, selectedSourceColumnIndex, selectedTargetColumnIndex, selectedWeightColumnIndex],
+  )
+  // Each side's nodes can be grouped by any of the query's other text columns, eg. each wallet's organization
+  // (see networkGrouping.js). A large network opens grouped by the columns that describe its nodes best; a
+  // choice made here is saved with the chart, as column indices only, and no grouping as `false` (not null, which
+  // a host may drop; an older saved null still means no grouping). A saved grouping that can't be drawn any more
+  // falls back to the default, without saving it.
+  const groupingOptions = useMemo(
+    () => findNetworkGroupings(props.data || [], props.columns || [], nodeColumns),
+    [props.data, props.columns, nodeColumns],
+  )
+  // undefined until a grouping is picked here
+  const [pickedGroupBy, setPickedGroupBy] = useState(undefined)
+  const savedGroupBy = props.initialChartControls?.networkGroupBy
+  const groupBy = useMemo(() => {
+    const choice = pickedGroupBy !== undefined ? pickedGroupBy : savedGroupBy
+    if (choice === null || choice === false) {
+      return null
+    }
+    const found = isAvailableGrouping(choice, groupingOptions, nodeColumns)
+      ? choice
+      : groupingOptions.nodeCount > DEFAULT_NETWORK_MAX_NODES
+      ? groupingOptions.defaultGrouping
+      : null
+    return found ? { sourceColumnIndex: found.sourceColumnIndex, targetColumnIndex: found.targetColumnIndex } : null
+    // The saved choice by its indices: the host can pass a new controls object on every render
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    groupingOptions,
+    nodeColumns,
+    pickedGroupBy,
+    savedGroupBy === null || savedGroupBy === false,
+    savedGroupBy?.sourceColumnIndex,
+    savedGroupBy?.targetColumnIndex,
+  ])
+  const updateGroupBy = (next) => {
+    const networkGroupBy = next
+      ? { sourceColumnIndex: next.sourceColumnIndex, targetColumnIndex: next.targetColumnIndex }
+      : false
+    setPickedGroupBy(networkGroupBy)
+    props.onChartControlsChange?.({ ...(props.initialChartControls || {}), networkGroupBy })
+  }
+  // Grouped, the groups are drawn as the source and target: everything drawn and drilled into uses these. The
+  // picked columns themselves (and networkColumnConfig) are left as they are.
+  const drawnSourceColumnIndex = groupBy ? groupBy.sourceColumnIndex : selectedSourceColumnIndex
+  const drawnTargetColumnIndex = groupBy ? groupBy.targetColumnIndex : selectedTargetColumnIndex
+  const networkColumns = useMemo(
+    () =>
+      groupBy
+        ? { ...nodeColumns, sourceColumnIndex: groupBy.sourceColumnIndex, targetColumnIndex: groupBy.targetColumnIndex }
+        : nodeColumns,
+    [nodeColumns, groupBy],
+  )
+  // Each group's members, for its tooltip
+  const groupMembership = useMemo(
+    () => (groupBy ? getGroupMembership(props.data || [], nodeColumns, groupBy) : null),
+    [props.data, nodeColumns, groupBy],
+  )
+  // For d3, which draws each group's ring and member count when the graph is built
+  const groupMembershipRef = useRef(groupMembership)
+  groupMembershipRef.current = groupMembership
+  const languageCodeRef = useRef(null)
+  languageCodeRef.current = formattingConfig?.languageCode
+  // Investigating: the focused node or link, and the groups opened into their members. Neither is saved; open
+  // groups belong to the grouping they were opened in.
+  const [focus, setFocus] = useState(null)
+  // Where the transfers panel was dragged to, from the plot area's top left (see networkPanel). Kept while the
+  // chart is shown, whatever is focused; not saved.
+  const [panelOffset, setPanelOffset] = useState(null)
+  // Drill down closes the panel (so it's never over the drilldown), keeping the focus; a click opens it again
+  const [isPanelClosed, setPanelClosed] = useState(false)
+  const [openGroupsState, setOpenGroupsState] = useState({ groupBy: null, groups: NO_OPEN_GROUPS })
+  const openGroups =
+    groupBy && isSameGrouping(openGroupsState.groupBy, groupBy) ? openGroupsState.groups : NO_OPEN_GROUPS
+  // What's drawn: the network's columns, with the open groups' ends drawn as their members (see getDrawnEnd).
+  // A group with a very large membership draws only its largest members (`shownMembers`, see
+  // getLargestMembers), and the rest as one "+N more" node.
+  const drawnColumns = useMemo(
+    () =>
+      openGroups.size
+        ? {
+            ...networkColumns,
+            openGroups: {
+              groups: openGroups,
+              sourceColumnIndex: nodeColumns.sourceColumnIndex,
+              targetColumnIndex: nodeColumns.targetColumnIndex,
+              groupNames: new Set(groupMembership?.members.keys()),
+              shownMembers: new Map(
+                Array.from(openGroups, (group) => [
+                  group,
+                  getLargestMembers(props.data || [], nodeColumns, groupBy, group),
+                ]),
+              ),
+            },
+          }
+        : networkColumns,
+    [networkColumns, nodeColumns, openGroups, groupMembership, props.data, groupBy],
+  )
+  // For d3, which says how many members an open group draws when the graph is built
+  const openGroupsRef = useRef(null)
+  openGroupsRef.current = drawnColumns.openGroups
+  // A large network is cut down to its largest nodes, and optionally by amount and connections (see
+  // networkFilters.js). The graph and its time animation are drawn from what's left. Saved with the chart.
+  const weightColumn =
+    networkColumns.weightColumnIndex === null ? null : props.columns?.[networkColumns.weightColumnIndex]
+  const amountLabel = weightColumn ? weightColumn.display_name || weightColumn.name : 'Count'
+  const savedControls = props.initialChartControls || {}
+  // Every node is saved as 0 (not null, which a host may drop; an older saved null still means every node), and
+  // held here as null
+  const [maxNodes, setMaxNodes] = useState(
+    savedControls.networkMaxNodes !== undefined ? savedControls.networkMaxNodes || null : DEFAULT_NETWORK_MAX_NODES,
+  )
+  const [minAmount, setMinAmount] = useState(savedControls.networkMinAmount ?? null)
+  const [minConnections, setMinConnections] = useState(savedControls.networkMinConnections ?? 1)
+  const updateNetworkFilters = (updates) => {
+    const next = { networkMaxNodes: maxNodes || 0, networkMinAmount: minAmount, networkMinConnections: minConnections }
+    if ('maxNodes' in updates) {
+      setMaxNodes(updates.maxNodes || null)
+      next.networkMaxNodes = updates.maxNodes || 0
+    }
+    if ('minAmount' in updates) {
+      setMinAmount(updates.minAmount)
+      next.networkMinAmount = updates.minAmount
+    }
+    if ('minConnections' in updates) {
+      setMinConnections(updates.minConnections)
+      next.networkMinConnections = updates.minConnections
+    }
+    props.onChartControlsChange?.({ ...(props.initialChartControls || {}), ...next })
+  }
+  const networkFilter = useMemo(
+    () => filterNetworkRows(props.data || [], networkColumns, { maxNodes, minAmount, minConnections }),
+    [props.data, networkColumns, maxNodes, minAmount, minConnections],
+  )
+
+  // The periods played over come from all of the rows (but those the amount and connections filters leave out),
+  // so the timeline is the whole result's. A period only lights up what's drawn: it never adds a node.
+  const replayRows = useMemo(() => {
+    const hasMinAmount = minAmount !== null && minAmount !== undefined && minAmount !== ''
+    return hasMinAmount || minConnections > 1
+      ? filterNetworkRows(props.data || [], networkColumns, { minAmount, minConnections }).rows
+      : props.data || []
+  }, [props.data, networkColumns, minAmount, minConnections])
+
+  // The columns drawn as nodes and as the weight aren't offered as the time to play over
+  const animation = useTimeAnimation({
+    data: replayRows,
+    columns: props.columns,
+    initialChartControls: props.initialChartControls,
+    onChartControlsChange: props.onChartControlsChange,
+    excludedColumnIndices: [
+      networkColumns.sourceColumnIndex,
+      networkColumns.targetColumnIndex,
+      networkColumns.weightColumnIndex,
+    ].filter((index) => index >= 0),
+    dataFormatting: formattingConfig,
+    includeNumberColumns: true,
+  })
+  const cumulative = animation.settings.cumulative
+
+  // What the period being shown holds: for a running total, everything up to it (drawn in full); and what's
+  // new in it (the beams). Playing on, a running total is the one before plus the new period, rather than
+  // every row so far counted again (about 50ms a period at 50k rows); a jump or a loop back counts afresh.
+  const runningTotalRef = useRef(null)
+  const replay = useMemo(() => {
+    const { frames, frameIndex } = animation
+    const frame = animation.isActive ? frames[frameIndex] : undefined
+    if (!frame) {
+      return null
+    }
+    const period = aggregateNetworkRows(getPeriodRows(frames, frameIndex, cumulative), drawnColumns)
+    let shown = period
+    if (cumulative) {
+      const previous = runningTotalRef.current
+      const followsOn =
+        previous?.frames === frames && previous.drawnColumns === drawnColumns && previous.frameIndex === frameIndex - 1
+      shown = followsOn ? addNetworkActivity(previous.shown, period) : aggregateNetworkRows(frame.rows, drawnColumns)
+      runningTotalRef.current = { frames, drawnColumns, frameIndex, shown }
+    }
+    return {
+      key: `${frame.key}|${cumulative}`,
+      title: cumulative ? `Through ${frame.label}` : frame.label,
+      shown,
+      period,
+    }
+  }, [animation.isActive, animation.frames, animation.frameIndex, cumulative, drawnColumns])
+
+  // d3's handlers are made when the graph is built, so they read the animation from here rather than the
+  // graph being rebuilt every period
+  const animationRef = useRef(animation)
+  animationRef.current = animation
+
+  // While a period is shown, a drilldown is limited to it: the period's filter, null when nothing is being
+  // played, or false when the period can't be filtered on (eg. a running total over a number column)
+  const getPeriodFilter = () => {
+    const current = animationRef.current
+    if (!current?.currentFrame) {
+      return null
+    }
+    return current.getDrilldown()?.filter ?? false
+  }
+  // The period shown, for a drilldown done on the rows already loaded (see getFramePeriod), or null
+  const getPeriod = () => {
+    const current = animationRef.current
+    return current?.currentFrame ? current.getPeriod() ?? null : null
+  }
+
   // Suppress ResizeObserver loop errors (harmless warnings)
   useEffect(() => {
     const handleError = (e) => {
@@ -160,21 +547,23 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
     }
   }, [])
 
+  // Where the timeline is while playing over time, for fitting the graph around it
+  const timelineLayoutRef = useRef(null)
+
   // Recenter function to fit all nodes in view
   const recenter = useCallback(() => {
     if (!nodes.length || !chartRef.current) return
 
     const { innerHeight, innerWidth, deltaX, deltaY } = props
+    // While playing over time, Fit to screen fits the graph in the room above the timeline. Only the button
+    // moves the graph: playing never does.
+    const timeline = timelineLayoutRef.current
     const chartWidth = innerWidth || props.width
-    const chartHeight = innerHeight || props.height
+    const fullHeight = innerHeight || props.height
+    const chartHeight = timeline?.placement ? Math.max(0, fullHeight - timeline.height - TIMELINE_GAP) : fullHeight
 
     // Calculate bounds of all nodes
-    const bounds = {
-      xMin: Math.min(...nodes.map((d) => d.x)),
-      xMax: Math.max(...nodes.map((d) => d.x)),
-      yMin: Math.min(...nodes.map((d) => d.y)),
-      yMax: Math.max(...nodes.map((d) => d.y)),
-    }
+    const bounds = getNodeBounds(nodes)
 
     const nodeSpread = Math.max(bounds.xMax - bounds.xMin, bounds.yMax - bounds.yMin)
 
@@ -223,10 +612,14 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
   // Generate tooltip HTML for network links
   const generateLinkTooltipHTML = useCallback(
     (d) => {
-      // Use selected columns or fall back to auto-detected
+      // Use selected columns or fall back to auto-detected. An open group's member is in the member column.
       const detected = findNetworkColumns(props.columns)
-      const sourceColumnIndex = selectedSourceColumnIndex ?? detected.sourceColumnIndex
-      const targetColumnIndex = selectedTargetColumnIndex ?? detected.targetColumnIndex
+      const sourceColumnIndex = isMemberEnd(d.source)
+        ? nodeColumns.sourceColumnIndex
+        : drawnSourceColumnIndex ?? detected.sourceColumnIndex
+      const targetColumnIndex = isMemberEnd(d.target)
+        ? nodeColumns.targetColumnIndex
+        : drawnTargetColumnIndex ?? detected.targetColumnIndex
       const weightByCount = selectedWeightColumnIndex === NETWORK_WEIGHT_COUNT_SENTINEL
       const weightColumnIndex = weightByCount
         ? null
@@ -280,8 +673,9 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       props.columns,
       props.dataFormatting,
       props.autoQLConfig,
-      selectedSourceColumnIndex,
-      selectedTargetColumnIndex,
+      drawnSourceColumnIndex,
+      drawnTargetColumnIndex,
+      nodeColumns,
       selectedWeightColumnIndex,
     ],
   )
@@ -291,8 +685,12 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
     (d) => {
       // Get column info for proper formatting and labels - use selected columns or fall back to auto-detected
       const detected = findNetworkColumns(props.columns)
-      const sourceColumnIndex = selectedSourceColumnIndex ?? detected.sourceColumnIndex
-      const targetColumnIndex = selectedTargetColumnIndex ?? detected.targetColumnIndex
+      const sourceColumnIndex = isMemberEnd(d)
+        ? nodeColumns.sourceColumnIndex
+        : drawnSourceColumnIndex ?? detected.sourceColumnIndex
+      const targetColumnIndex = isMemberEnd(d)
+        ? nodeColumns.targetColumnIndex
+        : drawnTargetColumnIndex ?? detected.targetColumnIndex
       const weightByCount = selectedWeightColumnIndex === NETWORK_WEIGHT_COUNT_SENTINEL
       const weightColumnIndex = weightByCount
         ? null
@@ -339,10 +737,26 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       const senderLabel = senderColumnName
       const receiverLabel = receiverColumnName
 
+      // A group says how many of the network's own nodes it holds. Not named for the node column ("Wallets"):
+      // its name can't be made plural in every language.
+      const memberCount = d?.isMember ? undefined : groupMembership?.members.get(d?.id)?.size
+      // A "+N more" node names the largest of the members it stands for
+      const hiddenNames = d?.isMore
+        ? d.hiddenMembers.slice(0, MORE_NODE_TOOLTIP_NAMES).map((member) => escapeHtml(member)).join(', ')
+        : ''
+      const hiddenRest = d?.isMore ? d.hiddenMembers.length - MORE_NODE_TOOLTIP_NAMES : 0
+      const membersLine = d?.isMore
+        ? `${escapeHtml(d.group)}'s members not drawn, largest first:<br/>${hiddenNames}${
+            hiddenRest > 0 ? ` and ${countFmt.format(hiddenRest)} more` : ''
+          }<br/>`
+        : memberCount > 1
+          ? `${countFmt.format(memberCount)} members<br/>`
+          : ''
+
       let tooltipContent = `
        <div>
          <strong>${d?.name || 'Unknown'}</strong><br/>
-         <br/>
+         ${membersLine}<br/>
          <strong>Roles:</strong><br/>
          ${d?.isSender ? `✓ ${senderLabel}` : `✗ ${senderLabel}`}<br/>
          ${d?.isReceiver ? `✓ ${receiverLabel}` : `✗ ${receiverLabel}`}<br/>
@@ -383,14 +797,25 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       props.columns,
       props.dataFormatting,
       props.autoQLConfig,
-      selectedSourceColumnIndex,
-      selectedTargetColumnIndex,
+      drawnSourceColumnIndex,
+      drawnTargetColumnIndex,
+      nodeColumns,
       selectedWeightColumnIndex,
+      groupMembership,
     ],
   )
 
-  // Process network data from tabular data
-  const processNetworkData = useCallback((data, columns, sourceColIndex, targetColIndex, weightColIndex) => {
+  // An open group's "+N more" node: drawn with its members (inside the group's circle), standing for the ones it
+  // leaves out (largest first, for its tooltip), and named for how many they are
+  const getMoreNode = (group, open) => {
+    const hiddenMembers = open.shownMembers.get(group).hidden
+    const count = new Intl.NumberFormat(languageCodeRef.current || 'en-US').format(hiddenMembers.length)
+    return { isMember: true, isMore: true, group, name: `+${count} more`, hiddenMembers }
+  }
+
+  // Process network data from tabular data. With groups open (`open`, see getDrawnEnd), an end in an open group
+  // is drawn as its member, which knows its group.
+  const processNetworkData = useCallback((data, columns, sourceColIndex, targetColIndex, weightColIndex, open) => {
     if (!data || !Array.isArray(data) || data.length === 0) {
       return { nodes: [], links: [] }
     }
@@ -432,12 +857,17 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
     const nodeRoles = new Map() // Track actual roles nodes play in the data
 
     data.forEach((row, index) => {
-      const source = formatNodeName(row[sourceColumnIndex])
-      const target = formatNodeName(row[targetColumnIndex])
-      const weight =
-        countAsWeight || weightColumnIndex === -1 || weightColumnIndex === null
-          ? 1
-          : parseFloat(row[weightColumnIndex]) || 1 // -1 here = auto-detect found no numeric column
+      const sourceGroup = formatNodeName(row[sourceColumnIndex])
+      const targetGroup = formatNodeName(row[targetColumnIndex])
+      const source = getDrawnEnd(row, sourceGroup, 'source', open)
+      const target = getDrawnEnd(row, targetGroup, 'target', open)
+      // An open group's member, or its "+N more" node (see getDrawnEnd)
+      const sourceIsMore = source === getMoreNodeId(sourceGroup)
+      const targetIsMore = target === getMoreNodeId(targetGroup)
+      const sourceIsMember = !!open?.groups.has(sourceGroup) && !sourceIsMore
+      const targetIsMember = !!open?.groups.has(targetGroup) && !targetIsMore
+      // A drawn link keeps a weight of at least 1 for a zero amount, so it still shows
+      const weight = countAsWeight ? 1 : getRowWeight(row, weightColumnIndex) || 1
 
       // Track roles
       if (!nodeRoles.has(source)) {
@@ -452,8 +882,8 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       nodeRoles.get(target).isReceiver = true
 
       // Store raw values for drilldown filtering (exact values from data, no formatting)
-      const rawSourceValue = row[sourceColumnIndex]
-      const rawTargetValue = row[targetColumnIndex]
+      const rawSourceValue = sourceIsMember ? row[open.sourceColumnIndex] : row[sourceColumnIndex]
+      const rawTargetValue = targetIsMember ? row[open.targetColumnIndex] : row[targetColumnIndex]
 
       // Add source node
       if (!nodeMap.has(source)) {
@@ -466,6 +896,8 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
           amountSent: 0,
           amountReceived: 0,
           isSender: false, // Will be updated based on actual data
+          ...(sourceIsMember && { isMember: true, group: sourceGroup, name: formatNodeName(rawSourceValue) }),
+          ...(sourceIsMore && getMoreNode(sourceGroup, open)),
         })
         connectionCounts.set(source, new Set())
       }
@@ -481,6 +913,8 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
           amountSent: 0,
           amountReceived: 0,
           isSender: false, // Will be updated based on actual data
+          ...(targetIsMember && { isMember: true, group: targetGroup, name: formatNodeName(rawTargetValue) }),
+          ...(targetIsMore && getMoreNode(targetGroup, open)),
         })
         connectionCounts.set(target, new Set())
       }
@@ -540,15 +974,10 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
     return { nodes, links }
   }, [])
 
-  // Helper function to handle node click (drilldown)
-  const handleNodeClick = useCallback(
+  // Drills down into a node, from the transfers panel (a click focuses it). A group drills down on its group
+  // column, and an open group's member on its own column.
+  const drillDownNode = useCallback(
     (event, nodeData) => {
-      // Close any open popovers when clicking on a node
-      setShowFilterDropdown(false)
-      setShowSourceDropdown(false)
-      setShowTargetDropdown(false)
-      setShowAmountDropdown(false)
-
       // Validate nodeData
       if (!nodeData || !nodeData.id) {
         return
@@ -560,8 +989,12 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
 
       // Use selected columns or fall back to auto-detected
       const detected = findNetworkColumns(props.columns)
-      const sourceColumnIndex = selectedSourceColumnIndex ?? detected.sourceColumnIndex
-      const targetColumnIndex = selectedTargetColumnIndex ?? detected.targetColumnIndex
+      const sourceColumnIndex = isMemberEnd(nodeData)
+        ? nodeColumns.sourceColumnIndex
+        : drawnSourceColumnIndex ?? detected.sourceColumnIndex
+      const targetColumnIndex = isMemberEnd(nodeData)
+        ? nodeColumns.targetColumnIndex
+        : drawnTargetColumnIndex ?? detected.targetColumnIndex
 
       if (sourceColumnIndex === -1 || targetColumnIndex === -1) {
         return
@@ -581,6 +1014,7 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
 
       // Special case: node is both sender and receiver - use OR filter
       if (nodeData.isSender && nodeData.isReceiver) {
+        const period = getPeriod()
         // Create two rows: one for source column, one for target column
         const sourceRow = new Array(props.columns.length).fill(null)
         sourceRow[sourceColumnIndex] = rawNodeValue
@@ -595,7 +1029,16 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
           columns: props.columns,
           activeKey: `node-${nodeData.id}`,
           useOrLogic: true, // Flag to indicate OR logic should be used
+          // The OR filter runs on the rows already loaded, so while a period is shown it's limited to the period
+          // there, as it can be for any period (even one the backend can't filter on, eg. a running total over a
+          // number column)
+          ...(period ? { period } : {}),
         })
+        return
+      }
+
+      const periodFilter = getPeriodFilter()
+      if (periodFilter === false) {
         return
       }
 
@@ -618,6 +1061,18 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       const row = new Array(props.columns.length).fill(null)
       row[stringColumnIndex] = rawNodeValue
 
+      // While a period is shown, filter on the node and the period together
+      if (periodFilter) {
+        props.onChartClick({
+          stringColumnIndices: [stringColumnIndex],
+          rows: [row],
+          columns: props.columns,
+          extraFilters: [periodFilter],
+          activeKey: `node-${nodeData.id}`,
+        })
+        return
+      }
+
       // Use standard onChartClick pattern
       props.onChartClick({
         row,
@@ -627,35 +1082,25 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
         activeKey: `node-${nodeData.id}`,
       })
     },
-    [
-      props.columns,
-      props.onChartClick,
-      props.data,
-      selectedSourceColumnIndex,
-      selectedTargetColumnIndex,
-      setShowFilterDropdown,
-      setShowSourceDropdown,
-      setShowTargetDropdown,
-    ],
+    [props.columns, props.onChartClick, props.data, drawnSourceColumnIndex, drawnTargetColumnIndex, nodeColumns],
   )
 
-  // Helper function to handle link click (drilldown)
-  const handleLinkClick = useCallback(
+  // Drills down into a link, from the transfers panel (a click focuses it). Each end is on its group column, or
+  // an open group's member on its own column.
+  const drillDownLink = useCallback(
     (event, linkData) => {
-      // Close any open popovers when clicking on a link
-      setShowFilterDropdown(false)
-      setShowSourceDropdown(false)
-      setShowTargetDropdown(false)
-      setShowAmountDropdown(false)
-
       if (!props.onChartClick) {
         return
       }
 
       // Use selected columns or fall back to auto-detected
       const detected = findNetworkColumns(props.columns)
-      const sourceColumnIndex = selectedSourceColumnIndex ?? detected.sourceColumnIndex
-      const targetColumnIndex = selectedTargetColumnIndex ?? detected.targetColumnIndex
+      const sourceColumnIndex = isMemberEnd(linkData.source)
+        ? nodeColumns.sourceColumnIndex
+        : drawnSourceColumnIndex ?? detected.sourceColumnIndex
+      const targetColumnIndex = isMemberEnd(linkData.target)
+        ? nodeColumns.targetColumnIndex
+        : drawnTargetColumnIndex ?? detected.targetColumnIndex
 
       if (sourceColumnIndex === -1 || targetColumnIndex === -1) {
         return
@@ -688,6 +1133,11 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
         return
       }
 
+      const periodFilter = getPeriodFilter()
+      if (periodFilter === false) {
+        return
+      }
+
       // Create rows with the exact raw values at the correct column indices
       // No formatting, no trimming - use the exact values from the original data
       const sourceRowForFilter = new Array(props.columns.length).fill(null)
@@ -700,29 +1150,101 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
         stringColumnIndices: [sourceColumnIndex, targetColumnIndex],
         rows: [sourceRowForFilter, targetRowForFilter],
         columns: props.columns,
+        // While a period is shown, the drilldown is limited to it
+        extraFilters: periodFilter ? [periodFilter] : undefined,
         activeKey: `link-${sourceValue}-${targetValue}`,
       })
     },
-    [
-      props.columns,
-      props.onChartClick,
-      props.data,
-      selectedSourceColumnIndex,
-      selectedTargetColumnIndex,
-      setShowFilterDropdown,
-      setShowSourceDropdown,
-      setShowTargetDropdown,
-    ],
+    [props.columns, props.onChartClick, props.data, drawnSourceColumnIndex, drawnTargetColumnIndex, nodeColumns],
   )
 
-  // Helper functions
-  const formatNodeName = useCallback((name) => {
-    if (typeof name === 'string') {
-      return name.trim()
+  // A click focuses a node or link, and a second click on a focused group opens it into its members. d3's
+  // handlers are made when the graph is built, so they reach these through a ref.
+  const focusRef = useRef(null)
+  focusRef.current = focus
+  // Each open group as it was drawn closed, to focus it again when it's closed from one of its members
+  const groupDatumsRef = useRef(new Map())
+  const closeDropdowns = () => {
+    setShowFilterDropdown(false)
+    setShowSourceDropdown(false)
+    setShowTargetDropdown(false)
+    setShowAmountDropdown(false)
+  }
+  // Opening or closing a group moves nothing else, so the layout stops where it is
+  const stopLayout = () => {
+    simulationRef.current?.stop()
+    window.initialZooming = false
+    settleLayout()
+  }
+  // Once the layout stops, the nodes are labelled
+  const settleLayout = () => {
+    layoutSettledRef.current = true
+    // Labelled once the nodes stop (again after a drag, when the layout stops moving them)
+    nodeLabelsRef.current?.place()
+  }
+  const settleLayoutRef = useRef(settleLayout)
+  settleLayoutRef.current = settleLayout
+  const isGroupNode = (d) => !!d && !d.isMember && groupMembership?.members.get(d.id)?.size > 1
+  // One group is open at a time (or the two ends of a link between groups): opening others closes it
+  const openGroupsOf = (datums) => {
+    stopLayout()
+    datums.forEach((d) => groupDatumsRef.current.set(d.id, d))
+    setOpenGroupsState({ groupBy, groups: new Set(datums.map((d) => d.id)) })
+  }
+  const closeGroups = (ids) => {
+    stopLayout()
+    const groups = new Set(openGroups)
+    ids.forEach((id) => groups.delete(id))
+    setOpenGroupsState({ groupBy, groups })
+    // Focus on one of their members, or a link of one, moves to the group
+    const current = focusRef.current
+    const datum = current?.datum
+    ids.forEach((id) => {
+      const isInGroup = (end) => !!end?.isMember && end.group === id
+      const isInFocus =
+        current?.kind === 'node' ? isInGroup(datum) : isInGroup(datum?.source) || isInGroup(datum?.target)
+      if (current && isInFocus) {
+        const groupDatum = groupDatumsRef.current.get(id)
+        setFocus(groupDatum ? { kind: 'node', id, datum: groupDatum } : null)
+      }
+    })
+  }
+  const closeGroup = (id) => closeGroups([id])
+  const focusNode = (d) => {
+    closeDropdowns()
+    setPanelClosed(false)
+    if (!d?.id) {
+      return
     }
-    return String(name || 'Unknown')
-  }, [])
+    const current = focusRef.current
+    // A group opens on the click that focuses it
+    if (isGroupNode(d) && !openGroups.has(d.id)) {
+      openGroupsOf([d])
+    } else if (current?.kind === 'node' && current.id === d.id) {
+      return
+    }
+    setFocus({ kind: 'node', id: d.id, datum: d })
+  }
+  // A link between two groups opens both, so the panel lists the transfers between their members
+  const focusLink = (d) => {
+    closeDropdowns()
+    setPanelClosed(false)
+    const opened = isGroupNode(d.source) && isGroupNode(d.target) ? [d.source, d.target] : null
+    if (opened) {
+      openGroupsOf(opened)
+    }
+    setFocus({
+      kind: 'link',
+      source: d.source.id,
+      target: d.target.id,
+      datum: d,
+      ...(opened ? { opened: opened.map((end) => end.id) } : {}),
+    })
+  }
+  const focusHandlersRef = useRef(null)
+  focusHandlersRef.current = { focusNode, focusLink, closeGroup, clearFocus: () => setFocus(null) }
 
+  // Helper functions
   const getWeightCategory = useCallback((weight) => {
     if (weight > 1000) return 'large'
     if (weight > 100) return 'medium'
@@ -747,7 +1269,8 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
     (d) => {
       const scaleFn = radiusScaleRef.current
       try {
-        return Math.max(2, scaleFn(getNodeMagnitude(d)))
+        // An open group's members can be much smaller than the groups the sizes were set by
+        return Math.max(d?.isMember ? 4 : 2, scaleFn(getNodeMagnitude(d)))
       } catch (e) {
         return 6
       }
@@ -763,6 +1286,24 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
     if (d.isSender) return '#DC3545' // Red for sender only
     return '#28A745' // Green for other nodes (receivers)
   }, [])
+
+  // How many transfers each drawn link has in all of the rows: the fewer, the rarer. A drawn link is never cut
+  // down by the filters (they keep or leave out a link whole), so its count is the whole result's.
+  const linkCounts = useMemo(() => new Map(links.map((d) => [getLinkDatumKey(d), d.count])), [links])
+  const getLinkCount = (key) => linkCounts.get(key)
+
+  // What the period shown lights up (see networkBudget.js), of its links that are drawn: playing, its 500
+  // rarest, so each period draws quickly; paused on it, all of them, up to 3,000. Its links between nodes that
+  // aren't drawn are left out: playing never adds a node.
+  const replayBudget = useMemo(() => {
+    if (!replay) {
+      return null
+    }
+    const drawnLinks = new Map()
+    replay.shown.links.forEach((link, key) => linkCounts.has(key) && drawnLinks.set(key, link))
+    const max = animation.isPlaying ? MAX_PLAYING_LINKS : MAX_PAUSED_LINKS
+    return getBudgetedLinks(drawnLinks, max, getLinkCount)
+  }, [replay, linkCounts, animation.isPlaying])
 
   // Track drag state to distinguish clicks from drags
   const dragStateRef = useRef({ isDragging: false, startPos: null, nodeData: null })
@@ -786,7 +1327,6 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
     const svg = select(chartRef.current)
     svg.selectAll('[data-tooltip-id]').attr('data-tooltip-id', null).style('pointer-events', 'none')
 
-    if (!event.active) simulationRef.current?.alphaTarget(0.4).restart()
     d.fx = d.x
     d.fy = d.y
   }, [])
@@ -797,8 +1337,12 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       const moveDistance = Math.sqrt(
         Math.pow(event.x - dragStateRef.current.startPos.x, 2) + Math.pow(event.y - dragStateRef.current.startPos.y, 2),
       )
-      if (moveDistance > 5) {
+      // The layout only runs again once the node is really dragged: a click (to focus it) moves nothing
+      if (moveDistance > 5 && !dragStateRef.current.isDragging) {
         dragStateRef.current.isDragging = true
+        simulationRef.current?.alphaTarget(0.4).restart()
+        // The labels would be left behind while the nodes move: they're placed again when the layout stops
+        nodeLabelsRef.current?.clear()
       }
     }
     d.fx = event.x
@@ -818,7 +1362,7 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
         }
         // Use setTimeout to ensure this happens after drag handlers complete
         setTimeout(() => {
-          handleNodeClick(event, d)
+          focusHandlersRef.current?.focusNode(d)
         }, 0)
       }
 
@@ -829,13 +1373,17 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       const svg = select(chartRef.current)
       svg.selectAll('.node').attr('data-tooltip-id', props.chartTooltipID).style('pointer-events', 'all')
       svg.selectAll('.link.hover-layer').attr('data-tooltip-id', props.chartTooltipID).style('pointer-events', 'all')
+      svg
+        .selectAll('.network-open-group-hit')
+        .attr('data-tooltip-id', props.chartTooltipID)
+        .style('pointer-events', 'stroke')
 
       // Mark user interaction complete so future auto-stop applies only to initial animation
       if (window.userInteracting !== undefined) {
         window.userInteracting = false
       }
     },
-    [props.chartTooltipID, handleNodeClick],
+    [props.chartTooltipID],
   )
 
   // Function to calculate initial scale based on node count and available space
@@ -892,26 +1440,32 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
     [getNodeRadius],
   )
 
-  // Update visibility of nodes and links based on filters without recreating
+  // Whether a node is shown by the Senders / Receivers / Both filter
+  const isShownByRole = (d) => {
+    if (!d) return false
+    if (d.isSender && d.isReceiver) return showBoth
+    if (d.isSender) return showSenders
+    if (d.isReceiver) return showReceivers
+    return false
+  }
+  const isShownByRoleRef = useRef(isShownByRole)
+  isShownByRoleRef.current = isShownByRole
+
+  // Update visibility of nodes and links based on filters without recreating. Not a dependency of the build:
+  // the filters only hide and show, nothing is drawn again or moves.
   const updateVisibility = useCallback(() => {
     if (!nodeSelectionRef.current || !linkSelectionRef.current) {
       return
     }
 
     const visibleNodeIds = new Set()
+    const svg = select(chartRef.current)
 
-    // Update node visibility
-    nodeSelectionRef.current.each(function (d) {
+    // Update node visibility (the drawn graph's, and any drawn for the period shown)
+    svg.selectAll('circle.node').each(function (d) {
       // Add null check
       if (!d) return
-      const isSenderOnly = d.isSender && !d.isReceiver
-      const isReceiverOnly = d.isReceiver && !d.isSender
-      const isBoth = d.isSender && d.isReceiver
-
-      let shouldShow = false
-      if (isBoth) shouldShow = showBoth
-      else if (isSenderOnly) shouldShow = showSenders
-      else if (isReceiverOnly) shouldShow = showReceivers
+      const shouldShow = isShownByRoleRef.current(d)
 
       const nodeElement = select(this)
       if (shouldShow) {
@@ -920,27 +1474,31 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       } else {
         nodeElement.style('display', 'none')
       }
+      // A group's ring and count go with it
+      this.groupDecorations?.forEach((element) => {
+        element.style.display = shouldShow ? '' : 'none'
+      })
     })
 
     // Update link visibility (both hover layer and visible links)
-    const svg = select(chartRef.current)
-    if (svg) {
-      svg.selectAll('line.link').each(function (d) {
-        const sourceId = typeof d.source === 'object' ? d.source.id : d.source
-        const targetId = typeof d.target === 'object' ? d.target.id : d.target
-        const shouldShow = visibleNodeIds.has(sourceId) && visibleNodeIds.has(targetId)
+    svg.selectAll('line.link').each(function (d) {
+      const sourceId = typeof d.source === 'object' ? d.source.id : d.source
+      const targetId = typeof d.target === 'object' ? d.target.id : d.target
+      const shouldShow = visibleNodeIds.has(sourceId) && visibleNodeIds.has(targetId)
 
-        const linkElement = select(this)
-        if (shouldShow) {
-          linkElement.style('display', null)
-        } else {
-          linkElement.style('display', 'none')
-        }
-      })
-    }
+      const linkElement = select(this)
+      if (shouldShow) {
+        linkElement.style('display', null)
+      } else {
+        linkElement.style('display', 'none')
+      }
+    })
 
     // Don't restart simulation - just hide/show nodes to keep them still
+    // Hidden nodes give up their labels, and shown ones may take them
+    nodeLabelsRef.current?.place()
   }, [showSenders, showReceivers, showBoth])
+  updateVisibilityRef.current = updateVisibility
 
   // Create network visualization
   const createNetworkVisualization = useCallback(() => {
@@ -950,8 +1508,10 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       return
     }
 
-    // Use requestAnimationFrame to ensure DOM is ready (like pie chart)
-    requestAnimationFrame(() => {
+    // Use requestAnimationFrame to ensure DOM is ready (like pie chart). Kept, so it can be cancelled if
+    // the filters leave nothing to draw before it runs.
+    cancelAnimationFrame(drawFrameRef.current)
+    drawFrameRef.current = requestAnimationFrame(() => {
       // Remove any existing visualization
       destroyVisualization()
 
@@ -962,9 +1522,15 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       }
 
       const svg = select(svgElement)
+      // Drawn again only to open or close groups: the nodes have their places, and the view stays as it is
+      const keepLayout = keepLayoutRef.current
+      keepLayoutRef.current = false
+      const previousTransform = zoomTransform(svgElement)
 
       // Create container for links and nodes with zoom support
       const container = svg.append('g')
+      // An open group's dashed ring, under everything else so its members and links stay clickable
+      const openGroupLayer = container.append('g').attr('class', 'network-open-groups')
 
       // Add arrow definitions for directed edges
       // Get computed CSS value for PNG export (CSS variables don't work in PNG)
@@ -980,7 +1546,7 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       const marker = svg
         .append('defs')
         .append('marker')
-        .attr('id', 'arrowhead')
+        .attr('id', arrowheadIdRef.current)
         .attr('viewBox', '0 -5 10 10')
         .attr('refX', 10)
         .attr('refY', 0)
@@ -995,10 +1561,224 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
         .attr('fill', linkColor) // Attribute for PNG export
         .style('stroke', 'none')
 
+      // A link's arrowhead isn't dimmed with its stroke, so a dimmed link (out of focus) points to a dimmed one
+      const dimmedMarker = svg
+        .select('defs')
+        .append('marker')
+        .attr('id', `${arrowheadIdRef.current}-unfocused`)
+        .attr('viewBox', '0 -5 10 10')
+        .attr('refX', 10)
+        .attr('refY', 0)
+        .attr('markerWidth', 6)
+        .attr('markerHeight', 6)
+        .attr('orient', 'auto')
+      dimmedMarker
+        .append('path')
+        .attr('d', 'M0,-5L10,0L0,5')
+        .attr('class', 'network-link-arrowhead')
+        .attr('fill', linkColor) // Attribute for PNG export
+        .attr('fill-opacity', FOCUS_DIMMED_OPACITY)
+        .style('stroke', 'none')
+
       // Add zoom behavior
       let isProgrammaticZoom = false // Flag to track programmatic zoom updates
-      let currentTransform = { x: deltaX || 0, y: deltaY || 0, k: 1.0 } // Track current transform for smooth interpolation
+      let currentTransform = keepLayout
+        ? { x: previousTransform.x, y: previousTransform.y, k: previousTransform.k }
+        : { x: deltaX || 0, y: deltaY || 0, k: 1.0 } // Track current transform for smooth interpolation
       const zoomBehavior = zoom()
+
+      // Ensure nodes have minimum visual size of 1px radius, and links a minimum visual stroke width of 0.5px:
+      // visual size = actual size * zoomScale, so below the minimum the actual size is minimum / zoomScale
+      const minVisualRadius = 1.0
+      const minVisualStrokeWidth = 0.5
+      // Below this zoom some node or link would be too small to see (worked out once the nodes are sized)
+      let minSizeScale = Infinity
+      // The zoom the nodes and links were last sized for, and the frame that will size them next
+      let sizedScale = 1
+      let sizeFrame = null
+      const sizeForZoom = (zoomScale) => {
+        sizedScale = zoomScale
+        if (nodeSelectionRef.current) {
+          nodeSelectionRef.current.attr('r', (d) => {
+            const originalRadius = d.originalRadius || getNodeRadius(d)
+            return originalRadius * zoomScale < minVisualRadius ? minVisualRadius / zoomScale : originalRadius
+          })
+          groupRings?.attr('r', (d) => getGroupRingRadius(d, zoomScale))
+        }
+        if (linkSelectionRef.current) {
+          linkSelectionRef.current.style('stroke-width', (d) => {
+            const originalStrokeWidth = d.originalStrokeWidth || 1
+            return originalStrokeWidth * zoomScale < minVisualStrokeWidth
+              ? `${minVisualStrokeWidth / zoomScale}px`
+              : `${originalStrokeWidth}px`
+          })
+        }
+      }
+
+      // Group nodes: a thin second ring in the node's color, and how many members it has beside it, the same
+      // size on screen at any zoom. The counts are drawn on screen rather than in the zoomed group, so they're
+      // never scaled: placed for one zoom, moved as one while a gesture goes on, and placed again where it ends.
+      let groupRings = null
+      let groupCountsLayer = null
+      let groupCounts = null
+      // An open group that draws only its largest members says how many of them it draws
+      let openGroupCounts = null
+      // Each open group's collapse button, on its dotted circle's top left
+      let openGroupButtons = null
+      const getGroupCountsLayer = () => {
+        if (!groupCountsLayer) {
+          groupCountsLayer = svg.append('g').attr('class', 'network-group-counts').style('pointer-events', 'none')
+        }
+        return groupCountsLayer
+      }
+      let countsTransform = zoomIdentity
+      const getGroupRingRadius = (d, zoomScale) =>
+        (d.originalRadius * zoomScale < minVisualRadius ? minVisualRadius / zoomScale : d.originalRadius) +
+        GROUP_RING_GAP
+      // A group's count sits off its ring's top right, on screen
+      const getCountRadius = (d, transform) =>
+        Math.max(minVisualRadius, d.originalRadius * transform.k) + GROUP_RING_GAP
+      const placeGroupCounts = (transform) => {
+        if (!groupCountsLayer) {
+          return
+        }
+        countsTransform = transform
+        groupCountsLayer.attr('transform', null)
+        groupCounts
+          ?.attr('x', (d) => transform.applyX(d.x) + getCountRadius(d, transform) * 0.7 + 2)
+          .attr('y', (d) => transform.applyY(d.y) - getCountRadius(d, transform) * 0.7)
+        openGroupCounts
+          ?.attr('x', (d) => transform.applyX(d.x) + d.r * transform.k * 0.7 + 2)
+          .attr('y', (d) => transform.applyY(d.y) - d.r * transform.k * 0.7)
+        openGroupButtons?.attr(
+          'transform',
+          (d) =>
+            `translate(${transform.applyX(d.x) - d.r * transform.k * 0.7}, ${
+              transform.applyY(d.y) - d.r * transform.k * 0.7
+            })`,
+        )
+      }
+      const moveGroupCounts = (transform) => {
+        if (!groupCountsLayer) {
+          return
+        }
+        const k = transform.k / countsTransform.k
+        groupCountsLayer.attr(
+          'transform',
+          `translate(${transform.x - countsTransform.x * k}, ${transform.y - countsTransform.y * k}) scale(${k})`,
+        )
+      }
+
+      // Node names, the same size on screen at any zoom: drawn on screen rather than in the zoomed group (never
+      // scaled, so never `fontSize / k`), as the group counts are. Placed where a zoom ends and when what's drawn
+      // changes, moved as one during a gesture, and only once the layout has stopped moving the nodes. Biggest
+      // first, groups before anything else, and left out where they'd overlap (see placeNodeLabels). Not
+      // interactive, so they never take a click from a node. The color is an attribute for the exported PNG; the
+      // class keeps it in step with the theme in the browser.
+      const nodeLabelLayer = svg.append('g').attr('class', 'network-node-labels').style('pointer-events', 'none')
+      const labelColor = getThemeValue('text-color-primary') || linkColor
+      let labelsTransform = zoomIdentity
+      let labelledNodes = []
+      const clearNodeLabels = () => {
+        labelledNodes.forEach((element) => {
+          element.label = null
+        })
+        labelledNodes = []
+        nodeLabelLayer.attr('transform', null).selectAll('text').remove()
+      }
+      const placeNodeLabelsFor = (transform) => {
+        if (!layoutSettledRef.current) {
+          clearNodeLabels()
+          return
+        }
+        labelsTransform = transform
+        const candidates = []
+        const elementsById = new Map()
+        const addCandidate = (element) => {
+          const d = element.__data__
+          if (!d || element.style.display === 'none' || !Number.isFinite(d.x) || !Number.isFinite(d.y)) {
+            return
+          }
+          elementsById.set(d.id, element)
+          candidates.push({
+            id: d.id,
+            name: d.name ?? d.id,
+            x: transform.applyX(d.x),
+            y: transform.applyY(d.y),
+            r: Math.max(minVisualRadius, (d.originalRadius || 0) * transform.k),
+            size: d.originalRadius || 0,
+            isGroup: !!element.groupDecorations,
+          })
+        }
+        nodeElementsRef.current.forEach(addCandidate)
+        const plotWidth = innerWidth || width
+        const buttons = { left: plotWidth - LABEL_BUTTONS_WIDTH, top: 0, width: LABEL_BUTTONS_WIDTH }
+        // The groups' member counts are drawn beside their nodes: labels keep clear of them too
+        const obstacles = []
+        const addCountBox = (element, x, y) => {
+          if (element.style.display !== 'none') {
+            obstacles.push(getGroupCountBox(x, y, element.textContent))
+          }
+        }
+        groupCounts?.each(function (d) {
+          const r = getCountRadius(d, transform)
+          addCountBox(this, transform.applyX(d.x) + r * 0.7 + 2, transform.applyY(d.y) - r * 0.7)
+        })
+        openGroupCounts?.each(function (d) {
+          const r = d.r * transform.k
+          addCountBox(this, transform.applyX(d.x) + r * 0.7 + 2, transform.applyY(d.y) - r * 0.7)
+        })
+        const labels = placeNodeLabels(candidates, {
+          width: plotWidth,
+          height: innerHeight || height,
+          reserved: [{ ...buttons, height: PLAY_BUTTON_Y + BUTTON_SIZE + 5 }, ...labelReservedRef.current],
+          obstacles,
+        })
+        clearNodeLabels()
+        nodeLabelLayer
+          .selectAll('text')
+          .data(labels)
+          .enter()
+          .append('text')
+          .attr('class', (label) => `network-node-label${label.isGroup ? ' network-node-label-group' : ''}`)
+          .attr('x', (label) => label.x)
+          .attr('y', (label) => label.y)
+          .attr('font-size', NODE_LABEL_FONT_SIZE)
+          .attr('font-weight', (label) => (label.isGroup ? 600 : null))
+          .attr('text-anchor', 'middle')
+          .attr('fill', labelColor)
+          .style('pointer-events', 'none')
+          .text((label) => label.text)
+          .each(function (label) {
+            // Dimmed and faded as its node is now; from here on focus and playback change it with the node
+            const node = elementsById.get(label.id)
+            node.label = this
+            labelledNodes.push(node)
+            this.focusDimmed = !!node.focusDimmed
+            if (node.focusDimmed) {
+              this.setAttribute('fill-opacity', FOCUS_DIMMED_OPACITY)
+              this.setAttribute('stroke-opacity', FOCUS_DIMMED_OPACITY)
+            }
+            this.replayOpacity = node.replayOpacity ?? 1
+            if (this.replayOpacity !== 1) {
+              this.setAttribute('opacity', this.replayOpacity)
+            }
+          })
+      }
+      const moveNodeLabels = (transform) => {
+        if (!labelledNodes.length) {
+          return
+        }
+        const k = transform.k / labelsTransform.k
+        nodeLabelLayer.attr(
+          'transform',
+          `translate(${transform.x - labelsTransform.x * k}, ${transform.y - labelsTransform.y * k}) scale(${k})`,
+        )
+      }
+      nodeLabelsRef.current = {
+        place: () => placeNodeLabelsFor(zoomTransform(svgElement)),
+        clear: clearNodeLabels,
+      }
 
       // Store zoom behavior reference for recenter function
       zoomBehaviorRef.current = zoomBehavior
@@ -1030,47 +1810,22 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
           // Simply apply the D3 zoom transform directly
           container.attr('transform', event.transform)
 
-          // Ensure nodes have minimum visual size of 1px radius
-          // Visual radius = actualRadius * zoomScale
-          // If visualRadius < 1, we need actualRadius >= 1 / zoomScale
-          const minVisualRadius = 1.0 // 1px radius
+          // Nodes and links only need resizing when zoomed out far enough to be too small to see, or on the way
+          // back from that, and then at most once a frame. Restyling every element on every pan and zoom step
+          // is what made large graphs hard to move around. (The hover layer keeps its width on screen by itself.)
           const zoomScale = event.transform.k
-          if (nodeSelectionRef.current) {
-            nodeSelectionRef.current.attr('r', (d) => {
-              const originalRadius = d.originalRadius || getNodeRadius(d)
-              const visualRadius = originalRadius * zoomScale
-              // If visual size would be less than minimum, increase actual radius
-              if (visualRadius < minVisualRadius) {
-                return minVisualRadius / zoomScale
-              }
-              return originalRadius
-            })
+          if (zoomScale < minSizeScale || sizedScale < minSizeScale) {
+            cancelAnimationFrame(sizeFrame)
+            sizeFrame = requestAnimationFrame(() => sizeForZoom(zoomScale))
           }
 
-          // Ensure links have minimum visual stroke width of 0.5px
-          // Visual stroke width = actualStrokeWidth * zoomScale
-          // If visualStrokeWidth < 0.5, we need actualStrokeWidth >= 0.5 / zoomScale
-          const minVisualStrokeWidth = 0.5 // 0.5px stroke width
-          if (linkSelectionRef.current) {
-            linkSelectionRef.current.style('stroke-width', (d) => {
-              const originalStrokeWidth = d.originalStrokeWidth || 1
-              const visualStrokeWidth = originalStrokeWidth * zoomScale
-              // If visual size would be less than minimum, increase actual stroke width
-              if (visualStrokeWidth < minVisualStrokeWidth) {
-                return `${minVisualStrokeWidth / zoomScale}px`
-              }
-              return `${originalStrokeWidth}px`
-            })
-          }
-
-          // Keep hover layer stroke width constant at 8 pixels regardless of zoom
-          // Actual stroke width = desired visual width / zoom scale
-          const hoverLayerVisualWidth = 8 // Always 8 pixels on screen
-          const svg = select(chartRef.current)
-          if (svg) {
-            svg.selectAll('line.hover-layer').style('stroke-width', `${hoverLayerVisualWidth / zoomScale}px`)
-          }
+          // Group counts are drawn on screen, not in the zoomed group: they move with the gesture as one, and
+          // are drawn again where it ends
+          moveGroupCounts(event.transform)
+          moveNodeLabels(event.transform)
         })
+        .on('end.group-counts', (event) => placeGroupCounts(event.transform))
+        .on('end.node-labels', (event) => placeNodeLabelsFor(event.transform))
 
       // Prevent scroll from bubbling to outer window
       svg
@@ -1115,6 +1870,10 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
         )
         .force('boundary', createBoundaryForce(chartWidth, chartHeight))
 
+      // Drawn again to open or close groups, the layout isn't run: every node is pinned where it is
+      if (keepLayout) {
+        simulation.stop()
+      }
       simulationRef.current = simulation
       setSimulation(simulation)
 
@@ -1127,7 +1886,7 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       })
 
       // Create invisible hover layer for easier hovering when zoomed out
-      linkGroup
+      const hoverLinkSelection = linkGroup
         .selectAll('line.hover-layer')
         .data(links)
         .enter()
@@ -1135,12 +1894,17 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
         .attr('class', (d) => `link hover-layer ${d.edge_type}`)
         .style('stroke', 'transparent')
         .style('stroke-width', '8') // Thicker invisible stroke for easier hovering
+        // 8px on screen at any zoom, without restyling every link as the zoom changes
+        .attr('vector-effect', 'non-scaling-stroke')
         .style('pointer-events', 'all')
         .style('cursor', 'pointer')
         .style('outline', 'none')
         .attr('data-tooltip-id', props.chartTooltipID)
         .attr('data-tooltip-float', true)
-        .attr('data-tooltip-html', generateLinkTooltipHTML)
+        .on('pointerenter.tooltip', function (event, d) {
+          writeTooltip(this, 'link', d)
+        })
+        .on('pointerleave.tooltip', clearHoveredTooltip)
         .on('click', function (event, d) {
           // Check if the click target is actually a node (nodes should take priority)
           const target = event.target
@@ -1149,7 +1913,7 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
             return
           }
           event.stopPropagation()
-          handleLinkClick(event, d)
+          focusHandlersRef.current?.focusLink(d)
         })
 
       // Create visible links on top
@@ -1163,9 +1927,19 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
         .style('stroke-width', (d) => d.originalStrokeWidth)
         .style('outline', 'none')
         .style('pointer-events', 'none') // Let hover layer handle pointer events
-        .attr('marker-end', 'url(#arrowhead)')
+        .attr('marker-end', `url(#${arrowheadIdRef.current})`)
 
       linkSelectionRef.current = linkSelection
+      linkElementsRef.current = new Map()
+      linkSelection.each(function (d) {
+        linkElementsRef.current.set(getLinkDatumKey(d), this)
+      })
+
+      // The dots that run along links while playing over time, over the links and under the nodes
+      dotsLayerRef.current = container.append('g').attr('class', 'network-replay-dots')
+
+      // Under the nodes, the group nodes' outer rings
+      const groupRingLayer = container.append('g').attr('class', 'network-group-rings')
 
       // Create nodes
       const nodeGroup = container.append('g').attr('class', 'nodes')
@@ -1173,6 +1947,14 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       // Store original radius in node data
       nodes.forEach((d) => {
         d.originalRadius = getNodeRadius(d)
+      })
+      // A loop, not Math.min(...): see getNodeBounds
+      minSizeScale = 0
+      nodes.forEach((d) => {
+        minSizeScale = Math.max(minSizeScale, minVisualRadius / d.originalRadius)
+      })
+      links.forEach((d) => {
+        minSizeScale = Math.max(minSizeScale, minVisualStrokeWidth / (d.originalStrokeWidth || 1))
       })
 
       const nodeSelection = nodeGroup
@@ -1196,7 +1978,10 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
         .style('outline', 'none')
         .style('pointer-events', 'all')
         .attr('data-tooltip-id', props.chartTooltipID)
-        .attr('data-tooltip-html', generateNodeTooltipHTML)
+        .on('pointerenter.tooltip', function (event, d) {
+          writeTooltip(this, 'node', d)
+        })
+        .on('pointerleave.tooltip', clearHoveredTooltip)
         .on('click', function (event, d) {
           // Stop propagation to prevent link clicks from firing
           event.stopPropagation()
@@ -1204,11 +1989,207 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
         .call(drag().on('start', dragstarted).on('drag', dragged).on('end', dragended))
 
       nodeSelectionRef.current = nodeSelection
+      nodeElementsRef.current = new Map()
+      nodeSelection.each(function (d) {
+        nodeElementsRef.current.set(d.id, this)
+      })
+      // An open group's "+N more" node is hollow, in its role color. The fill is an attribute for the exported
+      // PNG; the stylesheet keeps it in step with the theme.
+      nodeSelection
+        .filter((d) => d.isMore)
+        .classed('network-more-node', true)
+        .style('fill', null)
+        .attr('fill', getThemeValue('background-color-secondary') || '#fff')
+        .style('stroke', (d) => getNodeColor(d))
+      layoutSettledRef.current = keepLayout
 
-      // Set initial positions spread out in a reasonable area
+      // A node standing for more than one of the network's own nodes (eg. an organization's wallets) has a
+      // second, thin ring and its member count. The ring is in the node's role color; the count's color is set
+      // as an attribute for the exported PNG, and its class keeps it in step with the theme in the browser.
+      const membership = groupMembershipRef.current
+      const groupNodes = membership ? nodes.filter((d) => !d.isMember && membership.members.get(d.id)?.size > 1) : []
+      if (groupNodes.length) {
+        groupRings = groupRingLayer
+          .selectAll('circle')
+          .data(groupNodes)
+          .enter()
+          .append('circle')
+          .attr('class', 'network-group-ring')
+          .attr('r', (d) => getGroupRingRadius(d, 1))
+          .attr('fill', 'none')
+          .attr('stroke', (d) => getNodeColor(d))
+          .attr('stroke-width', 1)
+          .attr('vector-effect', 'non-scaling-stroke')
+          .style('pointer-events', 'none')
+        const countFormat = new Intl.NumberFormat(languageCodeRef.current || 'en-US')
+        groupCounts = getGroupCountsLayer()
+          .selectAll('text')
+          .data(groupNodes)
+          .enter()
+          .append('text')
+          .attr('class', 'network-group-count')
+          .attr('font-size', GROUP_COUNT_FONT_SIZE)
+          .attr('fill', getThemeValue('text-color-secondary') || linkColor)
+          .text((d) => countFormat.format(membership.members.get(d.id).size))
+        // Dimmed with the node when it's out of focus
+        const ringElements = new Map()
+        groupRings.each(function (d) {
+          ringElements.set(d.id, this)
+        })
+        groupCounts.each(function (d) {
+          nodeElementsRef.current.get(d.id).groupDecorations = [ringElements.get(d.id), this]
+        })
+      }
+
+      // An open group's members have a dashed ring around them. Clicking it closes the group.
+      const openGroupMembers = new Map()
+      nodes.forEach((d) => {
+        if (d.isMember) {
+          if (!openGroupMembers.has(d.group)) {
+            openGroupMembers.set(d.group, [])
+          }
+          openGroupMembers.get(d.group).push(d)
+        }
+      })
+      const openGroupRings = Array.from(openGroupMembers.keys()).map((group) => ({ group }))
+      const openGroupSelection = openGroupLayer
+        .selectAll('g.network-open-group')
+        .data(openGroupRings)
+        .enter()
+        .append('g')
+        .attr('class', 'network-open-group')
+      openGroupSelection
+        .append('circle')
+        .attr('class', 'network-open-group-ring')
+        .attr('fill', 'none')
+        .attr('stroke', getThemeValue('text-color-secondary') || linkColor)
+        .attr('stroke-width', 1.5)
+        .attr('stroke-dasharray', '5 4')
+        .attr('vector-effect', 'non-scaling-stroke')
+        .style('pointer-events', 'none')
+      // The ring's click area is drawn over the nodes (just the band along the line), so a member near or on the
+      // line can't take the click meant for collapsing the group
+      const openGroupHits = container
+        .append('g')
+        .attr('class', 'network-open-group-hits')
+        .selectAll('circle')
+        .data(openGroupRings)
+        .enter()
+        .append('circle')
+        .attr('class', 'network-open-group-hit')
+        .attr('fill', 'none')
+        .attr('stroke', 'transparent')
+        .attr('stroke-width', 12)
+        .attr('vector-effect', 'non-scaling-stroke')
+        .style('pointer-events', 'stroke')
+        .style('cursor', 'pointer')
+        // No focus outline (a square border) on click, as on the nodes and links
+        .style('outline', 'none')
+        .attr('data-tooltip-id', props.chartTooltipID)
+        .attr('data-tooltip-content', (d) => `Collapse ${d.group}`)
+        .on('click', (event, d) => {
+          event.stopPropagation()
+          focusHandlersRef.current?.closeGroup(d.group)
+        })
+      // The line goes solid in the accent color while the pointer is on it or on the collapse button, so it
+      // reads as something to click
+      const highlightRing = (group, isHovered) =>
+        openGroupSelection
+          .select('circle.network-open-group-ring')
+          .filter((d) => d.group === group)
+          .classed('is-hovered', isHovered)
+      openGroupHits
+        .on('pointerenter.highlight', (event, d) => highlightRing(d.group, true))
+        .on('pointerleave.highlight', (event, d) => highlightRing(d.group, false))
+      // A visible way to collapse the group: a small "−" button on the circle, the same size on screen at any
+      // zoom (placed with the group counts). Left out of the exported PNG (opacity 0 as an attribute, shown by
+      // the stylesheet), like the chart's control buttons.
+      if (openGroupRings.length) {
+        openGroupButtons = getGroupCountsLayer()
+          .selectAll('g.network-open-group-collapse')
+          .data(openGroupRings)
+          .enter()
+          .append('g')
+          .attr('class', 'network-open-group-collapse')
+          .attr('opacity', 0)
+          .style('pointer-events', 'all')
+          .style('cursor', 'pointer')
+          .style('outline', 'none')
+          .attr('role', 'button')
+          .attr('aria-label', (d) => `Collapse ${d.group}`)
+          .attr('data-tooltip-id', props.chartTooltipID)
+          .attr('data-tooltip-content', (d) => `Collapse ${d.group}`)
+          .on('pointerenter.highlight', (event, d) => highlightRing(d.group, true))
+          .on('pointerleave.highlight', (event, d) => highlightRing(d.group, false))
+          .on('click', (event, d) => {
+            event.stopPropagation()
+            focusHandlersRef.current?.closeGroup(d.group)
+          })
+        openGroupButtons.append('circle').attr('r', COLLAPSE_BUTTON_RADIUS)
+        openGroupButtons
+          .append('line')
+          .attr('x1', -COLLAPSE_BUTTON_RADIUS / 2)
+          .attr('x2', COLLAPSE_BUTTON_RADIUS / 2)
+          .attr('y1', 0)
+          .attr('y2', 0)
+      }
+      // "200 of 413" beside the ring of a group drawing only its largest members, themed as the group counts
+      const shownMembers = openGroupsRef.current?.shownMembers
+      const cappedRings = openGroupRings.filter((ring) => {
+        const shown = shownMembers?.get(ring.group)
+        return shown && shown.total > shown.members.size
+      })
+      if (cappedRings.length) {
+        const countFormat = new Intl.NumberFormat(languageCodeRef.current || 'en-US')
+        openGroupCounts = getGroupCountsLayer()
+          .selectAll('text.network-open-group-count')
+          .data(cappedRings)
+          .enter()
+          .append('text')
+          .attr('class', 'network-group-count network-open-group-count')
+          .attr('font-size', GROUP_COUNT_FONT_SIZE)
+          .attr('fill', getThemeValue('text-color-secondary') || linkColor)
+          .text((d) => {
+            const shown = shownMembers.get(d.group)
+            return `${countFormat.format(shown.members.size)} of ${countFormat.format(shown.total)}`
+          })
+      }
+      // Around where the group was, out past its furthest member
+      const placeOpenGroupRings = () => {
+        if (!openGroupRings.length) {
+          return
+        }
+        openGroupRings.forEach((ring) => {
+          const members = openGroupMembers.get(ring.group)
+          const centre = openGroupCentresRef.current.get(ring.group) ?? groupPositionsRef.current.get(ring.group)
+          let x = centre?.x
+          let y = centre?.y
+          if (!Number.isFinite(x)) {
+            x = members.reduce((sum, d) => sum + d.x, 0) / members.length
+            y = members.reduce((sum, d) => sum + d.y, 0) / members.length
+          }
+          let radius = 0
+          members.forEach((d) => {
+            radius = Math.max(radius, Math.hypot(d.x - x, d.y - y) + d.originalRadius)
+          })
+          ring.x = x
+          ring.y = y
+          ring.r = radius + OPEN_GROUP_RING_PADDING
+        })
+        ;[openGroupSelection.selectAll('circle'), openGroupHits].forEach((circles) =>
+          circles
+            .attr('cx', (d) => d.x)
+            .attr('cy', (d) => d.y)
+            .attr('r', (d) => d.r),
+        )
+      }
+      // A new graph is drawn in full
+      appliedReplayRef.current = null
+
+      // Set initial positions spread out in a reasonable area (opening or closing a group, they have their places)
       const spreadRadius = Math.min(chartWidth, chartHeight) * 0.2 // Reasonable spread
 
-      nodes.forEach((d, i) => {
+      ;(keepLayout ? [] : nodes).forEach((d, i) => {
         // Spread nodes in a circle initially
         const angle = (i / nodes.length) * 2 * Math.PI
         const radius = spreadRadius * (0.5 + Math.random() * 0.5) // Add some randomness
@@ -1218,16 +2199,24 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
 
       // Start with a reasonable scale to see the network (will be adjusted dynamically)
       const initialScale = 1.0 // Start at normal scale, let dynamic zooming handle the rest
-      const initialTransform = `translate(${deltaX || 0}, ${deltaY || 0}) scale(${initialScale})`
+      // Opening or closing a group, the view stays where it is
+      const initialTransform = keepLayout
+        ? previousTransform.toString()
+        : `translate(${deltaX || 0}, ${deltaY || 0}) scale(${initialScale})`
       container.attr('transform', initialTransform)
 
       // Initialize zoom behavior's state to match the initial transform
       // This prevents jumps on the first zoom
-      const initialZoomTransform = zoomIdentity.translate(deltaX || 0, deltaY || 0).scale(initialScale)
+      const initialZoomTransform = keepLayout
+        ? previousTransform
+        : zoomIdentity.translate(deltaX || 0, deltaY || 0).scale(initialScale)
       svg.call(zoomBehavior.transform, initialZoomTransform)
 
       // Set initial visibility based on filters
-      updateVisibility()
+      updateVisibilityRef.current?.()
+
+      // A graph rebuilt while a period is shown keeps showing it
+      applyReplayRef.current?.()
 
       // Add background rectangle for panning (after positioning is set)
       const background = svg
@@ -1239,9 +2228,11 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
         .attr('fill', 'transparent')
         .style('cursor', 'grab')
         .style('pointer-events', 'all') // Ensure it can receive events
+        // A click on the background clears focus (a drag pans, and isn't a click)
+        .on('click', () => focusHandlersRef.current?.clearFocus())
 
-      // Update positions on simulation tick with dynamic zooming
-      let initialZooming = true
+      // Update positions on simulation tick with dynamic zooming (not when opening or closing a group)
+      let initialZooming = !keepLayout
       let userInteracting = false
 
       // Make variables accessible to drag handlers
@@ -1256,7 +2247,7 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       const SLOW_SPEED_EPSILON = 0.01 // avg |vx| + |vy| per node considered "slow"
       const MAX_CONSECUTIVE_SLOW_TICKS = 60 // e.g., ~1s at 60fps
 
-      simulation.on('tick', () => {
+      const tick = () => {
         if (!linkSelectionRef.current) return
 
         // Function to calculate link endpoints
@@ -1287,57 +2278,29 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
           }
         }
 
-        // Update hover layer (invisible, thicker for easier hovering)
-        linkGroup
-          .selectAll('line.hover-layer')
-          .attr('x1', (d) => {
-            const coords = getLinkCoords(d)
-            return coords.x1
-          })
-          .attr('y1', (d) => {
-            const coords = getLinkCoords(d)
-            return coords.y1
-          })
-          .attr('x2', (d) => {
-            const coords = getLinkCoords(d)
-            return coords.x2
-          })
-          .attr('y2', (d) => {
-            const coords = getLinkCoords(d)
-            return coords.y2
-          })
-
-        // Update visible links
-        linkSelectionRef.current
-          .attr('x1', (d) => {
-            const coords = getLinkCoords(d)
-            return coords.x1
-          })
-          .attr('y1', (d) => {
-            const coords = getLinkCoords(d)
-            return coords.y1
-          })
-          .attr('x2', (d) => {
-            const coords = getLinkCoords(d)
-            return coords.x2
-          })
-          .attr('y2', (d) => {
-            const coords = getLinkCoords(d)
-            return coords.y2
-          })
+        // Each link's ends, worked out once a step for both of its lines (the hover layer and the visible link)
+        links.forEach((d) => {
+          d.coords = getLinkCoords(d)
+        })
+        const setLinkEnds = (selection) =>
+          selection
+            .attr('x1', (d) => d.coords.x1)
+            .attr('y1', (d) => d.coords.y1)
+            .attr('x2', (d) => d.coords.x2)
+            .attr('y2', (d) => d.coords.y2)
+        setLinkEnds(hoverLinkSelection)
+        setLinkEnds(linkSelectionRef.current)
 
         if (!nodeSelectionRef.current) return
         nodeSelectionRef.current.attr('cx', (d) => d.x).attr('cy', (d) => d.y)
+        groupRings?.attr('cx', (d) => d.x).attr('cy', (d) => d.y)
+        placeOpenGroupRings()
+        placeGroupCounts(zoomTransform(svgElement))
 
         // Dynamic zooming during initial simulation to keep everything in view
         if (window.initialZooming && !window.userInteracting && simulation.alpha() > 0.1) {
           // Calculate bounds of all nodes
-          const bounds = {
-            xMin: Math.min(...nodes.map((d) => d.x)),
-            xMax: Math.max(...nodes.map((d) => d.x)),
-            yMin: Math.min(...nodes.map((d) => d.y)),
-            yMax: Math.max(...nodes.map((d) => d.y)),
-          }
+          const bounds = getNodeBounds(nodes)
 
           const nodeSpread = Math.max(bounds.xMax - bounds.xMin, bounds.yMax - bounds.yMin)
 
@@ -1416,8 +2379,20 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
           // Stop once, then disable further auto-stops for component lifetime
           simulation.stop()
           earlyStopDisabledRef.current = true
+          settleLayoutRef.current?.()
         }
-      })
+      }
+      simulation.on('tick', tick)
+      simulation.on('end', () => settleLayoutRef.current?.())
+      // Not run again, the graph is drawn where everything is, once
+      if (keepLayout) {
+        tick()
+      }
+
+      // A graph rebuilt while something is focused keeps it in focus
+      applyFocusRef.current?.()
+      // Opening or closing a group, everything is where it'll stay: labelled now (otherwise once the layout stops)
+      placeNodeLabelsFor(zoomTransform(svgElement))
     })
   }, [
     nodes,
@@ -1429,11 +2404,6 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
     dragended,
     calculateInitialScale,
     createBoundaryForce,
-    updateVisibility,
-    handleLinkClick,
-    handleNodeClick,
-    generateNodeTooltipHTML,
-    generateLinkTooltipHTML,
   ])
 
   // Destroy visualization
@@ -1450,9 +2420,108 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
     }
   }, [])
 
-  // Process data on mount and when props change
+  // The nodes drawn now and what they were drawn from, so opening or closing a group can keep them in place
+  const nodesRef = useRef(nodes)
+  nodesRef.current = nodes
+  const layoutInputsRef = useRef(null)
+  // Set when the graph is drawn again only to open or close groups: everything keeps its place and the layout
+  // isn't run again, so nothing else moves
+  const keepLayoutRef = useRef(false)
+  // Where each open group was, to lay its members out around, and to put it back when it's closed
+  const groupPositionsRef = useRef(new Map())
+  // Where each open group's members are centred: in free space beside the group, so its dotted circle only
+  // holds its own members
+  const openGroupCentresRef = useRef(new Map())
+
+  // Gives the nodes drawn again to open or close groups their places: those already drawn where they are, an
+  // opened group's members around where it was (largest in the middle), and a closed group back where it was.
+  // Every node is then pinned, so the layout can't move it.
+  // The nearest place to the group, searching outwards, where a disc of the members' size covers no node already
+  // drawn (or, if there's nowhere, the fewest). Nothing already drawn moves; the members go where there's room.
+  const findFreeDiscCentre = (origin, radius, placed) => {
+    const clearance = radius + OPEN_GROUP_RING_PADDING
+    const countCovered = (x, y) =>
+      placed.reduce((count, d) => count + (Math.hypot(d.x - x, d.y - y) < clearance + (d.originalRadius || 0) ? 1 : 0), 0)
+    let best = { x: origin.x, y: origin.y, covered: countCovered(origin.x, origin.y) }
+    const step = Math.max(radius / 2, 10)
+    const DIRECTIONS = 16
+    for (let ring = 1; ring <= 16 && best.covered > 0; ring++) {
+      for (let i = 0; i < DIRECTIONS; i++) {
+        const angle = (i / DIRECTIONS) * 2 * Math.PI
+        const x = origin.x + ring * step * Math.cos(angle)
+        const y = origin.y + ring * step * Math.sin(angle)
+        const covered = countCovered(x, y)
+        if (covered < best.covered) {
+          best = { x, y, covered }
+        }
+      }
+    }
+    return { x: best.x, y: best.y }
+  }
+
+  const keepPlaces = (previousNodes, nextNodes, openGroupIds) => {
+    const previous = new Map(previousNodes.map((d) => [d.id, d]))
+    const groupPositions = groupPositionsRef.current
+    openGroupIds.forEach((id) => {
+      const d = previous.get(id)
+      if (d && Number.isFinite(d.x)) {
+        groupPositions.set(id, { x: d.x, y: d.y })
+      }
+    })
+    const newMembers = new Map()
+    const unplaced = []
+    nextNodes.forEach((d) => {
+      const place = previous.get(d.id) ?? (d.isMember ? undefined : groupPositions.get(d.id))
+      if (place && Number.isFinite(place.x)) {
+        d.x = place.x
+        d.y = place.y
+      } else if (d.isMember && groupPositions.has(d.group)) {
+        if (!newMembers.has(d.group)) {
+          newMembers.set(d.group, [])
+        }
+        newMembers.get(d.group).push(d)
+      } else {
+        unplaced.push(d)
+      }
+    })
+    // A closed group's members no longer have a centre
+    const centres = openGroupCentresRef.current
+    Array.from(centres.keys()).forEach((group) => !openGroupIds.has(group) && centres.delete(group))
+    // Nodes already in place, which an opened group's disc should keep clear of
+    const placed = nextNodes.filter((d) => !d.isMember && Number.isFinite(d.x))
+    // A sunflower's seeds: evenly spread over a disc, however many there are
+    newMembers.forEach((members, group) => {
+      // Largest in the middle, and the "+N more" node last, on the outside
+      members.sort((a, b) => !!a.isMore - !!b.isMore || getNodeMagnitude(b) - getNodeMagnitude(a))
+      let largestRadius = 0
+      members.forEach((d) => {
+        largestRadius = Math.max(largestRadius, getNodeRadius(d))
+      })
+      const spacing = MEMBER_SPACING * largestRadius
+      const centre = findFreeDiscCentre(groupPositions.get(group), spacing * Math.sqrt(members.length) + largestRadius, placed)
+      centres.set(group, centre)
+      members.forEach((d, i) => {
+        const distance = spacing * Math.sqrt(i + 0.5)
+        const angle = i * Math.PI * (3 - Math.sqrt(5))
+        d.x = centre.x + distance * Math.cos(angle)
+        d.y = centre.y + distance * Math.sin(angle)
+      })
+    })
+    // Nothing else should be new, but if it is, it goes in the middle
+    unplaced.forEach((d) => {
+      d.x = (props.innerWidth || props.width) / 2
+      d.y = (props.innerHeight || props.height) / 2
+    })
+    nextNodes.forEach((d) => {
+      d.fx = d.x
+      d.fy = d.y
+    })
+  }
+
+  // Process data on mount and when props change: the rows left once a large network is cut down
   useEffect(() => {
-    const { data, columns } = props
+    const { columns } = props
+    const data = networkFilter.rows
 
     if (!data || !Array.isArray(data) || data.length === 0) {
       setNodes([])
@@ -1466,32 +2535,80 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       return
     }
 
+    // An open group's members it leaves out are drawn as its "+N more" node (see getDrawnEnd)
     const processedData = processNetworkData(
       data,
       columns,
-      selectedSourceColumnIndex,
-      selectedTargetColumnIndex,
+      drawnSourceColumnIndex,
+      drawnTargetColumnIndex,
       selectedWeightColumnIndex,
+      drawnColumns.openGroups,
     )
+
+    // Drawn again only to open or close groups, everything keeps its place. Anything else lays the graph out
+    // afresh, and what was focused may not be there any more.
+    const inputs = [data, columns, drawnSourceColumnIndex, drawnTargetColumnIndex, selectedWeightColumnIndex]
+    const previousInputs = layoutInputsRef.current
+    layoutInputsRef.current = inputs
+    const keepLayout =
+      !!previousInputs && previousInputs.every((value, i) => value === inputs[i]) && nodesRef.current.length > 0
+    keepLayoutRef.current = keepLayout
+    // The graph is drawn again on the next frame: until then nothing is drawn around the one going away
+    layoutSettledRef.current = false
+    if (keepLayout) {
+      keepPlaces(nodesRef.current, processedData.nodes, drawnColumns.openGroups?.groups ?? NO_OPEN_GROUPS)
+    } else {
+      setFocus(null)
+    }
 
     setNodes(processedData.nodes)
     setLinks(processedData.links)
   }, [
-    props.data,
+    networkFilter.rows,
     props.columns,
     processNetworkData,
-    selectedSourceColumnIndex,
-    selectedTargetColumnIndex,
+    drawnSourceColumnIndex,
+    drawnTargetColumnIndex,
     selectedWeightColumnIndex,
+    drawnColumns,
   ])
+
+  // Nothing to draw (eg. the filters leave nothing): the graph drawn before is taken away, with its labels and
+  // beams, so nothing stale stays on screen to be clicked or drilled into.
+  // What was focused and the open groups go with it; the next graph is laid out afresh.
+  const clearVisualization = () => {
+    cancelAnimationFrame(drawFrameRef.current)
+    cancelAnimationFrame(dotsAnimationRef.current)
+    destroyVisualization()
+    nodeSelectionRef.current = null
+    linkSelectionRef.current = null
+    nodeElementsRef.current = new Map()
+    linkElementsRef.current = new Map()
+    appliedReplayRef.current = null
+    nodeLabelsRef.current = null
+    dotsLayerRef.current = null
+    dotsRef.current = { key: null, progress: 0, beams: [] }
+    setFocus(null)
+    setOpenGroupsState((state) => (state.groups.size ? { ...state, groups: NO_OPEN_GROUPS } : state))
+  }
 
   // Create visualization when nodes/links change
   useEffect(() => {
     if (nodes.length > 0 && links.length > 0) {
+      // Opening or closing a group keeps every node's size as it was
+      if (keepLayoutRef.current) {
+        createNetworkVisualization()
+        return
+      }
       // Scale radius by total weight in + out (row count in count-weight mode)
-      const amounts = nodes.map((n) => (n.amountSent || 0) + (n.amountReceived || 0))
-      const minAmount = Math.min(...amounts)
-      const maxAmount = Math.max(...amounts)
+      // A loop, not Math.min(...): see getNodeBounds
+      let minAmount = Infinity
+      let maxAmount = -Infinity
+      nodes.forEach((n) => {
+        const amount = (n.amountSent || 0) + (n.amountReceived || 0)
+        minAmount = Math.min(minAmount, amount)
+        maxAmount = Math.max(maxAmount, amount)
+      })
 
       // Avoid divide-by-zero; define a reasonable visual range
       const minRadius = 6
@@ -1516,6 +2633,8 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       }
 
       createNetworkVisualization()
+    } else {
+      clearVisualization()
     }
   }, [nodes, links, createNetworkVisualization])
 
@@ -1525,6 +2644,737 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       updateVisibility()
     }
   }, [showSenders, showReceivers, showBoth, updateVisibility])
+
+  // Tooltips are written when the pointer reaches a node or link, not for every one up front, which is a lot
+  // of HTML for a large graph. While a period is shown, they give the period's numbers.
+  const getShownLink = (d) => replay?.shown.links.get(getLinkDatumKey(d))
+  const getPeriodTitle = () => (replay ? `<strong>${escapeHtml(replay.title)}</strong><br/><br/>` : '')
+  const getTooltipHTML = (kind, d) => {
+    if (kind === 'link') {
+      if (!replay) {
+        return generateLinkTooltipHTML(d)
+      }
+      const stats = getShownLink(d)
+      return `${getPeriodTitle()}${generateLinkTooltipHTML({
+        ...d,
+        weight: stats?.weight ?? 0,
+        count: stats?.count ?? 0,
+      })}`
+    }
+    if (!replay) {
+      return generateNodeTooltipHTML(d)
+    }
+    const stats = replay.shown.nodes.get(d.id)
+    return `${getPeriodTitle()}${generateNodeTooltipHTML({
+      ...d,
+      amountSent: stats?.amountSent ?? 0,
+      amountReceived: stats?.amountReceived ?? 0,
+      totalTransfers: stats?.totalTransfers ?? 0,
+      connections: stats?.neighbors.size ?? 0,
+    })}`
+  }
+  // d3's handlers are made when the graph is built, so they reach the current tooltips through a ref. The
+  // node or link under the pointer is kept so its tooltip can change with the period while it's showing.
+  const getTooltipHTMLRef = useRef(getTooltipHTML)
+  getTooltipHTMLRef.current = getTooltipHTML
+  const hoveredRef = useRef(null)
+  const writeTooltip = (element, kind, d) => {
+    hoveredRef.current = { element, kind, d }
+    element.setAttribute('data-tooltip-html', getTooltipHTMLRef.current(kind, d))
+  }
+  const clearHoveredTooltip = () => {
+    hoveredRef.current = null
+  }
+
+  // Fades the links and nodes with nothing in the period being shown. Restyles the graph in place: it's never
+  // rebuilt for a period. Opacity is set as an attribute so the exported PNG shows the period too.
+  const applyReplay = () => {
+    if (!chartRef.current || !nodeSelectionRef.current) {
+      return
+    }
+    // The period's links within the budget, and their ends (see replayBudget)
+    const next = replayBudget ? { links: replayBudget.links, nodes: replayBudget.nodes } : null
+    const applied = appliedReplayRef.current
+    appliedReplayRef.current = next
+
+    // Only what changes between the period before and this one is touched: in a large graph most links and
+    // nodes stay as they were. Going from all of the data to a period, or back, everything may change.
+    const getChanges = (elementsByKey, appliedKeys, nextKeys, fadedOpacity) => {
+      const changes = []
+      const add = (key, opacity) => {
+        const element = elementsByKey.get(key)
+        if (element && (element.replayOpacity ?? 1) !== opacity) {
+          changes.push([element, opacity])
+        }
+      }
+      if (!appliedKeys || !nextKeys) {
+        elementsByKey.forEach((_, key) => add(key, !nextKeys || nextKeys.has(key) ? 1 : fadedOpacity))
+        return changes
+      }
+      appliedKeys.forEach((key) => !nextKeys.has(key) && add(key, fadedOpacity))
+      nextKeys.forEach((key) => !appliedKeys.has(key) && add(key, 1))
+      return changes
+    }
+    const changes = [
+      ...getChanges(nodeElementsRef.current, applied?.nodes, next?.nodes, REPLAY_FADED_NODE_OPACITY),
+      ...getChanges(linkElementsRef.current, applied?.links, next?.links, REPLAY_FADED_OPACITY),
+    ]
+
+    // Fades in and out smoothly, done before the next period comes in. Read from the ref, since a graph
+    // rebuilt during playback calls this from the build. Too many at once change straight away.
+    const current = animationRef.current
+    const fadeDuration =
+      current?.reducedMotion || changes.length > MAX_REPLAY_FADES
+        ? 0
+        : Math.min(REPLAY_FADE_DURATION, (current?.frameInterval ?? 0) / 2)
+    // A node's label, and a group's ring and member count, fade with it
+    changes.forEach(([node, opacity]) =>
+      [node, node.label, ...(node.groupDecorations || [])].forEach((element) => {
+        if (!element) {
+          return
+        }
+        const selection = select(element).interrupt('replay-fade')
+        // Start from an opacity to fade from: with no attribute there's nothing to fade from, and it jumps
+        if (!element.hasAttribute('opacity')) {
+          element.setAttribute('opacity', element.replayOpacity ?? 1)
+        }
+        element.replayOpacity = opacity
+        if (fadeDuration) {
+          selection.transition('replay-fade').duration(fadeDuration).attr('opacity', opacity)
+        } else {
+          element.setAttribute('opacity', opacity)
+        }
+      }),
+    )
+
+    // The tooltip showing now changes with the period
+    const hovered = hoveredRef.current
+    if (hovered && chartRef.current?.contains(hovered.element)) {
+      writeTooltip(hovered.element, hovered.kind, hovered.d)
+    }
+  }
+  applyReplayRef.current = applyReplay
+
+  useEffect(() => {
+    applyReplay()
+  }, [replayBudget])
+
+  // The drawn nodes standing for a node: an open group's members (and its "+N more" node), otherwise the node
+  // itself
+  const getDrawnIds = (id) => {
+    if (!openGroups.has(id)) {
+      return [id]
+    }
+    const groupNames = drawnColumns.openGroups?.groupNames
+    return [
+      ...Array.from(groupMembership?.members.get(id) ?? [], (member) => getMemberNodeId(member, groupNames)),
+      getMoreNodeId(id),
+    ].filter((memberId) => nodeElementsRef.current.has(memberId))
+  }
+
+  // Dims everything out of focus (see FOCUS_DIMMED_OPACITY), with fill-opacity and stroke-opacity, leaving
+  // opacity to playing over time: the two multiply, and each clears without undoing the other. Attributes, so
+  // the exported PNG shows it too. Runs once a click, never per zoom, and only touches what changes.
+  const focusedDrawnRef = useRef(null)
+  const applyFocus = () => {
+    if (!nodeElementsRef.current.size) {
+      return
+    }
+    const drawnLinks = []
+    linkElementsRef.current.forEach((element, key) => {
+      const d = element.__data__
+      drawnLinks.push({ key, source: getLinkEndId(d.source), target: getLinkEndId(d.target) })
+    })
+    const focused = getFocusedElements(focus, drawnLinks, getDrawnIds)
+    focusedDrawnRef.current = focused
+
+    const setDimmed = (element, dimmed, attributes) => {
+      if (!!element.focusDimmed === dimmed) {
+        return
+      }
+      element.focusDimmed = dimmed
+      attributes.forEach((attribute) =>
+        dimmed ? element.setAttribute(attribute, FOCUS_DIMMED_OPACITY) : element.removeAttribute(attribute),
+      )
+      if (attributes.length === 1) {
+        const markerId = dimmed ? `${arrowheadIdRef.current}-unfocused` : arrowheadIdRef.current
+        element.setAttribute('marker-end', `url(#${markerId})`)
+      }
+    }
+    nodeElementsRef.current.forEach((element, id) => {
+      const dimmed = !!focused && !focused.nodes.has(id)
+      ;[element, ...(element.groupDecorations ?? []), ...(element.label ? [element.label] : [])].forEach((part) =>
+        setDimmed(part, dimmed, ['fill-opacity', 'stroke-opacity']),
+      )
+    })
+    linkElementsRef.current.forEach((element, key) =>
+      setDimmed(element, !!focused && !focused.links.has(key), ['stroke-opacity']),
+    )
+  }
+  applyFocusRef.current = applyFocus
+
+  useEffect(() => {
+    applyFocus()
+  }, [focus, openGroups])
+
+  // Escape clears focus, as a click on the background does: only on the chart under the pointer, or the one
+  // (or its transfers panel) with keyboard focus, and not when something else already handled it
+  useEffect(() => {
+    if (!focus) {
+      return
+    }
+    const handleKeyDown = (event) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) {
+        return
+      }
+      const chart = chartRef.current
+      const panel = transfersPanelRef.current
+      const isOwnChart =
+        chart?.matches(':hover') ||
+        chart?.contains(document.activeElement) ||
+        panel?.matches(':hover') ||
+        panel?.contains(document.activeElement)
+      if (isOwnChart) {
+        setFocus(null)
+      }
+    }
+    document.addEventListener('keydown', handleKeyDown)
+    return () => document.removeEventListener('keydown', handleKeyDown)
+  }, [!!focus])
+
+  // The transfers panel's time column: the one played over, else the first date column, else none
+  const timeColumnIndex = animation.isAvailable
+    ? animation.settings.columnIndex
+    : (props.columns || []).findIndex((column) => column?.type === ColumnTypes.DATE)
+  // The focused node's (or link's) transfers: while a period is shown, only that period's. An open group's are
+  // all of its members'.
+  const focusTransfers = useMemo(() => {
+    if (!focus) {
+      return null
+    }
+    const rows = animation.currentFrame ? animation.currentFrame.rows : networkFilter.rows
+    const isOpenGroup =
+      focus.kind === 'node' ? openGroups.has(focus.id) : openGroups.has(focus.source) && openGroups.has(focus.target)
+    return getFocusTransfers(rows, focus, {
+      matchColumns: isOpenGroup ? networkColumns : drawnColumns,
+      drawnColumns,
+      timeColumnIndex,
+    })
+  }, [focus, animation.currentFrame, networkFilter.rows, openGroups, networkColumns, drawnColumns, timeColumnIndex])
+  const nodesById = useMemo(() => new Map(nodes.map((d) => [d.id, d])), [nodes])
+
+  // Hovering a transfer lights up its link
+  const litLinkRef = useRef(null)
+  const lightLink = (key) => {
+    litLinkRef.current?.classList.remove('network-link-lit')
+    const element = key ? linkElementsRef.current.get(key) : null
+    element?.classList.add('network-link-lit')
+    litLinkRef.current = element
+  }
+  useEffect(() => {
+    if (!focus) {
+      lightLink(null)
+    }
+  }, [focus])
+
+  // Draws each beam part way along its link, the same size on screen at any zoom. Its head comes out of the
+  // source node and runs to the target, its tail following, then the tail drains into the target. Runs every
+  // animation frame, so it writes straight to each beam's elements, kept when the beams were made.
+  const drawBeams = (beams, progress) => {
+    const zoomScale = (chartRef.current && zoomTransform(chartRef.current).k) || 1
+    const fade = Math.max(0, Math.min(1, progress * BEAM_FADE, (1 - progress) * BEAM_FADE))
+    beams.forEach((beam) => {
+      const start = getPointAlongLink(beam.link, 0)
+      const end = getPointAlongLink(beam.link, 1)
+      const length = Math.hypot(end.x - start.x, end.y - start.y)
+      const tailRatio = length ? Math.min(BEAM_TAIL_RATIO, BEAM_MAX_TAIL / zoomScale / length) : 0
+      const travelled = progress * (1 + tailRatio)
+      const head = getPointAlongLink(beam.link, Math.min(1, travelled))
+      const tail = getPointAlongLink(beam.link, Math.min(1, Math.max(0, travelled - tailRatio)))
+      const width = beam.width / zoomScale
+
+      // The gradient runs from the tail (clear) to the head (white), wherever they are now
+      ;[beam.gradient, beam.halo, beam.core].forEach((element) => {
+        element.setAttribute('x1', tail.x)
+        element.setAttribute('y1', tail.y)
+        element.setAttribute('x2', head.x)
+        element.setAttribute('y2', head.y)
+      })
+      beam.halo.setAttribute('stroke-width', width * BEAM_HALO_SCALE)
+      beam.halo.setAttribute('stroke-opacity', fade)
+      beam.core.setAttribute('stroke-width', width)
+      beam.core.setAttribute('stroke-opacity', fade)
+      beam.head.setAttribute('cx', head.x)
+      beam.head.setAttribute('cy', head.y)
+      beam.head.setAttribute('r', width * BEAM_HEAD_SCALE)
+      beam.head.setAttribute('fill-opacity', fade)
+    })
+  }
+
+  // Gradient ids are unique to this chart, since a dashboard can show several
+  const beamIdRef = useRef(`network-replay-beam-${uuid()}`)
+
+  // While playing, a beam of light runs along each of the period's rarest links over the period's time,
+  // following the nodes if they're still settling or being dragged. A pause holds the beams where they are;
+  // another period, closing the timeline, or reduced motion takes them off. While something is focused, they run
+  // only on its bright links: a change of focus makes them again for those, where the period has got to.
+  useEffect(() => {
+    cancelAnimationFrame(dotsAnimationRef.current)
+    // A layer from a graph that's since been rebuilt has been removed from the chart
+    const layer = dotsLayerRef.current
+    if (!layer || !chartRef.current?.contains(layer.node())) {
+      return
+    }
+
+    const isNewPeriod = dotsRef.current.key !== replay?.key
+    if (!replay || animation.reducedMotion || isNewPeriod || dotsRef.current.focus !== focus) {
+      const progress = isNewPeriod ? 0 : dotsRef.current.progress
+      layer.selectAll('*').remove()
+      dotsRef.current = { key: null, progress: 0, beams: [] }
+      if (!replay || animation.reducedMotion || (isNewPeriod && !animation.isPlaying)) {
+        return
+      }
+
+      // The rarest of the period's drawn links (only the focused ones' while something is focused, see
+      // applyFocus)
+      const linksByKey = new Map(links.map((link) => [getLinkDatumKey(link), link]))
+      const focused = focus ? focusedDrawnRef.current : null
+      const isBright = (key) => !focused || focused.links.has(key)
+      const dots = getReplayDots(replay.period, MAX_REPLAY_DOTS, {
+        getCount: getLinkCount,
+        include: (key) => linksByKey.has(key) && isBright(key),
+      })
+      // Widths still go by weight: the largest is the widest
+      let largestWeight = 0
+      dots.forEach((dot) => {
+        largestWeight = Math.max(largestWeight, Math.abs(dot.weight))
+      })
+      largestWeight = largestWeight || 1
+      const beams = dots.map((dot, i) => ({
+        ...dot,
+        link: linksByKey.get(dot.key),
+        width: BEAM_MIN_WIDTH + (BEAM_MAX_WIDTH - BEAM_MIN_WIDTH) * Math.sqrt(Math.abs(dot.weight) / largestWeight),
+        gradientId: `${beamIdRef.current}-${i}`,
+      }))
+
+      // Colors come from the stylesheet, so they follow the theme
+      const defs = layer.append('defs')
+      const headGlow = defs.append('radialGradient').attr('id', `${beamIdRef.current}-head`)
+      headGlow.append('stop').attr('offset', '0%').attr('class', 'network-replay-beam-stop-light')
+      headGlow.append('stop').attr('offset', '35%').attr('class', 'network-replay-beam-stop-color')
+      headGlow.append('stop').attr('offset', '100%').attr('class', 'network-replay-beam-stop-clear')
+      beams.forEach((beam) => {
+        const gradient = defs
+          .append('linearGradient')
+          .attr('id', beam.gradientId)
+          .attr('gradientUnits', 'userSpaceOnUse')
+        gradient.append('stop').attr('offset', '0%').attr('class', 'network-replay-beam-stop-clear')
+        gradient.append('stop').attr('offset', '75%').attr('class', 'network-replay-beam-stop-color')
+        gradient.append('stop').attr('offset', '100%').attr('class', 'network-replay-beam-stop-light')
+        beam.gradient = gradient.node()
+      })
+
+      const groups = layer
+        .selectAll('g.network-replay-beam')
+        .data(beams)
+        .enter()
+        .append('g')
+        .attr('class', 'network-replay-beam')
+        .attr('opacity', 0) // CSS opacity: 1 !important keeps it visible in browser; opacity=0 hides it in PNG export
+      groups.each(function (beam) {
+        const group = select(this)
+        beam.halo = group
+          .append('line')
+          .attr('class', 'network-replay-beam-halo')
+          .attr('stroke', `url(#${beam.gradientId})`)
+          .node()
+        beam.core = group
+          .append('line')
+          .attr('class', 'network-replay-beam-core')
+          .attr('stroke', `url(#${beam.gradientId})`)
+          .node()
+        beam.head = group
+          .append('circle')
+          .attr('class', 'network-replay-beam-head')
+          .attr('fill', `url(#${beamIdRef.current}-head)`)
+          .node()
+      })
+      dotsRef.current = { key: replay.key, progress, beams, focus }
+      drawBeams(beams, progress)
+    }
+
+    if (!animation.isPlaying) {
+      return
+    }
+    const { beams, progress: startProgress } = dotsRef.current
+    const startTime = performance.now()
+    const step = (now) => {
+      const progress = Math.min(1, startProgress + (now - startTime) / animation.frameInterval)
+      dotsRef.current.progress = progress
+      drawBeams(beams, progress)
+      if (progress < 1) {
+        dotsAnimationRef.current = requestAnimationFrame(step)
+      }
+    }
+    dotsAnimationRef.current = requestAnimationFrame(step)
+    return () => cancelAnimationFrame(dotsAnimationRef.current)
+  }, [replay, links, animation.isPlaying, animation.reducedMotion, animation.frameInterval, focus])
+
+  // The timeline runs along the bottom of the graph, clear of the buttons: the graph spreads out in every
+  // direction, so it keeps the full width
+  const chartWidth = props.width || 600
+  const chartHeight = props.height || 400
+  const buttonX = chartWidth - BUTTON_RIGHT_OFFSET
+
+  // The transfers panel opens inside the plot area, and goes where its header is dragged, always within the
+  // window. The library popover puts it where this says, relative to its parent element.
+  const transfersAnchorRef = useRef(null)
+  const transfersPanelRef = useRef(null)
+  // Ends a panel drag in progress, so its window listeners don't outlive the chart
+  const endPanelDragRef = useRef(null)
+  useEffect(() => () => endPanelDragRef.current?.(), [])
+  const getPanelOffset = () => panelOffset ?? getDefaultPanelOffset(chartWidth, TRANSFERS_PANEL_WIDTH)
+  // A dragged panel keeps the chart's size it was dragged at: once the chart is resized, it's kept within it
+  const isPanelResized =
+    !!panelOffset && (panelOffset.chartWidth !== chartWidth || panelOffset.chartHeight !== chartHeight)
+  const panelLocation = useCallback(
+    ({ childRect, popoverRect, parentRect }) => {
+      const offset = panelOffset ?? getDefaultPanelOffset(chartWidth, TRANSFERS_PANEL_WIDTH)
+      const position = getPanelPosition({
+        anchorRect: childRect,
+        panelSize: popoverRect,
+        offset,
+        windowSize: getWindowSize(),
+        withinAnchor: isPanelResized,
+      })
+      return { left: position.left - parentRect.left, top: position.top - parentRect.top }
+    },
+    [panelOffset, chartWidth, isPanelResized],
+  )
+  const startPanelDrag = (event) => {
+    // Its buttons are buttons, not handles
+    if (event.button > 0 || event.target.closest?.('button, .react-autoql-btn')) {
+      return
+    }
+    const panel = transfersPanelRef.current
+    const anchorRect = transfersAnchorRef.current?.getBoundingClientRect()
+    const panelRect = (panel?.closest('.react-tiny-popover-container') ?? panel)?.getBoundingClientRect()
+    if (!anchorRect || !panelRect) {
+      return
+    }
+    event.preventDefault()
+    const windowSize = getWindowSize()
+    const start = getPanelPosition({
+      anchorRect,
+      panelSize: panelRect,
+      offset: getPanelOffset(),
+      windowSize,
+      withinAnchor: isPanelResized,
+    })
+    const startX = event.clientX
+    const startY = event.clientY
+    const move = (moveEvent) => {
+      const position = clampToWindow(
+        { left: start.left + moveEvent.clientX - startX, top: start.top + moveEvent.clientY - startY },
+        panelRect,
+        getWindowSize(),
+      )
+      setPanelOffset({ x: position.left - anchorRect.left, y: position.top - anchorRect.top, chartWidth, chartHeight })
+    }
+    const end = () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', end)
+      window.removeEventListener('pointercancel', end)
+      endPanelDragRef.current = null
+    }
+    endPanelDragRef.current?.()
+    endPanelDragRef.current = end
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', end)
+    window.addEventListener('pointercancel', end)
+  }
+
+  const timelineLayout = getTimelineLayout({
+    isActive: animation.isActive,
+    areaWidth: Math.max(0, buttonX - 10),
+    areaHeight: chartHeight,
+    seriesCount: 1,
+    alwaysBelow: true,
+  })
+  timelineLayoutRef.current = timelineLayout
+
+  // The timeline's line: the weight in each period (or up to it), or the rows with Count
+  const timelineSeries = useMemo(() => {
+    if (!animation.isActive) {
+      return []
+    }
+    const weightColumn =
+      networkColumns.weightColumnIndex === null ? null : props.columns?.[networkColumns.weightColumnIndex]
+    const countFormat = new Intl.NumberFormat(formattingConfig?.languageCode || 'en-US', { maximumFractionDigits: 0 })
+    return [
+      {
+        key: 'network',
+        label: weightColumn ? weightColumn.display_name || weightColumn.name : 'Count',
+        values: getFrameTotals(animation.frames, cumulative, networkColumns),
+        color: getChartColorVars()?.chartColors?.[0] || getThemeValue('accent-color'),
+        formatValue: (value) =>
+          weightColumn
+            ? `${formatElement({ element: value, column: weightColumn, config: formattingConfig })}`
+            : countFormat.format(value),
+      },
+    ]
+  }, [animation.isActive, animation.frames, cumulative, networkColumns, props.columns, formattingConfig])
+
+  const scrimIdRef = useRef(`network-replay-timeline-scrim-${uuid()}`)
+  // How much of a large network is shown, and where to change it
+  const { nodeCount, totalNodeCount, linkCount, totalLinkCount } = networkFilter
+  const formatCount = (count) => count.toLocaleString(formattingConfig?.languageCode)
+  const shownText =
+    nodeCount === totalNodeCount && linkCount === totalLinkCount
+      ? null
+      : !nodeCount
+      ? 'Nothing matches the filters'
+      : nodeCount < totalNodeCount
+      ? `Showing ${formatCount(nodeCount)} of ${formatCount(totalNodeCount)} nodes`
+      : `Showing ${formatCount(linkCount)} of ${formatCount(totalLinkCount)} links`
+  const filterNoticeText = shownText
+  // Labels keep clear of the notice and the timeline (with the gap above it), placed again when either changes
+  const timelineTop = timelineLayout.placement ? chartHeight - timelineLayout.height - TIMELINE_GAP : null
+  labelReservedRef.current = [
+    ...(filterNoticeText
+      ? [
+          {
+            left: 0,
+            top: 0,
+            width: FILTER_NOTICE_X + filterNoticeText.length * FILTER_NOTICE_FONT_SIZE * 0.6 + 4,
+            height: FILTER_NOTICE_Y + 5,
+          },
+        ]
+      : []),
+    ...(timelineTop === null
+      ? []
+      : [{ left: 0, top: timelineTop, width: chartWidth, height: chartHeight - timelineTop }]),
+  ]
+  useEffect(() => {
+    nodeLabelsRef.current?.place()
+  }, [filterNoticeText, timelineTop, chartWidth])
+  const renderFilterNotice = () => {
+    if (!filterNoticeText) {
+      return null
+    }
+    const format = formatCount
+    const text = filterNoticeText
+    // Most of the nodes shown are the largest, and the rest are kept for the rarest transfers (see
+    // networkFilters.js)
+    const largest =
+      maxNodes && totalNodeCount > maxNodes
+        ? `Up to ${format(maxNodes)} nodes are shown: the largest by total ${amountLabel}, and some in the rarest ` +
+          'transfers, so one-off activity is drawn too. The links between them are shown. '
+        : ''
+    return (
+      <text
+        className='network-filter-notice'
+        x={FILTER_NOTICE_X}
+        y={FILTER_NOTICE_Y}
+        fontSize={FILTER_NOTICE_FONT_SIZE}
+        fill={getThemeValue('text-color-secondary')}
+        data-tooltip-id={props.chartTooltipID}
+        data-tooltip-content={`${largest}Change what's shown with the filter button.`}
+      >
+        {text}
+      </text>
+    )
+  }
+
+  // The focused node's (or link's) transfers, newest first, in a panel beside the graph. HTML in a popover (a
+  // portal), not in a foreignObject, which Safari draws in the wrong place.
+  const renderTransfersPanel = () => {
+    if (!focus || !focusTransfers) {
+      return null
+    }
+    const { transfers, total } = focusTransfers
+    const datum = focus.datum
+    const isOpenGroup = focus.kind === 'node' && openGroups.has(focus.id)
+    const weightColumn =
+      drawnColumns.weightColumnIndex === null ? null : props.columns?.[drawnColumns.weightColumnIndex]
+    const timeColumn = timeColumnIndex >= 0 ? props.columns?.[timeColumnIndex] : null
+    const format = (element, column) => formatElement({ element, column, config: formattingConfig })
+    const countFormat = new Intl.NumberFormat(formattingConfig?.languageCode || 'en-US')
+    const getName = (id) => nodesById.get(id)?.name ?? id
+    const title = focus.kind === 'link' ? `${datum.source.name} → ${datum.target.name}` : datum.name
+    const memberCount = isOpenGroup ? groupMembership?.members.get(focus.id)?.size : undefined
+    // A group drawing only its largest members says how many of them it draws
+    const shownMemberCount = isOpenGroup ? drawnColumns.openGroups?.shownMembers?.get(focus.id)?.members.size : 0
+    const memberCountText =
+      shownMemberCount && shownMemberCount < memberCount
+        ? `${countFormat.format(shownMemberCount)} of ${countFormat.format(memberCount)}`
+        : countFormat.format(memberCount)
+    const subtitle = [
+      replay ? replay.title : null,
+      memberCount ? `${memberCountText} members` : null,
+      `${countFormat.format(total)} ${total === 1 ? 'transfer' : 'transfers'}`,
+    ]
+      .filter(Boolean)
+      .join(' · ')
+    // A node on both sides drills down on the rows already loaded, which can be limited to any period. Others go
+    // to the backend, which can't filter on every period (eg. a running total over a number column).
+    const isOrDrilldown = focus.kind !== 'link' && datum.isSender && datum.isReceiver
+    const canDrillDown = isOrDrilldown || getPeriodFilter() !== false
+    // Drilling down pauses playback, so the timeline stays on the period drilled into
+    const drillDown = () => {
+      if (animation.isPlaying) {
+        animation.pause()
+      }
+      setPanelClosed(true)
+      return focus.kind === 'link' ? drillDownLink(null, focus.datum) : drillDownNode(null, focus.datum)
+    }
+    // Closing the panel clears the focus, and collapses what it opened: its group, or a link's two groups (not
+    // one a focused member is in)
+    const closePanel = () => {
+      const opened = isOpenGroup ? [focus.id] : (focus.opened ?? []).filter((id) => openGroups.has(id))
+      if (opened.length) {
+        closeGroups(opened)
+      }
+      setFocus(null)
+    }
+
+    return (
+      <div
+        className='network-transfers-panel'
+        ref={transfersPanelRef}
+        style={{ width: TRANSFERS_PANEL_WIDTH, maxHeight: Math.max(0, chartHeight - 2 * PANEL_INSET) }}
+      >
+        {/* Dragged by its header to move the panel */}
+        <div className='network-transfers-header' onPointerDown={startPanelDrag}>
+          <div className='network-transfers-heading'>
+            <div className='network-transfers-title'>{title}</div>
+            <div className='network-transfers-subtitle'>{subtitle}</div>
+          </div>
+          {/* No Collapse button: closing the panel (×) collapses the group it's for, and so does its dotted circle */}
+          <div className='network-transfers-actions'>
+            {props.onChartClick &&
+              getAutoQLConfig(props.autoQLConfig).enableDrilldowns &&
+              (canDrillDown ? (
+                <Button size='small' type='primary' onClick={drillDown}>
+                  Drill down
+                </Button>
+              ) : (
+                // A disabled button takes no pointer events, so its tooltip is on a wrapper
+                <span
+                  className='network-transfers-drilldown-disabled'
+                  data-tooltip-id={props.chartTooltipID}
+                  data-tooltip-html={`${escapeHtml(
+                    replay?.title ?? 'This period',
+                  )} can't be drilled into. Show all data to drill down.`}
+                >
+                  <Button size='small' type='primary' disabled>
+                    Drill down
+                  </Button>
+                </span>
+              ))}
+            <Button
+              className='network-transfers-close'
+              size='small'
+              icon='close'
+              iconOnly
+              border={false}
+              ariaLabel='Close'
+              tooltip='Close'
+              tooltipID={props.chartTooltipID}
+              onClick={closePanel}
+            />
+          </div>
+        </div>
+        <div className='network-transfers-list'>
+          {transfers.length ? (
+            transfers.map((transfer, i) => (
+              <div
+                key={i}
+                className='network-transfers-row'
+                onMouseEnter={() => lightLink(transfer.key)}
+                onMouseLeave={() => lightLink(null)}
+              >
+                {timeColumn && (
+                  <span className='network-transfers-time'>{format(transfer.row[timeColumnIndex], timeColumn)}</span>
+                )}
+                <span className='network-transfers-counterparty'>
+                  {transfer.sent ? '→ ' : '← '}
+                  {getName(transfer.counterparty)}
+                </span>
+                <span className='network-transfers-amount'>
+                  {weightColumn ? format(transfer.row[drawnColumns.weightColumnIndex], weightColumn) : 1}
+                </span>
+              </div>
+            ))
+          ) : (
+            <div className='network-transfers-empty'>No transfers</div>
+          )}
+        </div>
+        {total > transfers.length && (
+          <div className='network-transfers-footer'>
+            Showing {countFormat.format(transfers.length)} of {countFormat.format(total)}
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  const renderTimeline = () => {
+    if (!timelineLayout.placement) {
+      return null
+    }
+    const x = 0
+    const y = chartHeight - timelineLayout.height
+    const textColor = getThemeValue('text-color-primary')
+    const background = getThemeValue('background-color-secondary')
+    return (
+      <>
+        {/* The graph fades out under the timeline, so the timeline reads clearly with no hard edge between
+            them. Colors are set inline for the exported PNG; the stylesheet keeps them in step with the theme. */}
+        <defs>
+          <linearGradient id={scrimIdRef.current} x1='0' y1='0' x2='0' y2='1'>
+            {TIMELINE_SCRIM_STOPS.map(({ offset, opacity }) => (
+              <stop
+                key={offset}
+                className='network-replay-timeline-scrim-stop'
+                offset={offset}
+                stopColor={background}
+                stopOpacity={opacity}
+              />
+            ))}
+          </linearGradient>
+        </defs>
+        <rect
+          className='network-replay-timeline-scrim'
+          x={0}
+          y={y - TIMELINE_SCRIM_FADE}
+          width={chartWidth}
+          height={timelineLayout.height + TIMELINE_SCRIM_FADE + TIMELINE_SCRIM_BLEED}
+          fill={`url(#${scrimIdRef.current})`}
+          style={{ pointerEvents: 'none' }}
+        />
+        <TimeAnimationTimeline
+          x={x}
+          y={y}
+          width={timelineLayout.width}
+          height={timelineLayout.height}
+          frames={animation.frames}
+          series={timelineSeries}
+          frameIndex={animation.frameIndex}
+          cumulative={cumulative}
+          textColor={textColor}
+          secondaryTextColor={getThemeValue('text-color-secondary') || textColor}
+          borderColor={getThemeValue('border-color') || '#D8D8D8'}
+          tweenDuration={animation.tweenDuration}
+          ease={animation.ease}
+          periodDuration={animation.periodDuration}
+          onSeek={animation.goToFrame}
+          onClose={animation.exit}
+          axisLabel={animation.column?.display_name || animation.column?.name}
+        />
+      </>
+    )
+  }
 
   // Close dropdown when clicking outside
   useEffect(() => {
@@ -1559,84 +3409,8 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
         return
       }
 
-      // Check if click is inside the SVG element
-      const clickTarget = event.target
-      const isInsideSVG = svgElement.contains(clickTarget) || svgElement === clickTarget
-
-      // Check if click is inside dropdown
-      const checkElement = (el) => {
-        if (!el) return false
-
-        // Check for SVG elements (filter dropdown)
-        const svgClass = el.getAttribute?.('class') || ''
-        if (svgClass) {
-          if (
-            svgClass.includes('filter-dropdown') ||
-            svgClass.includes('filter-dropdown-item-rect') ||
-            svgClass.includes('filter-dropdown-item-text') ||
-            svgClass.includes('filter-dropdown-background') ||
-            svgClass.includes('filter-button') ||
-            svgClass.includes('node-filter-button') ||
-            svgClass.includes('source-button') ||
-            svgClass.includes('source-dropdown') ||
-            svgClass.includes('target-button') ||
-            svgClass.includes('target-dropdown') ||
-            svgClass.includes('amount-button') ||
-            svgClass.includes('amount-dropdown')
-          ) {
-            return true
-          }
-        }
-
-        // Check for HTML elements (column selection dropdowns inside foreignObject)
-        // Check both className property and class attribute
-        const htmlClass = el.className || el.getAttribute?.('class') || ''
-        if (htmlClass) {
-          const classString = typeof htmlClass === 'string' ? htmlClass : htmlClass.baseVal || ''
-          if (
-            classString.includes('source-dropdown-item') ||
-            classString.includes('target-dropdown-item') ||
-            classString.includes('amount-dropdown-item') ||
-            classString.includes('source-dropdown') ||
-            classString.includes('target-dropdown') ||
-            classString.includes('amount-dropdown')
-          ) {
-            return true
-          }
-        }
-
-        // Check if element is a foreignObject (which contains the column dropdowns)
-        const tagName = el.tagName?.toLowerCase() || ''
-        if (tagName === 'foreignobject') {
-          return true
-        }
-
-        return false
-      }
-
-      let current = clickTarget
-      let isInsideDropdown = false
-      // Traverse up the DOM tree, checking both parentElement and parentNode
-      // to handle both HTML and SVG elements
-      for (let i = 0; i < 30 && current; i++) {
-        if (checkElement(current)) {
-          isInsideDropdown = true
-          break
-        }
-
-        // Move to parent - try both parentElement (HTML) and parentNode (SVG)
-        const parent = current.parentElement || current.parentNode
-
-        // Stop if we've reached the SVG element or document body
-        if (parent === svgElement || parent === document.body || !parent) {
-          break
-        }
-
-        current = parent
-      }
-
-      // Don't close if clicking inside dropdown or filter button
-      if (isInsideDropdown) {
+      // Don't close if clicking inside a menu (or a popover opened from one) or on a menu button
+      if (isInsideNetworkMenu(event.target, svgElement.parentNode)) {
         mouseDownPos = null
         mouseDownTarget = null
         return
@@ -1659,79 +3433,7 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       const clickTarget = event.target
       const isInsideSVG = svgElement.contains(clickTarget) || svgElement === clickTarget
 
-      // Check if click is inside dropdown
-      const checkElement = (el) => {
-        if (!el) return false
-
-        // Check for SVG elements (filter dropdown)
-        const svgClass = el.getAttribute?.('class') || ''
-        if (svgClass) {
-          if (
-            svgClass.includes('filter-dropdown') ||
-            svgClass.includes('filter-dropdown-item-rect') ||
-            svgClass.includes('filter-dropdown-item-text') ||
-            svgClass.includes('filter-dropdown-background') ||
-            svgClass.includes('filter-button') ||
-            svgClass.includes('node-filter-button') ||
-            svgClass.includes('source-button') ||
-            svgClass.includes('source-dropdown') ||
-            svgClass.includes('target-button') ||
-            svgClass.includes('target-dropdown') ||
-            svgClass.includes('amount-button') ||
-            svgClass.includes('amount-dropdown')
-          ) {
-            return true
-          }
-        }
-
-        // Check for HTML elements (column selection dropdowns inside foreignObject)
-        // Check both className property and class attribute
-        const htmlClass = el.className || el.getAttribute?.('class') || ''
-        if (htmlClass) {
-          const classString = typeof htmlClass === 'string' ? htmlClass : htmlClass.baseVal || ''
-          if (
-            classString.includes('source-dropdown-item') ||
-            classString.includes('target-dropdown-item') ||
-            classString.includes('amount-dropdown-item') ||
-            classString.includes('source-dropdown') ||
-            classString.includes('target-dropdown') ||
-            classString.includes('amount-dropdown')
-          ) {
-            return true
-          }
-        }
-
-        // Check if element is a foreignObject (which contains the column dropdowns)
-        const tagName = el.tagName?.toLowerCase() || ''
-        if (tagName === 'foreignobject') {
-          return true
-        }
-
-        return false
-      }
-
-      let current = clickTarget
-      let isInsideDropdown = false
-      // Traverse up the DOM tree, checking both parentElement and parentNode
-      // to handle both HTML and SVG elements
-      for (let i = 0; i < 30 && current; i++) {
-        if (checkElement(current)) {
-          isInsideDropdown = true
-          break
-        }
-
-        // Move to parent - try both parentElement (HTML) and parentNode (SVG)
-        const parent = current.parentElement || current.parentNode
-
-        // Stop if we've reached the SVG element or document body
-        if (parent === svgElement || parent === document.body || !parent) {
-          break
-        }
-
-        current = parent
-      }
-
-      if (!isInsideDropdown && isInsideSVG) {
+      if (isInsideSVG && !isInsideNetworkMenu(clickTarget, svgElement.parentNode)) {
         setShowFilterDropdown(false)
         setShowSourceDropdown(false)
       setShowTargetDropdown(false)
@@ -1776,87 +3478,7 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
         }}
         onClick={(e) => {
           // Close dropdown when clicking on the graph (but not on buttons or dropdown)
-          const target = e.target
-          const tagName = target.tagName?.toLowerCase()
-          const className = target.getAttribute?.('class') || ''
-
-          // Helper function to check if element is inside a dropdown or button
-          const checkElement = (el) => {
-            if (!el) return false
-
-            // Check tag name first
-            const elTagName = el.tagName?.toLowerCase() || ''
-            if (elTagName === 'foreignobject') {
-              return true
-            }
-
-            // Check for SVG elements - be more specific about button rects
-            const svgClass = el.getAttribute?.('class') || ''
-            if (svgClass) {
-              // Only consider it "inside" if it's actually a button rect, not just a button group
-              if (
-                svgClass.includes('filter-button-rect') ||
-                svgClass.includes('recenter-button-rect') ||
-                svgClass.includes('source-button-rect') ||
-                svgClass.includes('target-button-rect') ||
-                svgClass.includes('amount-button-rect')
-              ) {
-                return true
-              }
-            }
-
-            // Check for HTML elements (popover content)
-            const htmlClass = el.className || el.getAttribute?.('class') || ''
-            if (htmlClass) {
-              const classString = typeof htmlClass === 'string' ? htmlClass : htmlClass.baseVal || ''
-              if (
-                classString.includes('source-dropdown-item') ||
-                classString.includes('target-dropdown-item') ||
-                classString.includes('filter-dropdown-item') ||
-                classString.includes('source-dropdown-popover-content') ||
-                classString.includes('target-dropdown-popover-content') ||
-                classString.includes('filter-dropdown-popover-content') ||
-                classString.includes('source-dropdown-container') ||
-                classString.includes('target-dropdown-container') ||
-                classString.includes('filter-dropdown-container') ||
-                classString.includes('amount-dropdown-item') ||
-                classString.includes('amount-dropdown-popover-content') ||
-                classString.includes('amount-dropdown-container')
-              ) {
-                return true
-              }
-            }
-
-            return false
-          }
-
-          // Check if we're clicking on a button rect specifically - if so, don't close (let button handle it)
-          const isButtonRect =
-            tagName === 'rect' &&
-            (className.includes('source-button-rect') ||
-              className.includes('target-button-rect') ||
-              className.includes('amount-button-rect') ||
-              className.includes('filter-button-rect') ||
-              className.includes('recenter-button-rect'))
-
-          // Check if we're inside a button or popover by walking up the parent chain
-          let current = target
-          let isInsideButtonOrDropdown = false
-          for (let i = 0; i < 30 && current; i++) {
-            if (checkElement(current)) {
-              isInsideButtonOrDropdown = true
-              break
-            }
-            const parent = current.parentElement || current.parentNode
-            if (parent === chartRef.current || !parent || parent === document.body) {
-              break
-            }
-            current = parent
-          }
-
-          // Close popovers if clicking on SVG background or graph elements, but not on buttons/popovers
-          // Always close when clicking on the SVG itself (background) or graph elements
-          if (!isButtonRect && !isInsideButtonOrDropdown) {
+          if (!isInsideNetworkMenu(e.target, chartRef.current?.parentNode)) {
             setShowFilterDropdown(false)
             setShowSourceDropdown(false)
             setShowTargetDropdown(false)
@@ -1882,8 +3504,8 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
         return (
           <NodeFilterButton
             columns={props.columns}
-            selectedSourceColumnIndex={selectedSourceColumnIndex}
-            selectedTargetColumnIndex={selectedTargetColumnIndex}
+            selectedSourceColumnIndex={drawnSourceColumnIndex}
+            selectedTargetColumnIndex={drawnTargetColumnIndex}
             showSenders={showSenders}
             showReceivers={showReceivers}
             showBoth={showBoth}
@@ -1901,6 +3523,16 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
             buttonX={buttonX}
             buttonY={buttonY}
             buttonSize={buttonSize}
+            maxNodes={maxNodes}
+            totalNodeCount={networkFilter.totalNodeCount}
+            minAmount={minAmount}
+            minConnections={minConnections}
+            amountLabel={amountLabel}
+            onNetworkFiltersChange={updateNetworkFilters}
+            groupNodeColumns={nodeColumns}
+            groupByOptions={groupingOptions}
+            groupBy={groupBy}
+            onGroupByChange={updateGroupBy}
           />
         )
       })()}
@@ -1939,6 +3571,38 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
           />
         )
       })()}
+      {/* The transfers panel, in the plot area (or where it was dragged to) while a node or link is focused, until
+          it's closed by drilling down */}
+      <Popover
+        ref={transfersAnchorRef}
+        containerClassName='network-transfers-popover'
+        contentClassName='network-transfers-popover-content'
+        isOpen={!!focus && !isPanelClosed}
+        content={renderTransfersPanel}
+        parentElement={props.popoverParentElement}
+        boundaryElement={props.popoverParentElement}
+        contentLocation={panelLocation}
+      >
+        <rect
+          className='network-transfers-anchor'
+          x={0}
+          y={0}
+          width={chartWidth}
+          height={chartHeight}
+          fill='none'
+          pointerEvents='none'
+        />
+      </Popover>
+      {renderTimeline()}
+      {renderFilterNotice()}
+      <TimeAnimationControl
+        animation={animation}
+        columns={props.columns}
+        x={buttonX}
+        y={PLAY_BUTTON_Y}
+        size={BUTTON_SIZE}
+        chartTooltipID={props.chartTooltipID}
+      />
       {/* Separate tooltip IDs for nodes and links to avoid conflicts with float prop */}
       <Tooltip tooltipId={`${props.chartTooltipID}-links`} float={true} />
     </g>
@@ -1960,6 +3624,25 @@ ChataNetworkGraph.propTypes = {
     weightColumnIndex: PropTypes.number,
   }),
   onNetworkColumnChange: PropTypes.func,
+  // Playing over time saves its settings under `timeAnimation`; cutting a large network down and grouping it,
+  // under network*
+  initialChartControls: PropTypes.shape({
+    timeAnimation: PropTypes.shape({}),
+    // 0 (or null, saved before): every node
+    networkMaxNodes: PropTypes.number,
+    networkMinAmount: PropTypes.number,
+    networkMinConnections: PropTypes.number,
+    // Grouping each side's nodes by a column (a side not grouped keeps its node column); false (or null, saved
+    // before): not grouped
+    networkGroupBy: PropTypes.oneOfType([
+      PropTypes.oneOf([false]),
+      PropTypes.shape({
+        sourceColumnIndex: PropTypes.number,
+        targetColumnIndex: PropTypes.number,
+      }),
+    ]),
+  }),
+  onChartControlsChange: PropTypes.func,
 }
 
 ChataNetworkGraph.defaultProps = {

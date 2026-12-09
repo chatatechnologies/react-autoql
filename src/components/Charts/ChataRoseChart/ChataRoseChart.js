@@ -38,7 +38,9 @@ import {
   TimeAnimationControl,
   TimeAnimationTimeline,
   easeCubicInOut,
-  getTimelineMinHeight,
+  getTimelineLayout,
+  prefersReducedMotion,
+  TIMELINE_GAP,
 } from '../TimeAnimation'
 
 import '../ChataSankeyDiagram/ChataSankeyDiagram.scss'
@@ -47,7 +49,9 @@ import './ChataRoseChart.scss'
 const MAX_LAYERS = 4
 // Measures mode is the default when there's a date to step through and at least this many measures
 const MIN_DEFAULT_MEASURES = 3
-const MIN_MEASURES = 2
+// One measure is a single full-circle wedge: on its own it shows the total, and played over time it grows
+// and shrinks with each period. It's allowed so a customer who wants it can have it.
+const MIN_MEASURES = 1
 const FONT_SIZE = 11
 const TICK_FONT_SIZE = 9
 // Rough average glyph width, to avoid measuring text in the DOM
@@ -70,17 +74,6 @@ const BUTTON_TOP = 10
 const BUTTON_STEP = 35
 const MARGIN_TOP = 10
 
-// The time animation's timeline sits beside the rose when there's room, otherwise under it
-const TIMELINE_BESIDE_MIN_WIDTH = 480
-const TIMELINE_MIN_WIDTH = 150
-// Width the timeline gets beside the rose when there's no spare room to give it
-const TIMELINE_MAX_WIDTH = 300
-const TIMELINE_WIDTH_RATIO = 0.3
-const TIMELINE_BELOW_HEIGHT = 80
-// Beside the rose, the timeline is at least this tall, with this much more line chart than the least it needs
-const TIMELINE_BESIDE_MIN_HEIGHT = 100
-const TIMELINE_SPARK_ROOM = 30
-const TIMELINE_GAP = 16
 // The timeline's legend rows start this far in
 const TIMELINE_LEGEND_PADDING = 6
 
@@ -168,8 +161,6 @@ const getScaleMaxStack = (categories) => {
 // Fewer wedges on smaller charts so each stays wide enough to see, hover and label
 export const getRoseMaxCategories = (outerRadius) =>
   Math.min(MAX_ROSE_CATEGORIES, Math.max(MIN_WEDGES, Math.floor(outerRadius / RADIUS_PER_WEDGE)))
-
-const prefersReducedMotion = () => !!window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches
 
 const SEGMENT_GEOMETRY_KEYS = ['startAngle', 'endAngle', 'innerRadius', 'outerRadius']
 const lerpSegment = (from, to, t) => {
@@ -280,11 +271,9 @@ const ChataRoseChart = forwardRef((props, forwardedRef) => {
     [numberColumnIndices, props.data],
   )
   const defaultMeasureCandidates = realMeasureIndices.length >= MIN_MEASURES ? realMeasureIndices : numberColumnIndices
-  const hasDateColumn = columns.some(
-    (col) => col?.is_visible !== false && (col.type === 'DATE' || col.type === 'DATE_STRING'),
-  )
-  const measuresDisabledReason =
-    measureOptionIndices.length < MIN_MEASURES ? `Needs at least ${MIN_MEASURES} number columns` : undefined
+  // Date strings are cyclical, so they aren't stepped through
+  const hasDateColumn = columns.some((col) => col?.is_visible !== false && col.type === 'DATE')
+  const measuresDisabledReason = measureOptionIndices.length < MIN_MEASURES ? 'Needs a number column' : undefined
 
   const getDefaultMode = () => {
     const persisted = props.initialChartControls?.roseMode
@@ -433,7 +422,14 @@ const ChataRoseChart = forwardRef((props, forwardedRef) => {
   // Keep the rose clear of the right-side controls
   const areaWidth = Math.max(0, buttonX - 10)
   const areaHeight = Math.max(0, totalHeight - MARGIN_TOP)
-  const timelinePlacement = !animation.isActive ? null : areaWidth >= TIMELINE_BESIDE_MIN_WIDTH ? 'beside' : 'below'
+  // The timeline has a row per value layer (or measure)
+  const timelineLayout = getTimelineLayout({
+    isActive: animation.isActive,
+    areaWidth,
+    areaHeight,
+    seriesCount: isMeasures ? validMeasureColumnIndices.length : valueColumnIndices.length,
+  })
+  const { placement: timelinePlacement, width: timelineWidth, height: timelineHeight, plotWidth } = timelineLayout
 
   // The widest label the rose might draw (a measure name or a category value), so it doesn't reserve more
   // room for labels than it needs
@@ -447,20 +443,6 @@ const ChataRoseChart = forwardRef((props, forwardedRef) => {
     return Math.min(MAX_LABEL_WIDTH, longest * CHAR_WIDTH + LABEL_EDGE_PADDING)
   }, [isMeasures, validMeasureColumnIndices.join(','), props.data, categoryColumnIndex, props.columns])
 
-  // The rose is the focus: beside it, the timeline gets a modest share of the width, and only as much
-  // height as its lines need
-  const timelineWidth =
-    timelinePlacement === 'beside'
-      ? Math.min(TIMELINE_MAX_WIDTH, Math.max(TIMELINE_MIN_WIDTH, areaWidth * TIMELINE_WIDTH_RATIO))
-      : areaWidth
-  const plotWidth = timelinePlacement === 'beside' ? Math.max(0, areaWidth - timelineWidth - TIMELINE_GAP) : areaWidth
-  // The timeline has a row per value layer (or measure); below the rose, it's tall enough for all of them
-  const timelineSeriesCount = isMeasures ? validMeasureColumnIndices.length : valueColumnIndices.length
-  const timelineBelowHeight = Math.max(TIMELINE_BELOW_HEIGHT, getTimelineMinHeight(timelineSeriesCount))
-  const timelineBesideHeight = Math.min(
-    areaHeight,
-    Math.max(TIMELINE_BESIDE_MIN_HEIGHT, getTimelineMinHeight(timelineSeriesCount) + TIMELINE_SPARK_ROOM),
-  )
   // The hatch key goes under the timeline when that's beside the rose, otherwise under the rose, which
   // keeps room for it when a wedge might be hatched (the exact check needs the layout, so this one is rough)
   const hatchKeyUnderRose = timelinePlacement !== 'beside'
@@ -482,10 +464,7 @@ const ChataRoseChart = forwardRef((props, forwardedRef) => {
     animation.isActive,
   ])
   const hatchKeyRoom = hatchKeyUnderRose && mightHatch ? HATCH_KEY_ROOM : 0
-  const plotHeight = Math.max(
-    0,
-    (timelinePlacement === 'below' ? areaHeight - timelineBelowHeight - TIMELINE_GAP : areaHeight) - hatchKeyRoom,
-  )
+  const plotHeight = Math.max(0, timelineLayout.plotHeight - hatchKeyRoom)
   // Room kept beside the rose for labels: no more than its longest label needs
   const labelWidth = Math.min(LABEL_RESERVED_WIDTH, plotWidth * 0.2, longestLabelWidth)
   const outerRadius = Math.max(
@@ -840,7 +819,7 @@ const ChataRoseChart = forwardRef((props, forwardedRef) => {
     }
 
     // While showing one period, the drilldown is limited to that period too. Some periods (eg. a
-    // running total over date strings) can't be expressed as a filter, so those can't be drilled into.
+    // running total over a number column) can't be expressed as a filter, so those can't be drilled into.
     const frameDrilldown = animation.currentFrame ? animation.getDrilldown() : undefined
     if (animation.currentFrame && !frameDrilldown) {
       return
@@ -953,7 +932,7 @@ const ChataRoseChart = forwardRef((props, forwardedRef) => {
     const transform = underRose
       ? `translate(${-width / 2}, ${outerRadius + LABEL_OFFSET + FONT_SIZE + HATCH_KEY_GAP})`
       : `translate(${roseLayout.timelineX + TIMELINE_LEGEND_PADDING}, ${
-          getTimelineBesideY() + timelineBesideHeight + HATCH_KEY_GAP
+          getTimelineBesideY() + timelineHeight + HATCH_KEY_GAP
         })`
     return (
       <g className='rose-hatch-key' transform={transform} style={{ pointerEvents: 'none' }}>
@@ -1228,7 +1207,7 @@ const ChataRoseChart = forwardRef((props, forwardedRef) => {
 
   // Beside the rose, the timeline is centred on it vertically
   const getTimelineBesideY = () =>
-    Math.min(Math.max(MARGIN_TOP, centerY - timelineBesideHeight / 2), MARGIN_TOP + areaHeight - timelineBesideHeight)
+    Math.min(Math.max(MARGIN_TOP, centerY - timelineHeight / 2), MARGIN_TOP + areaHeight - timelineHeight)
 
   const renderTimeline = () => {
     if (!timelinePlacement) {
@@ -1239,9 +1218,9 @@ const ChataRoseChart = forwardRef((props, forwardedRef) => {
     return (
       <TimeAnimationTimeline
         x={isBeside ? roseLayout.timelineX : 0}
-        y={isBeside ? besideY : totalHeight - timelineBelowHeight}
+        y={isBeside ? besideY : totalHeight - timelineHeight}
         width={timelineWidth}
-        height={isBeside ? timelineBesideHeight : timelineBelowHeight}
+        height={timelineHeight}
         frames={animation.frames}
         series={timelineSeries}
         frameIndex={animation.frameIndex}
@@ -1249,10 +1228,12 @@ const ChataRoseChart = forwardRef((props, forwardedRef) => {
         textColor={themeTextColor}
         secondaryTextColor={themeSecondaryTextColor}
         borderColor={themeBorderColor}
-        tweenDuration={prefersReducedMotion() ? 0 : animation.tweenDuration}
+        tweenDuration={animation.tweenDuration}
         ease={animation.ease}
+        periodDuration={animation.periodDuration}
         onSeek={animation.goToFrame}
         onClose={animation.exit}
+        axisLabel={animation.column?.display_name || animation.column?.name}
       />
     )
   }
@@ -1260,7 +1241,7 @@ const ChataRoseChart = forwardRef((props, forwardedRef) => {
   const getEmptyMessage = () => {
     if (isMeasures) {
       if (validMeasureColumnIndices.length < MIN_MEASURES) {
-        return `Pick at least ${MIN_MEASURES} measures`
+        return 'Pick a measure'
       }
       if (animation.isActive && !animation.frames.length) {
         return `No ${getColumnLabel(animation.column)} values to step through`
@@ -1301,7 +1282,9 @@ const ChataRoseChart = forwardRef((props, forwardedRef) => {
     >
       {renderWarning()}
 
-      {outerRadius <= 0 ? null : categories.length > 1 && (segments.length || animation.isActive) ? (
+      {/* A single measure is a full circle; a single category value would be too, which says nothing */}
+      {outerRadius <= 0 ? null : (isMeasures ? categories.length >= 1 : categories.length > 1) &&
+        (segments.length || animation.isActive) ? (
         <g className='rose-plot' transform={`translate(${roseLayout.centerX}, ${centerY})`}>
           {renderGradients()}
           {renderGrid()}

@@ -1,6 +1,7 @@
 import React from 'react'
 import { mount } from 'enzyme'
-import TimeAnimationTimeline, { getTimelineMinHeight } from './TimeAnimationTimeline'
+import { act } from 'react-dom/test-utils'
+import TimeAnimationTimeline, { getTimelineLayout, getTimelineMinHeight } from './TimeAnimationTimeline'
 
 const frames = [{ label: 'Jan' }, { label: 'Feb' }, { label: 'Mar' }]
 const series = [
@@ -74,5 +75,120 @@ describe('TimeAnimationTimeline', () => {
 
   test('the minimum height fits the legend and a readable chart', () => {
     expect(getTimelineMinHeight(1)).toBeLessThan(getTimelineMinHeight(4))
+  })
+})
+
+describe('the marker', () => {
+  // 400 wide less 6 padding each side: each of the three periods has a 388 / 3 slice, its point in the middle
+  const SLICE = 388 / 3
+  const Timeline = (props) => (
+    <svg>
+      <TimeAnimationTimeline
+        x={0}
+        y={0}
+        width={400}
+        height={200}
+        frames={frames}
+        series={series}
+        onSeek={() => {}}
+        {...props}
+      />
+    </svg>
+  )
+  const mountTimeline = (props) => mount(<Timeline frameIndex={0} {...props} />)
+  const getMarkerX = (wrapper) =>
+    Number(
+      wrapper
+        .getDOMNode()
+        .querySelector('g.time-animation-timeline-marker')
+        .getAttribute('transform')
+        .match(/translate\(([\d.-]+)/)[1],
+    )
+  const wait = (ms) => act(() => new Promise((resolve) => setTimeout(resolve, ms)))
+
+  test("rests on the current period's point", () => {
+    expect(getMarkerX(mountTimeline({ frameIndex: 1 }))).toBeCloseTo(6 + 1.5 * SLICE)
+  })
+
+  test("while playing, runs across the period's whole slice in the period's time", async () => {
+    const wrapper = mountTimeline({ frameIndex: 1, periodDuration: 60 })
+    expect(getMarkerX(wrapper)).toBeCloseTo(6 + SLICE)
+    await wait(150)
+    expect(getMarkerX(wrapper)).toBeCloseTo(6 + 2 * SLICE)
+  })
+
+  test('at the end of the last period, goes straight back to the start for the first', async () => {
+    const wrapper = mountTimeline({ frameIndex: 2, periodDuration: 60 })
+    await wait(150)
+    expect(getMarkerX(wrapper)).toBeCloseTo(394)
+    wrapper.setProps({ frameIndex: 0 })
+    expect(getMarkerX(wrapper)).toBeCloseTo(6)
+  })
+
+  test('a pause holds it where it is', async () => {
+    const wrapper = mountTimeline({ frameIndex: 1, periodDuration: 60 })
+    await wait(150)
+    wrapper.setProps({ periodDuration: 0, tweenDuration: 300 })
+    await wait(50)
+    expect(getMarkerX(wrapper)).toBeCloseTo(6 + 2 * SLICE)
+  })
+
+  test("clicking a point in a period's slice picks that period", () => {
+    const onSeek = jest.fn()
+    const wrapper = mountTimeline({ onSeek })
+    const hit = wrapper.find('rect.time-animation-timeline-hit')
+    hit.getDOMNode().getBoundingClientRect = () => ({ left: 6, width: 388 })
+    // Just inside the last slice
+    hit.simulate('pointerdown', { clientX: 6 + 2 * SLICE + 1, pointerId: 1 })
+    expect(onSeek).toHaveBeenLastCalledWith(2)
+    hit.simulate('pointerdown', { clientX: 6 + SLICE - 1, pointerId: 1 })
+    expect(onSeek).toHaveBeenLastCalledWith(0)
+  })
+})
+
+describe('the axis title', () => {
+  const getAxisTitle = (wrapper) => wrapper.find('text.time-animation-timeline-axis-title')
+
+  test("names what's being stepped through, between the first and last periods", () => {
+    const title = getAxisTitle(setup({ axisLabel: 'Round' }))
+    expect(title.text()).toBe('Round')
+    expect(title.prop('textAnchor')).toBe('middle')
+    expect(title.prop('x')).toBe(200)
+  })
+
+  test("isn't shown without a name, or when there's no room for it beside the period labels", () => {
+    expect(getAxisTitle(setup()).exists()).toBe(false)
+    expect(getAxisTitle(setup({ axisLabel: 'Round', width: 100 })).exists()).toBe(false)
+  })
+})
+
+describe('getTimelineLayout', () => {
+  test('goes beside a wide chart and under a narrow one', () => {
+    expect(getTimelineLayout({ isActive: true, areaWidth: 800, areaHeight: 400, seriesCount: 1 }).placement).toBe(
+      'beside',
+    )
+    expect(getTimelineLayout({ isActive: true, areaWidth: 400, areaHeight: 400, seriesCount: 1 }).placement).toBe(
+      'below',
+    )
+  })
+
+  test('can be kept under the chart however wide it is, leaving the chart the rest of the height', () => {
+    const layout = getTimelineLayout({
+      isActive: true,
+      areaWidth: 800,
+      areaHeight: 400,
+      seriesCount: 1,
+      alwaysBelow: true,
+    })
+    expect(layout.placement).toBe('below')
+    expect(layout.width).toBe(800)
+    expect(layout.plotWidth).toBe(800)
+    expect(layout.plotHeight).toBe(400 - layout.height - 16)
+  })
+
+  test('takes no room when not playing', () => {
+    expect(getTimelineLayout({ isActive: false, areaWidth: 800, areaHeight: 400, seriesCount: 1 })).toEqual(
+      expect.objectContaining({ placement: null, plotWidth: 800, plotHeight: 400 }),
+    )
   })
 })

@@ -1,3 +1,5 @@
+@import '../../../styles/chartPopover';
+
 .recenter-button-rect {
   box-shadow: 0px 2px 3px -2px var(--react-autoql-box-shadow-color);
   stroke-width: 1px;
@@ -182,16 +184,18 @@
   }
 }
 
+@include chart-popover;
+
 .source-dropdown-popover-content,
 .target-dropdown-popover-content,
 .amount-dropdown-popover-content,
 .filter-dropdown-popover-content {
-  background-color: var(--react-autoql-background-color-secondary);
-  border: 1px solid var(--react-autoql-border-color);
-  border-radius: 4px;
-  box-shadow: 0px 2px 8px rgba(0, 0, 0, 0.15);
-  min-width: 180px;
-  max-width: 180px;
+  // The chart popovers' outline (the library popover around it draws none)
+  @include chart-popover-outline;
+  overflow: hidden;
+  // Wide enough for the Group by Selects to show typical column names (eg. "Sender Organization")
+  min-width: 260px;
+  max-width: 260px;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -213,8 +217,6 @@
     max-width: 100%;
     width: 100%;
     height: 100%;
-    border-radius: 0;
-    border: none;
     display: flex;
     flex-direction: column;
     flex: 1;
@@ -329,5 +331,300 @@
     max-height: 100% !important;
     min-width: 0 !important;
     min-height: 0 !important;
+  }
+}
+
+// Playing over time. Beams carry opacity=0 as an attribute so they're left out of exported PNGs;
+// `opacity: 1 !important` shows them in the browser. Colors come from the theme as it is now.
+.network-replay-beam {
+  opacity: 1 !important;
+  pointer-events: none;
+
+  line {
+    fill: none;
+    stroke-linecap: round;
+  }
+}
+
+// A wide, faint halo around a thin, bright core makes the glow
+.network-replay-beam-halo {
+  opacity: 0.25;
+}
+
+// Each beam fades from clear at its tail, through the theme's accent, to white light at its head
+.network-replay-beam-stop-clear {
+  stop-color: var(--react-autoql-accent-color);
+  stop-opacity: 0;
+}
+
+.network-replay-beam-stop-color {
+  stop-color: var(--react-autoql-accent-color);
+  stop-opacity: 0.85;
+}
+
+.network-replay-beam-stop-light {
+  stop-color: #fff;
+  stop-opacity: 1;
+}
+
+// The stop color attribute is read once, for the exported PNG; this keeps it in step with the theme
+.network-replay-timeline-scrim-stop {
+  stop-color: var(--react-autoql-background-color-secondary);
+}
+
+// Cutting a large network down: under the sender and receiver filters
+.network-filter-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--react-autoql-border-color);
+}
+
+.network-filter-setting {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+// The Minimum amount Input takes the menu's width and no more: no side padding of its own, and nothing in it
+// kept wider than the menu by its content
+.network-filter-setting {
+  .react-autoql-input-and-label-container {
+    padding-left: 0;
+    padding-right: 0;
+    min-width: 0;
+  }
+
+  .react-autoql-input-container {
+    min-width: 0;
+  }
+
+  .react-autoql-input-and-icon {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .react-autoql-input {
+    box-sizing: border-box;
+    min-width: 0;
+  }
+}
+
+.network-filter-setting-label {
+  font-size: 0.75rem;
+  color: var(--react-autoql-text-color-secondary);
+}
+
+// Under a Group by Select whose column puts some nodes in more than one group
+.network-filter-setting-note {
+  font-size: 0.7rem;
+  color: var(--react-autoql-text-color-secondary);
+}
+
+// Says how much of a large network is shown. The fill attribute is for the exported PNG; this follows the theme.
+.network-filter-notice {
+  fill: var(--react-autoql-text-color-secondary, var(--react-autoql-text-color-primary));
+}
+
+// Investigating the network: group nodes' counts and open groups' dashed rings. Their colors are also set as
+// attributes, for the exported PNG; these keep them in step with the theme in the browser.
+.react-autoql-network-viz {
+  .network-group-count {
+    fill: var(--react-autoql-text-color-secondary, var(--react-autoql-text-color-primary));
+    user-select: none;
+  }
+
+  .network-open-group-ring {
+    stroke: var(--react-autoql-text-color-secondary, var(--react-autoql-text-color-primary));
+  }
+
+  // Node names: the fill attribute is for the exported PNG, this keeps them in step with the theme
+  .network-node-label {
+    fill: var(--react-autoql-text-color-primary);
+    user-select: none;
+  }
+
+  // A transfer hovered in the panel lights up its link, even out of focus
+  .network-link.network-link-lit {
+    stroke: var(--react-autoql-accent-color) !important;
+    stroke-opacity: 1;
+    stroke-width: 3px !important;
+  }
+}
+
+// The library popover the panel is in draws nothing of its own, so the panel's is the only outline (both drew one,
+// which looked thick, with corners of two radii). Not clipped either, so the panel's shadow shows.
+.react-tiny-popover-container.network-transfers-popover:not(.popover-with-arrow-container) {
+  @include chart-popover-container;
+}
+
+// The focused node's (or link's) transfers, beside the graph
+.network-transfers-panel {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  font-size: 0.75rem;
+  color: var(--react-autoql-text-color-primary);
+  // The outline every chart popover has
+  @include chart-popover-outline;
+}
+
+.network-transfers-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--react-autoql-border-color);
+  // Dragged to move the panel (its buttons keep their own cursor)
+  cursor: move;
+  user-select: none;
+  touch-action: none;
+}
+
+.network-transfers-heading {
+  min-width: 0;
+}
+
+.network-transfers-title {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.network-transfers-subtitle {
+  margin-top: 2px;
+  color: var(--react-autoql-text-color-secondary);
+}
+
+.network-transfers-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+
+  // Compact and flat, to sit in the header
+  .react-autoql-btn.react-autoql-btn-small {
+    margin: 0;
+    font-size: 0.75rem;
+    font-weight: 500;
+    box-shadow: none;
+  }
+
+  // A plain ×, quiet until hovered
+  .react-autoql-btn.network-transfers-close {
+    width: 1.5rem;
+    height: 1.5rem;
+    margin: 0 -4px 0 0 !important;
+    padding: 0 !important;
+    font-size: 1rem;
+    border-radius: 4px;
+    color: var(--react-autoql-text-color-secondary);
+
+    &:hover {
+      opacity: 1;
+      color: var(--react-autoql-text-color-primary);
+      background: var(--react-autoql-hover-color);
+    }
+  }
+}
+
+.network-transfers-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  // The theme's scrollbar, as the table has, not the browser's light one in a dark theme
+  scrollbar-color: var(--react-autoql-scrollbar-thumb-color) transparent;
+
+  &::-webkit-scrollbar {
+    width: 8px;
+  }
+
+  &::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  &::-webkit-scrollbar-thumb {
+    background-color: var(--react-autoql-scrollbar-thumb-color);
+    border-radius: 4px;
+  }
+}
+
+.network-transfers-row {
+  display: flex;
+  gap: 8px;
+  padding: 4px 12px;
+
+  &:hover {
+    background-color: var(--react-autoql-hover-color);
+  }
+}
+
+.network-transfers-time {
+  white-space: nowrap;
+  color: var(--react-autoql-text-color-secondary);
+}
+
+.network-transfers-counterparty {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.network-transfers-amount {
+  white-space: nowrap;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.network-transfers-empty,
+.network-transfers-footer {
+  padding: 8px 12px;
+  color: var(--react-autoql-text-color-secondary);
+}
+
+.network-transfers-footer {
+  border-top: 1px solid var(--react-autoql-border-color);
+}
+
+// An open group's "+N more" node, standing for the members it leaves out: hollow. The fill attribute is for the
+// exported PNG; this keeps it in step with the theme.
+.network-more-node {
+  fill: var(--react-autoql-background-color-secondary);
+}
+
+// An open group's dotted circle goes solid in the accent color while the pointer is on it (or on its collapse
+// button), so it reads as something to click
+.network-open-group-ring.is-hovered {
+  stroke: var(--react-autoql-accent-color);
+  stroke-dasharray: none;
+  stroke-width: 2.5px;
+}
+
+// An open group's collapse button. Shown in the browser only (opacity 0 as an attribute keeps it out of the
+// exported PNG), like the chart's control buttons.
+.network-open-group-collapse {
+  opacity: 1 !important;
+
+  circle {
+    fill: var(--react-autoql-background-color-secondary);
+    stroke: var(--react-autoql-border-color);
+    stroke-width: 1px;
+    transition: stroke 0.2s ease;
+  }
+
+  line {
+    stroke: var(--react-autoql-text-color-primary);
+    stroke-width: 1.5px;
+    stroke-linecap: round;
+  }
+
+  &:hover circle {
+    stroke: var(--react-autoql-accent-color);
   }
 }

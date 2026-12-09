@@ -1,0 +1,9 @@
+@import '../../../styles/chartPopover';
+
+@include chart-popover;
+
+// The chart popovers' outline (the library popover around it draws none)
+.split-series-popover-content {
+  @include chart-popover-outline;
+  overflow: hidden;
+}
