@@ -2,6 +2,8 @@ import { DEFAULT_DATA_PAGE_SIZE } from 'autoql-fe-utils'
 import { CHART_HEIGHT_PX } from '../constants'
 import { getTileInitialTableConfigs, getTileLabel } from '../../Dashboard/tileQueryConfig'
 import { getTileSupport, resolveTile } from './tiles'
+import { filterLocksKey } from './filterLocks'
+import { isObject } from './reportSchema'
 import {
   computeTotalRow,
   getDisplayOptions,
@@ -130,6 +132,59 @@ const readyView = ({ block, tile, result, base }) => {
 export const isCapture = (capture) =>
   !!capture && typeof capture === 'object' && Array.isArray(capture.data?.rows) && Array.isArray(capture.data?.columns)
 
+// A Data block that asks a question: its source is a question that isn't blank. A dashboard tile's block keeps what
+// its dashboard showed.
+export const asksQuestion = (block) =>
+  block?.type === 'data' &&
+  block.source?.type === 'query' &&
+  typeof block.source.query === 'string' &&
+  !!block.source.query.trim()
+
+// How an answer added with "Add to Report…" from the Query view was asked, kept with it (`capture.askedWith`, which
+// captureReportBlock makes): the filter lock it was asked with, and whether the Query view showed more than its
+// question's answer, its rows filtered (by the table's filters or a drilldown) or its columns changed (added or
+// renamed). Null for an answer added before that was kept (RW-409).
+export const askedWithOf = (block) => {
+  const asked = block?.capture?.askedWith
+  return isObject(asked) && Array.isArray(asked.sessionFilterLocks) ? asked : null
+}
+
+// Whether Rerun can ask a block's question again: Rerun asks only the question, with the report's filter lock. It can
+// for a question asked in the builder or by a report made from a template (askedHere), and for one with no answer
+// yet. An answer added from the Query view can be rerun only when the report knows how it was asked there, and the
+// question alone gives that answer: a drilldown, the table's filters, or columns added there would be lost (RW-409).
+export const canRerun = (block) => {
+  if (!asksQuestion(block)) {
+    return false
+  }
+  if (block.askedHere || !isCapture(block.capture)) {
+    return true
+  }
+  const asked = askedWithOf(block)
+  return !!asked && !asked.filtered && !asked.columnsChanged
+}
+
+// Why an answer added from the Query view can't be rerun: 'shaped' when it was filtered, drilled into or given other
+// columns there, 'unknown' when it was added before how it was asked was kept. Null for any block that can be rerun,
+// or that doesn't ask a question.
+export const whyNoRerun = (block) => {
+  if (!asksQuestion(block) || canRerun(block)) {
+    return null
+  }
+  return askedWithOf(block) ? 'shaped' : 'unknown'
+}
+
+// The filter lock an answer added from the Query view was asked with ([] for none), when it isn't the report's
+// (`reportLocks`): Rerun would ask it with the report's. Null when they're the same, when that isn't known, and for a
+// question asked in the builder, which is asked with the report's lock (RW-409).
+export const otherLockOf = (block, reportLocks) => {
+  const asked = !block?.askedHere && isCapture(block?.capture) ? askedWithOf(block) : null
+  if (!asked || filterLocksKey(asked.sessionFilterLocks) === filterLocksKey(reportLocks)) {
+    return null
+  }
+  return asked.sessionFilterLocks
+}
+
 // A capture's settings as a tile: the view config QueryOutput had, plus the table's captured column order,
 // visibility and sort, which already put frozen columns first.
 const captureTile = (capture) => {
@@ -199,8 +254,8 @@ export const getDataBlockView = ({ block, tileIndex, result, requestKey, running
   const base = {
     ...describeSource(block, found),
     sourceType: source?.type,
-    // A question asked in the report, which can be asked again (Rerun) — with an answer yet or not.
-    askedHere: !!block.askedHere && source?.type === 'query',
+    // A question Rerun can ask (again), with an answer yet or not (canRerun).
+    rerunnable: canRerun(block),
     tile,
     dashboard: found?.dashboard,
   }

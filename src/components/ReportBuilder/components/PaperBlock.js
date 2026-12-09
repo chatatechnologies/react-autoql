@@ -7,6 +7,7 @@ import { ReportTable } from './ReportTable'
 import { ReportChart } from './ReportChart'
 import { AutoGrowTextarea } from './AutoGrowTextarea'
 import { RichTextEditor, RichTextView } from './RichText'
+import { ImageDropZone, ImageStatus, useImageDrop } from './ImageControls'
 import { formatPrintedDate } from '../run/reportRun'
 import { toAnalysisMarkdown } from '../model/analysis'
 import { isMacKeyboard } from '../keyboard'
@@ -241,7 +242,7 @@ const statusText = (view, canRun, canCapture) => {
       if (canRun) {
         return STRINGS.data.notRun
       }
-      if (view.askedHere) {
+      if (view.rerunnable) {
         return canCapture ? STRINGS.data.notAsked : STRINGS.data.noAnswer
       }
       return STRINGS.data.noCapture
@@ -452,6 +453,78 @@ const PageBreakContent = ({ mode }) =>
     </div>
   ) : null
 
+// The longest caption that can be written under a picture: a few lines, which the picture gives up its height for.
+export const IMAGE_CAPTION_MAX = 300
+
+// An Image block's picture (RW-391), at the block's width in its own shape, and its caption under it, together no
+// taller than a page leaves them (the paper's --react-autoql-report-builder-image-max). In the editor, where the builder
+// lets images be changed (onCaptionChange, onImageFile), its caption is written where it sits and another image dropped
+// on it takes its place; without one, it's where an image goes. Elsewhere it shows as it prints.
+const ImageFigure = ({ image, caption, mode, onCaptionChange, onImageFile, imageWork }) => {
+  const editing = mode === 'edit' && !!onCaptionChange
+  const [over, drop] = useImageDrop(mode === 'edit' ? onImageFile : null)
+  const words = caption.trim()
+  return (
+    <figure className={`${RB}-image`} data-over={over || undefined} {...drop}>
+      <div className={`${RB}-image-frame`} style={{ aspectRatio: `${image.width} / ${image.height}` }}>
+        <img
+          className={`${RB}-image-picture`}
+          src={image.url}
+          alt={words || STRINGS.image.alt}
+          draggable={false}
+          data-test='report-builder-image'
+        />
+      </div>
+      {editing ? (
+        <>
+          <AutoGrowTextarea
+            className={`${RB}-image-caption`}
+            data-empty={!caption || undefined}
+            value={caption}
+            placeholder={STRINGS.image.captionPlaceholder}
+            aria-label={STRINGS.image.captionLabel}
+            maxLength={IMAGE_CAPTION_MAX}
+            data-test='report-builder-image-caption'
+            onChange={onCaptionChange}
+          />
+          <ImageStatus work={imageWork} />
+        </>
+      ) : words ? (
+        <figcaption className={`${RB}-image-caption`}>{caption}</figcaption>
+      ) : null}
+    </figure>
+  )
+}
+
+const ImageContent = ({ block, mode, onCaptionChange, onImageFile, imageWork }) => {
+  if (!block.image) {
+    if (mode !== 'edit') {
+      return null
+    }
+    // Where images can't be added (enableCoverAndImages off), an empty one just says so, so it can still be found.
+    return onImageFile ? (
+      <ImageDropZone
+        title={STRINGS.image.emptyTitle}
+        work={imageWork}
+        onFile={onImageFile}
+        testId='report-builder-image-drop'
+      />
+    ) : (
+      <Placeholder>{STRINGS.image.none}</Placeholder>
+    )
+  }
+  return (
+    <ImageFigure
+      image={block.image}
+      caption={block.caption || ''}
+      mode={mode}
+      onCaptionChange={onCaptionChange}
+      onImageFile={onImageFile}
+      imageWork={imageWork}
+    />
+  )
+}
+
 export const PaperBlock = ({ block, mode = 'page', onTextChange, ...rest }) => {
   switch (block.type) {
     case 'heading':
@@ -473,6 +546,16 @@ export const PaperBlock = ({ block, mode = 'page', onTextChange, ...rest }) => {
       )
     case 'pagebreak':
       return <PageBreakContent mode={mode} />
+    case 'image':
+      return (
+        <ImageContent
+          block={block}
+          mode={mode}
+          onCaptionChange={rest.onCaptionChange}
+          onImageFile={rest.onImageFile}
+          imageWork={rest.imageWork}
+        />
+      )
     default:
       // A block from a newer version is kept in the report as it is. The editor shows it, so it can be
       // found and removed; it doesn't print.

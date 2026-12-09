@@ -1,14 +1,15 @@
 import { CHART_HEIGHT_PX } from '../constants'
 import { richTextPieces } from '../model/richText'
 import { toAnalysisMarkdown } from '../model/analysis'
+import { IMAGE_BLOCK_ROOM_IN, PX_PER_IN } from './pageGeometry'
 
 // Lays a report out onto pages from measured heights. Pure: the preview measures real DOM, and falls
 // back to estimateMeasurements when there's no layout (tests, or a builder hidden with display:none).
 
 const sum = (values) => values.reduce((total, v) => total + v, 0)
 
-// A block prints only if it has something to show: empty headings, text and analyses, and data blocks
-// with no source yet, are left out.
+// A block prints only if it has something to show: empty headings, text and analyses, data blocks
+// with no source yet, and Image blocks with no image, are left out.
 export const isPrintable = (block) => {
   if (block.type === 'heading' || block.type === 'text' || block.type === 'analysis') {
     return !!(block.text || '').trim()
@@ -16,7 +17,27 @@ export const isPrintable = (block) => {
   if (block.type === 'data') {
     return !!block.source
   }
+  if (block.type === 'image') {
+    return !!block.image
+  }
   return block.type === 'pagebreak'
+}
+
+// How tall a picture is drawn, in pixels, `width` wide, in its own shape.
+export const imageHeightPx = (image, width) =>
+  image?.width > 0 && image?.height > 0 ? (width * image.height) / image.width : 0
+
+// About how tall a caption prints `width` wide (8pt, ReportPaper.scss): its lines, and the gap over them.
+const CAPTION_LINE_PX = 15
+const CAPTION_CHAR_PX = 5
+export const captionHeightPx = (caption, width) => {
+  const text = (caption || '').trim()
+  if (!text) {
+    return 0
+  }
+  const perLine = Math.max(10, Math.floor(width / CAPTION_CHAR_PX))
+  const lines = text.split('\n').reduce((total, line) => total + Math.max(1, Math.ceil(line.length / perLine)), 0)
+  return lines * CAPTION_LINE_PX + 6
 }
 
 // Consecutive half-width blocks sit side by side as one row. The editor sheet uses the same pairing.
@@ -272,7 +293,7 @@ const TABLE = { chrome: 30, header: 26, row: 22, tail: 40, continued: 20 }
 
 // Heights to lay out with when the DOM can't be measured. Deliberately generous: a too-tall
 // estimate costs white space, a too-short one clips content off the page.
-export const estimateMeasurements = ({ blocks, views, contentWidthPx }) => {
+export const estimateMeasurements = ({ blocks, views, contentWidthPx, contentHeightPx = Infinity }) => {
   const charsPerLine = Math.max(20, Math.floor(contentWidthPx / 7))
   const measurements = { blocks: {}, tables: {}, flows: {} }
   // A full-width text's pieces (model/richText), a line or more each, should it go on over the next page.
@@ -330,6 +351,15 @@ export const estimateMeasurements = ({ blocks, views, contentWidthPx }) => {
         } else {
           measurements.blocks[block.id] = 96
         }
+        break
+      }
+      case 'image': {
+        // Its picture at the block's width, then its caption: together no taller than the page leaves them, the
+        // picture giving up its height for the caption (imageMaxStyle).
+        const width = half ? contentWidthPx / 2 : contentWidthPx
+        const figure = imageHeightPx(block.image, width) + captionHeightPx(block.caption, width)
+        measurements.blocks[block.id] =
+          Math.ceil(Math.min(figure, contentHeightPx - IMAGE_BLOCK_ROOM_IN * PX_PER_IN)) + 12
         break
       }
       default:

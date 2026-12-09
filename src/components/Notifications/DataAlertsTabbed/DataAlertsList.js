@@ -30,6 +30,7 @@ export default class DataAlertsList extends React.Component {
     onDataAlertStatusChange: PropTypes.func,
     openEditModal: PropTypes.func,
     openCustomFilteredAlertModal: PropTypes.func,
+    openCombinedAlertModal: PropTypes.func,
     onDataAlertDeleteClick: PropTypes.func,
     onInitialize: PropTypes.func,
     shouldRenderCreateCustomFilteredAlert: PropTypes.bool,
@@ -128,6 +129,7 @@ export default class DataAlertsList extends React.Component {
       onDataAlertStatusChange,
       openEditModal,
       openCustomFilteredAlertModal,
+      openCombinedAlertModal,
       onDataAlertDeleteClick,
       onInitialize,
       shouldRenderCreateCustomFilteredAlert,
@@ -144,6 +146,7 @@ export default class DataAlertsList extends React.Component {
         onDataAlertStatusChange={onDataAlertStatusChange}
         openEditModal={openEditModal}
         openCustomFilteredAlertModal={openCustomFilteredAlertModal}
+        openCombinedAlertModal={openCombinedAlertModal}
         onDeleteClick={() => onDataAlertDeleteClick(dataAlert?.id)}
         onInitialize={onInitialize}
         shouldRenderCreateCustomFilteredAlert={shouldRenderCreateCustomFilteredAlert}

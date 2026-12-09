@@ -3,7 +3,7 @@ import { deepEqual } from 'autoql-fe-utils'
 import { RB } from '../../constants'
 import { STRINGS } from '../../strings'
 import { paperFontFamilies, paperFontStyle, sameBrandFonts } from '../../model/branding'
-import { getPageGeometry } from '../../layout/pageGeometry'
+import { getPageGeometry, imageMaxStyle } from '../../layout/pageGeometry'
 import {
   buildLayoutItems,
   estimateMeasurements,
@@ -19,6 +19,7 @@ import { formatPrintedDate } from '../../run/reportRun'
 import { boxStyleOf, Continued, PaperBlock } from '../PaperBlock'
 import { footerText, hasDataBlocks, RunningFooter, RunningHeader } from '../PageFurniture'
 import { summarizeFilterLocks } from '../../model/filterLocks'
+import { coverDefaults } from '../../model/cover'
 import { CoverPage, TableOfContents } from './FrontMatter'
 import { FIT, ZoomFrame } from '../ZoomFrame'
 
@@ -59,7 +60,11 @@ export const LayoutMeasurer = React.forwardRef(function LayoutMeasurer(
   const rows = groupIntoRows(blocks.filter(isPrintable))
   return (
     <div className={`${RB}-measurer-clip`} aria-hidden='true'>
-      <div ref={ref} className={`${RB}-paper ${RB}-measurer`} style={{ width: geometry.contentWidthPx, ...fontStyle }}>
+      <div
+        ref={ref}
+        className={`${RB}-paper ${RB}-measurer`}
+        style={{ width: geometry.contentWidthPx, ...imageMaxStyle(geometry), ...fontStyle }}
+      >
         {rows.map((row) => (
           <div key={row[0].id} className={`${RB}-row`} data-count={row.length}>
             {row.map((block) => (
@@ -110,7 +115,13 @@ export const measureContentPages = async ({
     return null
   }
   const measurements =
-    measured || estimateMeasurements({ blocks: report.blocks, views, contentWidthPx: geometry.contentWidthPx })
+    measured ||
+    estimateMeasurements({
+      blocks: report.blocks,
+      views,
+      contentWidthPx: geometry.contentWidthPx,
+      contentHeightPx: geometry.contentHeightPx,
+    })
   const items = buildLayoutItems({ blocks: report.blocks, views, measurements })
   return paginate(items, {
     contentHeight: geometry.contentHeightPx,
@@ -122,6 +133,10 @@ export const measureContentPages = async ({
 // `approval` is the approval that holds for it (model/approval.js), and then every page's footer says who prepared it,
 // cover and all, before its page number. The footer's room is kept on every page either way, so approving doesn't move
 // what's on the pages.
+//
+// With `coverDetails` (the builder's enableCoverAndImages, RW-391), the cover is the one with a hero image and lines
+// (components/Cover.js), as it is for any report that has a cover of its own; `userName` is who it says prepared the
+// report until that's typed over. A template's (`isTemplate`, RW-400) says what goes in those lines instead.
 export class PrintPreview extends React.Component {
   static defaultProps = {
     onLayout: () => {},
@@ -129,6 +144,9 @@ export class PrintPreview extends React.Component {
     onFit: undefined,
     enableApproval: false,
     approval: null,
+    coverDetails: false,
+    userName: undefined,
+    isTemplate: false,
   }
 
   measurerRef = React.createRef()
@@ -250,6 +268,7 @@ export class PrintPreview extends React.Component {
             width: inches(geometry.widthIn),
             height: inches(geometry.heightIn),
             padding: inches(geometry.marginIn),
+            ...imageMaxStyle(geometry),
             ...this.getFontStyle(),
           }}
         >
@@ -357,6 +376,10 @@ export class PrintPreview extends React.Component {
               generated={formatPrintedDate(generatedAt)}
               dataAsOf={runAt ? formatPrintedDate(runAt, { time: true }) : ''}
               hasData={this.props.canRun && hasDataBlocks(report)}
+              details={this.props.coverDetails || !!report.cover}
+              cover={report.cover}
+              defaults={coverDefaults(report, this.props.userName)}
+              template={!!this.props.isTemplate}
             />
           ),
         }),

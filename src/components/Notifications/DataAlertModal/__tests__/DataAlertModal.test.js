@@ -60,6 +60,51 @@ describe('DataAlertModal label fetching', () => {
   })
 })
 
+describe('DataAlertModal query summary', () => {
+  const authentication = { token: 't', domain: 'd', apiKey: 'k' }
+  const queryText = 'Total AUM by month for the last 12 months'
+
+  beforeEach(() => {
+    jest.clearAllMocks()
+    getAllDataAlertsLabelsByProject.mockReturnValue(Promise.resolve({ data: { data: { items: [] } } }))
+  })
+
+  it('shows the query once when the answer has no interpretation', async () => {
+    const queryResponse = {
+      data: {
+        data: {
+          text: queryText,
+          query_id: 'q_1',
+          display_type: 'data',
+          columns: [
+            { name: 'period', display_name: 'Period', type: 'DATE', groupable: true, is_visible: true },
+            { name: 'total_aum', display_name: 'Total Aum', type: 'DOLLAR_AMT', is_visible: true },
+          ],
+          rows: [['2026-05-01', 608066243.3]],
+        },
+      },
+    }
+    const wrapper = mount(
+      <DataAlertModal
+        authentication={authentication}
+        autoQLConfig={{ projectId: 'p1' }}
+        queryResponse={queryResponse}
+        isVisible
+      />,
+    )
+
+    // Let the label fetch settle, then re-render: the summary reads the condition builder through a ref,
+    // which is only set after the first render.
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    wrapper.find('DataAlertModal').last().instance().forceUpdate()
+    wrapper.update()
+
+    expect(wrapper.find('.data-alert-modal-query-summary').text()).toBe(`Your query: "${queryText}"`)
+
+    wrapper.unmount()
+  })
+})
+
 describe('DataAlertModal save endpoint selection', () => {
   const authentication = { token: 't', domain: 'd', apiKey: 'k' }
   const saved = Promise.resolve({ data: { data: { id: 'new-id' } } })

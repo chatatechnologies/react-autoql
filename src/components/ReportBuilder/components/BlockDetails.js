@@ -59,10 +59,27 @@ const Sample = ({ type, draft }) => {
           <span>{STRINGS.pageBreak}</span>
         </div>
       )
+    case 'image':
+      return (
+        <figure className={`${RB}-image`}>
+          <SampleImage />
+          <figcaption className={`${RB}-image-caption`}>Asset allocation, from the custodian’s statement</figcaption>
+        </figure>
+      )
     default:
       return null
   }
 }
+
+// A picture of hills under the sun, for the Image block's sample.
+const SampleImage = () => (
+  <svg className={`${RB}-sample-image`} viewBox='0 0 180 80' role='img' aria-label='Sample image'>
+    <rect width='180' height='80' rx='2' fill='#E8F5FD' />
+    <circle cx='138' cy='22' r='9' fill='#FFA700' />
+    <path d='M0 80V58l34-22 30 20 28-26 46 32 42-18v36z' fill='#26A7E9' fillOpacity='0.55' />
+    <path d='M0 80V66l46-16 40 18 34-12 60 14v10z' fill='#A5CD39' fillOpacity='0.8' />
+  </svg>
+)
 
 export const defaultDraft = (type) => (type === 'heading' ? { level: 2 } : {})
 

@@ -16,6 +16,22 @@ import SlicerChip from './SlicerChip'
 
 import './DashboardToolbar.scss'
 
+// Default text for the delete item and its confirmation. A host can replace any of it with deleteDashboardText.
+const DELETE_DASHBOARD_TEXT = {
+  menuItem: 'Delete Dashboard',
+  title: 'Are you sure you want to delete this Dashboard?',
+  body: 'This will permanently delete this Dashboard and all Tiles housed within it. This action cannot be undone. Do you wish to continue?',
+  confirmButton: 'Delete Dashboard',
+}
+
+// A project Dashboard is shared: deleting it takes it away from everyone who can see it, so say so.
+const DELETE_PROJECT_DASHBOARD_TEXT = {
+  menuItem: 'Delete Dashboard',
+  title: 'Delete this Dashboard for everyone?',
+  body: 'It’s a shared Dashboard, so deleting it removes it for everyone who can see it, along with all its Tiles. This can’t be undone.',
+  confirmButton: 'Delete for everyone',
+}
+
 export class DashboardToolbarWithoutRef extends React.Component {
   constructor(props) {
     super(props)
@@ -47,6 +63,14 @@ export class DashboardToolbarWithoutRef extends React.Component {
     enableSlicers: PropTypes.bool,
     isDashboardFullyExecuted: PropTypes.bool,
     isProjectDashboard: PropTypes.bool,
+    // Text for the delete item and its confirmation, for a host whose word for removing this Dashboard isn't
+    // "delete" (e.g. "Stop sharing" a shared copy). Fields left out keep the default text.
+    deleteDashboardText: PropTypes.shape({
+      menuItem: PropTypes.string,
+      title: PropTypes.string,
+      body: PropTypes.string,
+      confirmButton: PropTypes.string,
+    }),
     hasTiles: PropTypes.bool,
     hasDirtyTiles: PropTypes.bool,
     hasFailedTiles: PropTypes.bool,
@@ -77,6 +101,7 @@ export class DashboardToolbarWithoutRef extends React.Component {
     value: null,
     slicerSuggestion: undefined,
     isDashboardFullyExecuted: false,
+    deleteDashboardText: undefined,
     hasTiles: false,
     hasDirtyTiles: false,
     hasFailedTiles: false,
@@ -151,6 +176,37 @@ export class DashboardToolbarWithoutRef extends React.Component {
     return `Click to refresh now. Dashboard auto-refreshes every ${this.formatRefreshInterval()}.`
   }
 
+  getDeleteDashboardText = () => {
+    const defaults = this.props.isProjectDashboard ? DELETE_PROJECT_DASHBOARD_TEXT : DELETE_DASHBOARD_TEXT
+    const hostText = this.props.deleteDashboardText || {}
+
+    return {
+      menuItem: hostText.menuItem || defaults.menuItem,
+      title: hostText.title || defaults.title,
+      body: hostText.body || defaults.body,
+      confirmButton: hostText.confirmButton || defaults.confirmButton,
+    }
+  }
+
+  renderDeleteConfirmModal = () => {
+    const text = this.getDeleteDashboardText()
+
+    return (
+      <ConfirmModal
+        isVisible={this.state.isConfirmDeleteModalVisible}
+        onClose={() => this.setState({ isConfirmDeleteModalVisible: false })}
+        confirmText={text.confirmButton}
+        onConfirm={() => {
+          this.props.onDeleteClick()
+          this.setState({ isConfirmDeleteModalVisible: false })
+        }}
+      >
+        <h3 style={{ fontSize: '1rem', fontWeight: 600, margin: '0 0 0.5rem 0' }}>{text.title}</h3>
+        <p style={{ fontSize: '0.9375rem', margin: 0 }}>{text.body}</p>
+      </ConfirmModal>
+    )
+  }
+
   optionsMenu = () => {
     return (
       <Menu>
@@ -183,7 +239,7 @@ export class DashboardToolbarWithoutRef extends React.Component {
         )}
         {this.props.isEditable && (
           <MenuItem
-            title='Delete Dashboard'
+            title={this.getDeleteDashboardText().menuItem}
             icon='trash'
             style={{ color: 'var(--react-autoql-danger-color)' }}
             onClick={() => {
@@ -459,21 +515,7 @@ export class DashboardToolbarWithoutRef extends React.Component {
           <h3 style={{ fontSize: '1rem', fontWeight: 600, margin: '0 0 0.5rem 0' }}>Are you sure you want to leave?</h3>
           <p style={{ fontSize: '0.9375rem', margin: 0 }}>Any unsaved changes will be lost.</p>
         </ConfirmModal>
-        <ConfirmModal
-          isVisible={this.state.isConfirmDeleteModalVisible}
-          onClose={() => this.setState({ isConfirmDeleteModalVisible: false })}
-          confirmText='Delete Dashboard'
-          onConfirm={() => {
-            this.props.onDeleteClick()
-            this.setState({ isConfirmDeleteModalVisible: false })
-          }}
-        >
-          <h3 style={{ fontSize: '1rem', fontWeight: 600, margin: '0 0 0.5rem 0' }}>Are you sure you want to delete this Dashboard?</h3>
-          <p style={{ fontSize: '0.9375rem', margin: 0 }}>
-            This will permanently delete this Dashboard and all Tiles housed within it. This action cannot be undone. Do
-            you wish to continue?
-          </p>
-        </ConfirmModal>
+        {this.renderDeleteConfirmModal()}
         {this.renderRenameModal()}
         <Tooltip tooltipId={this.props.tooltipID} positionStrategy='fixed' />
       </ErrorBoundary>

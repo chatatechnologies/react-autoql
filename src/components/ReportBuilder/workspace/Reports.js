@@ -357,11 +357,22 @@ export class ReportsWithoutTheme extends React.Component {
     // reports started from them, start as drafts. Off by default.
     enableApproval: PropTypes.bool,
     approverName: PropTypes.string,
+    // Images, and a cover edited on its page (RW-391; see ReportBuilder's enableCoverAndImages), in every report and
+    // template. userName is the signed-in user's name, who a cover says prepared a report until it's typed over. Off by
+    // default.
+    enableCoverAndImages: PropTypes.bool,
+    userName: PropTypes.string,
     // With enableFilterLocks: the most reports one batch from a template may make (a report for each household, RW-371),
     // so it can differ by role; null for no limit. 50 by default. And told when a batch starts (true) and once it's
     // over (false), to ask before leaving while one runs: stopBatch() and isBatchRunning() go with it.
     batchLimit: PropTypes.number,
     onBatchRunningChange: PropTypes.func,
+    // A tile's own project's authentication (multi-project dashboards), for each report's ReportBuilder (a template's
+    // preview and editor too) and for the dashboard tiles pickers: a tile on another project is asked with that
+    // project's token, as on its dashboard. onTileAuthExpired(projectId) is called when a tile in a tiles picker has
+    // that token turned away (401), for the host to get a new one; the tile then tries again with it.
+    getAuthenticationForProject: PropTypes.func,
+    onTileAuthExpired: PropTypes.func,
     // Passed on to each report's ReportBuilder.
     branding: PropTypes.object,
     enableBranding: PropTypes.bool,
@@ -370,7 +381,6 @@ export class ReportsWithoutTheme extends React.Component {
     enableAnalysis: PropTypes.bool,
     enableRunReport: PropTypes.bool,
     fontStylesheetUrl: PropTypes.string,
-    getAuthenticationForProject: PropTypes.func,
     onRunComplete: PropTypes.func,
     onErrorCallback: PropTypes.func,
     className: PropTypes.string,
@@ -398,6 +408,8 @@ export class ReportsWithoutTheme extends React.Component {
     filterLockLabels: undefined,
     enableApproval: false,
     approverName: undefined,
+    enableCoverAndImages: false,
+    userName: undefined,
     batchLimit: undefined,
     onBatchRunningChange: undefined,
     branding: undefined,
@@ -408,6 +420,7 @@ export class ReportsWithoutTheme extends React.Component {
     enableRunReport: false,
     fontStylesheetUrl: null,
     getAuthenticationForProject: undefined,
+    onTileAuthExpired: undefined,
     onRunComplete: undefined,
     onErrorCallback: undefined,
     className: undefined,
@@ -2299,6 +2312,8 @@ export class ReportsWithoutTheme extends React.Component {
     enableFilterLocks: this.props.enableFilterLocks,
     loadFilterLockSuggestions: this.props.loadFilterLockSuggestions,
     filterLockLabels: this.props.filterLockLabels,
+    enableCoverAndImages: this.props.enableCoverAndImages,
+    userName: this.props.userName,
     fontStylesheetUrl: this.props.fontStylesheetUrl,
     getAuthenticationForProject: this.props.getAuthenticationForProject,
     onRunComplete: this.props.onRunComplete,
@@ -2454,6 +2469,8 @@ export class ReportsWithoutTheme extends React.Component {
             onClose={this.closeNewReport}
             onStart={this.startReport}
             onTilesChange={onDashboardTilesChange}
+            getAuthenticationForProject={this.props.getAuthenticationForProject}
+            onTileAuthExpired={this.props.onTileAuthExpired}
             enableTemplates={this.props.enableTemplates}
             enableFilterLocks={this.props.enableFilterLocks}
             loadFilterLockSuggestions={this.props.loadFilterLockSuggestions}
@@ -2466,7 +2483,10 @@ export class ReportsWithoutTheme extends React.Component {
             previewProps={{
               branding: this.props.branding,
               enableBranding: this.props.enableBranding,
+              enableCoverAndImages: this.props.enableCoverAndImages,
+              userName: this.props.userName,
               fontStylesheetUrl: this.props.fontStylesheetUrl,
+              getAuthenticationForProject: this.props.getAuthenticationForProject,
             }}
           />
         ) : null}
@@ -2504,6 +2524,8 @@ export class ReportsWithoutTheme extends React.Component {
             onClose={() => this.closeTilePicker(null)}
             onAdd={(blocks) => this.closeTilePicker(blocks)}
             onTilesChange={onDashboardTilesChange}
+            getAuthenticationForProject={this.props.getAuthenticationForProject}
+            onTileAuthExpired={this.props.onTileAuthExpired}
           />
         ) : null}
       </div>

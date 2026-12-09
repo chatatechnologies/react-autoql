@@ -9,6 +9,8 @@ import {
   UNAUTHENTICATED_ERROR,
   GENERAL_QUERY_ERROR,
   dataFormattingDefault,
+  getAuthentication,
+  removeQueryFromSessionContext,
 } from 'autoql-fe-utils'
 
 import { authenticationType, autoQLConfigType, dataFormattingType, valueActionCallbacksType } from '../../props/types'
@@ -37,6 +39,7 @@ import './ChatContent.scss'
 
 const MESSAGE_TOP_SCROLL_PADDING = 10 // Gap left above a message's toolbars when scrolling it into view
 const MIN_TOOLBAR_ROOM = 40 // Toolbars hang this far above the message box
+const SESSION_CONTEXT_REMOVAL_MAX_WAIT_MS = 3000 // Longest a new question waits on a deleted message's removal
 
 // How long after the last wheel event a thread scroll is still considered "in
 // progress". Long enough to bridge the gaps between wheel events in one flick,
@@ -64,6 +67,7 @@ export default class ChatContent extends React.Component {
     this.scrollTimeout = null
     this.lastScrollMessageId = null
     this.lastScrollTime = 0
+    this.pendingSessionContextRemovals = new Set()
 
     // Sessions: when enableSessions is set, this instance becomes a "host" — it
     // renders the tab bar and one ChatContent per session (each with
@@ -1169,6 +1173,51 @@ export default class ChatContent extends React.Component {
 
     const newMessages = messages.filter((message) => !messagesToDelete.includes(message.id))
     this.setState({ messages: newMessages })
+
+    this.removeFromSessionContext(messages.filter((message) => messagesToDelete.includes(message.id)))
+  }
+
+  // A deleted answer would otherwise keep going to the backend as history for later
+  // questions in this session. Only a session tab has that history (it is keyed by the
+  // AutoQL-Session-ID), so a plain thread has nothing to remove.
+  removeFromSessionContext = (deletedMessages) => {
+    if (!this.props.querySessionId) {
+      return
+    }
+
+    const queryIds = deletedMessages.map((message) => message.response?.data?.data?.query_id).filter(Boolean)
+    if (!queryIds.length) {
+      return
+    }
+
+    queryIds.forEach((queryId) => {
+      // Never rejects: a failed removal is only logged, since a deleted message that
+      // still reaches the history is an edge case not worth interrupting the user for.
+      const removal = removeQueryFromSessionContext({
+        ...getAuthentication(this.props.authentication),
+        queryId,
+        sessionId: this.props.querySessionId,
+      })
+        .catch((error) => console.warn('Could not remove the deleted message from the session context', error))
+        .finally(() => this.pendingSessionContextRemovals.delete(removal))
+
+      this.pendingSessionContextRemovals.add(removal)
+    })
+  }
+
+  // QueryInput holds each new question until the removals still in flight are recorded,
+  // so that question's history is built without the deleted messages. A removal that
+  // hangs holds it for SESSION_CONTEXT_REMOVAL_MAX_WAIT_MS at most.
+  waitForSessionContextRemoval = () => {
+    if (!this.pendingSessionContextRemovals.size) {
+      return Promise.resolve()
+    }
+
+    let timeout
+    return Promise.race([
+      Promise.all(this.pendingSessionContextRemovals),
+      new Promise((resolve) => (timeout = setTimeout(resolve, SESSION_CONTEXT_REMOVAL_MAX_WAIT_MS))),
+    ]).finally(() => clearTimeout(timeout))
   }
 
   addMessage = (message) => {
@@ -2000,6 +2049,7 @@ export default class ChatContent extends React.Component {
               queryFilters={this.ownsFilterLock() ? this.state.lockedFilters : this.props.queryFilters}
               sessionId={this.props.sessionId}
               querySessionId={this.props.querySessionId}
+              waitBeforeQuery={this.waitForSessionContextRemoval}
               dataPageSize={this.props.dataPageSize}
               isResizing={this.props.isResizing}
               shouldRender={this.props.shouldRender}

@@ -1,5 +1,11 @@
 // The builder's copy, carried over from the prototype. Kept in one place so it reads as one voice.
 
+// "1 answer was", "2 answers were".
+const answersWere = (n) => (n === 1 ? '1 answer was' : `${n} answers were`)
+
+// A filter lock as Rerun asks with it: "for Brown Family", or "without a filter lock".
+const lockPhrase = (lock) => (lock ? `for ${lock}` : 'without a filter lock')
+
 export const STRINGS = {
   untitled: 'Untitled report',
   titlePlaceholder: 'Untitled report',
@@ -83,6 +89,15 @@ export const STRINGS = {
     // The report's filter lock changed after its questions were asked.
     lockChanged: (lock) => `This report is now for ${lock}. Rerun all asks every question for it.`,
     lockRemoved: 'This report is no longer locked to a filter. Rerun all asks every question without one.',
+    // Answers added from the Query view with another filter lock than the report's (RW-409).
+    otherLock: (n, lock) =>
+      `This report is for ${lock}, but ${answersWere(
+        n,
+      )} asked with another filter lock. Rerun all asks every question for ${lock}.`,
+    lockOnAnswers: (n) =>
+      `This report isn’t locked to a filter, but ${answersWere(
+        n,
+      )} asked with one. Rerun all asks every question without one.`,
   },
   // The organisation's branding (enableBranding), as the prototype's Branding dialog has it, with what RW-332
   // asks for: a logo and a wordmark, where they sit, brand colours, and fonts.
@@ -175,8 +190,54 @@ export const STRINGS = {
     both: 'Starts with a cover page and a table of contents, made from the report’s title and headings.',
     cover: 'Starts with a cover page, made from the report’s title.',
     toc: 'Starts with a table of contents, made from the report’s headings.',
+    // With the cover drawn as the editor's first page (enableCoverAndImages, RW-391).
+    tocAfterCover: 'A table of contents comes before this page, made from the report’s headings.',
     preview: 'Preview',
     settings: 'Settings',
+  },
+
+  // A report's cover (enableCoverAndImages, RW-391): the editor's first page while the report has one, edited where
+  // its words sit.
+  cover: {
+    label: 'Cover page',
+    titleLabel: 'Report title',
+    textLabel: 'Text under the title',
+    textPlaceholder: 'Add a line or two under the title',
+    preparedFor: 'Prepared for',
+    preparedBy: 'Prepared by',
+    preparedForPlaceholder: 'Who it’s for',
+    preparedByPlaceholder: 'Who prepared it',
+    // A template's line, which isn't typed in (RW-400).
+    templateLine: 'Each report started from this template fills this in',
+    disclosureLabel: 'Disclosure',
+    disclosurePlaceholder: 'Add a disclosure, such as a safe-harbour statement',
+    imageLabel: 'Cover image',
+    addImage: 'Add a cover image…',
+  },
+
+  // An Image block, and a cover's image (enableCoverAndImages, RW-391).
+  image: {
+    emptyTitle: 'Add an image',
+    choose: 'Choose an image…',
+    replace: 'Replace…',
+    remove: 'Remove',
+    dropHint: 'or drop or paste one here',
+    reading: 'Reading the image…',
+    captionLabel: 'Caption',
+    captionPlaceholder: 'Add a caption',
+    // Read out for a picture with no caption.
+    alt: 'Image',
+    // An Image block with no image where images can't be added (enableCoverAndImages off): in the editor only.
+    none: 'No image here yet.',
+    errors: {
+      type: 'Use a PNG, JPEG, GIF, WebP or SVG image.',
+      'too-large': 'That image is too large to keep in a report. Try a smaller one.',
+      unreadable: 'That image couldn’t be read. Try another one.',
+      'report-full':
+        'That image would make the report too large to save. Use a smaller one, or take another image out.',
+    },
+    // Over the report, for an image pasted or dropped that couldn't be added as a new Image block.
+    notAdded: (why) => `That image wasn’t added. ${why}`,
   },
 
   headingPlaceholder: 'Heading',
@@ -298,6 +359,23 @@ export const STRINGS = {
     frontMatter: 'Front matter',
     coverPage: 'Cover page',
     tableOfContents: 'Table of contents',
+    // The cover, selected (enableCoverAndImages, RW-391).
+    coverImageNote: 'A PNG, JPEG, GIF, WebP or SVG image. A large one is made smaller to keep in the report.',
+    coverLines: 'Lines',
+    coverLineTyped: 'As typed on the cover.',
+    preparedForDefault: (lock) => `Shows what the report is for, ${lock}, until you type over it on the cover.`,
+    preparedForNone: 'Type who it’s for on the cover.',
+    preparedByDefault: (name) => `Shows your name, ${name}, until you type over it on the cover.`,
+    preparedByNone: 'Type who prepared it on the cover.',
+    // A template's lines, which each report started from it fills in (RW-400).
+    preparedForTemplate: 'Each report started from this template shows what it’s for.',
+    preparedByTemplate: 'Each report started from this template shows the name of whoever prepares it.',
+    useDefault: (value) => `Use “${value}”`,
+    coverNote: 'Click the title, the text under it, the lines and the disclosure on the cover to edit them.',
+    coverNoteTemplate: 'Click the title, the text under it and the disclosure on the cover to edit them.',
+    imageNote:
+      'Choose another image, drop one on the block, or paste one while it’s selected. A large one is made smaller to keep in the report.',
+    captionNote: 'Click under the image on the page to write its caption.',
     nothingSelected: 'Select a block to change it. Blocks follow the theme until you override them.',
 
     level: 'Level',
@@ -344,6 +422,15 @@ export const STRINGS = {
     rerunNote: 'Asks the question again, and shows the new answer in place of this one, set up the same way.',
     firstAskNote: 'Asks the question, and shows the answer the way this block is set up.',
     askedForLock: (lock) => `It’s asked for ${lock}, as is every question in this report.`,
+    // An answer added from the Query view with another filter lock than the report's, which Rerun replaces (RW-409).
+    askedOtherwise: (asked, lock) =>
+      `This answer was asked ${lockPhrase(asked)}. Rerun asks it ${lockPhrase(
+        lock,
+      )}, as it does every question in this report.`,
+    // Why an answer added from the Query view can't be rerun (blockView's whyNoRerun).
+    noRerunShaped:
+      'It can’t be rerun: Rerun asks only its question, and in the Query view it was filtered, drilled into or given other columns.',
+    noRerunUnknown: 'It can’t be rerun: it was added before reports kept the filter lock it was asked with.',
 
     analysisResult: 'Result',
     chooseResult: 'Choose a result…',
@@ -456,8 +543,8 @@ export const STRINGS = {
 
 // Why AutoQL couldn't fill in a Data block's answer (a view in the 'unfilled' state): the reason in plain words, with
 // the query's own when it didn't run, and that Rerun asks it again where it can.
-export const unfilledText = ({ reason, message, askedHere } = {}, { canRerun = false } = {}) => {
+export const unfilledText = ({ reason, message, rerunnable } = {}, { canRerun = false } = {}) => {
   const why = STRINGS.data.unfilled[reason] || STRINGS.data.unfilled.unknown
   const said = reason === 'query_failed' && message ? `${why} ${message}` : why
-  return askedHere && canRerun ? `${said} ${STRINGS.data.unfilledRerun}` : said
+  return rerunnable && canRerun ? `${said} ${STRINGS.data.unfilledRerun}` : said
 }

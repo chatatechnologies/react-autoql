@@ -2,8 +2,8 @@
 // friends, unprefixed) can't collide with it.
 export const RB = 'react-autoql-report-builder'
 
-// 'analysis' is offered only with enableAnalysis; a report can hold any of them.
-export const BLOCK_TYPES = ['heading', 'text', 'data', 'analysis', 'pagebreak']
+// 'analysis' is offered only with enableAnalysis, and 'image' with enableCoverAndImages; a report can hold any of them.
+export const BLOCK_TYPES = ['heading', 'text', 'data', 'analysis', 'image', 'pagebreak']
 
 // Named by what they do in the document, not by markdown convention.
 export const HEADING_LEVELS = [
@@ -113,6 +113,11 @@ export const BLOCK_INFO = {
     label: 'Analysis',
     what: 'Auto Analyze, written as prose. Summarises one result in the report.',
     note: 'Each run uses one Auto Analyze credit.',
+  },
+  image: {
+    label: 'Image',
+    what: 'A picture, a chart or a screenshot from somewhere else, with a caption under it if you like.',
+    note: 'Choose an image for it, drop one on it, or paste one.',
   },
   pagebreak: {
     label: 'Page break',

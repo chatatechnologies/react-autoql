@@ -140,7 +140,9 @@
   transition-duration: 0.2s;
   transition-timing-function: ease;
 
-  &.can-send {
+  // Stop is as live as a ready send button, so it looks like one.
+  &.can-send,
+  &.is-stop {
     background-color: var(--am-accent);
     color: var(--react-autoql-text-color-accent, #fff);
 

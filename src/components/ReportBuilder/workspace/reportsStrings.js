@@ -106,6 +106,11 @@ export const REPORTS_STRINGS = {
     noDataSource: 'this data source is no longer available',
     tooLarge: 'the report is too large (over 5 MB) — remove a block, or show fewer rows',
     titleTooLong: (max) => `report titles can be up to ${max} characters`,
+    // An image AutoQL's report service won't keep (RW-392): in a template, in a report, or in a template a report is
+    // started from (which only an admin can change).
+    templateImageInvalid: 'one of its images can’t be kept in a template — replace it, then try again',
+    imageInvalid: 'one of its images can’t be saved — replace it, then try again',
+    templateImageUnusable: 'one of the template’s images can’t be used — ask an admin to replace it',
     otherDataSource: 'the report belongs to another data source',
     unreachable: 'couldn’t reach the server',
     serverFailed: 'the server had a problem',
@@ -139,6 +144,9 @@ export const REPORTS_STRINGS = {
     categoryGone: 'the category no longer exists (it may have been deleted)',
     categoryNameTaken: 'there’s already a category with that name',
     templateHasData: 'some of the report’s data couldn’t be taken out of it',
+    // A block AutoQL's report service doesn't know, so a template can't keep it (`unknown_block_type`). Since RW-392 the
+    // service keeps Image blocks, so the message doesn't name one (RW-400).
+    templateBlockUnknown: 'one of its blocks is a kind a template can’t keep yet — take it out, then try again',
     blockNotPortable: 'one of its data blocks has no question a template can keep — give it one, or remove it',
     notYourOrganization: 'templates can only be changed for your own organization',
     organizationUnavailable: 'your organization couldn’t be checked just now',

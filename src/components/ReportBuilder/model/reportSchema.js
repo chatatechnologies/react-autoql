@@ -14,6 +14,8 @@ import {
 } from '../constants'
 import { normalizeFilterLocks } from './filterLocks'
 import { normalizeApproval } from './approval'
+import { normalizeCover } from './cover'
+import { normalizeImage } from './images'
 
 // A report is a template: its blocks say what to show, never the data itself. Everything here is
 // plain JSON, so a host can persist it as-is. Query responses live only in the builder's state.
@@ -163,6 +165,16 @@ export const normalizeBlock = (block) => {
       )
     case 'pagebreak':
       return { id, type: 'pagebreak' }
+    case 'image':
+      // A picture (RW-391): its image (model/images.js), or null until one is chosen, and a caption under it.
+      return {
+        ...block,
+        id,
+        type: 'image',
+        width,
+        image: normalizeImage(block.image),
+        caption: typeof block.caption === 'string' ? block.caption : '',
+      }
     default:
       // A block type from a newer version: keep it untouched so a save doesn't destroy it.
       return { ...block, id }
@@ -197,7 +209,8 @@ export const createEmptyReport = (overrides = {}) => {
 // Fills defaults, validates every value against the options the builder offers, and gives each
 // block an id. Unknown top-level fields and unknown block types are kept. A filter lock (model/filterLocks.js) keeps
 // only real locks, and goes when none is left, so a report without one never gains the field. An approval
-// (model/approval.js, an optional field the report service doesn't read) is kept when it could be one.
+// (model/approval.js, an optional field the report service doesn't read) is kept when it could be one. A cover
+// (model/cover.js, RW-391) keeps what's set on it, and goes when nothing is.
 export const normalizeReport = (report) => {
   if (!isObject(report)) {
     return createEmptyReport()
@@ -225,6 +238,14 @@ export const normalizeReport = (report) => {
       delete normalized.approval
     }
   }
+  if ('cover' in report) {
+    const cover = normalizeCover(report.cover)
+    if (cover) {
+      normalized.cover = cover
+    } else {
+      delete normalized.cover
+    }
+  }
   return normalized
 }
 
@@ -244,6 +265,8 @@ export const createBlock = (type, draft = {}) => {
       return { ...base, type, target: typeof draft.target === 'string' ? draft.target : null, focus: '', text: '' }
     case 'pagebreak':
       return { id: base.id, type }
+    case 'image':
+      return { ...base, type, image: normalizeImage(draft.image), caption: '' }
     default:
       return null
   }

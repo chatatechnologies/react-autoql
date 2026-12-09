@@ -36,7 +36,10 @@ import {
 import { buildTileIndex, resolveTile } from './model/tiles'
 import { filterLocksKey, summarizeFilterLocks } from './model/filterLocks'
 import { approveReport, heldApproval, withoutApproval } from './model/approval'
-import { getDataBlockView, isCapture } from './model/blockView'
+import { coverDefaults, setCoverPart } from './model/cover'
+import { fitsInReport } from './model/images'
+import { carriesFiles, imageFileOf, imageFileProblem, readImageFile } from './run/imageFile'
+import { canRerun, getDataBlockView, isCapture, otherLockOf } from './model/blockView'
 import {
   getAnalysisBlocker,
   getAnalysisInput,
@@ -58,6 +61,8 @@ import { BrandingDialog } from './components/BrandingDialog'
 import { ConfirmDialog } from './components/ConfirmDialog'
 import { Icon } from './components/icons'
 import { Sheet } from './components/Sheet'
+import { CoverSheet } from './components/CoverSheet'
+import { COVER_ID } from './components/Cover'
 import { EditorPagination } from './components/EditorPagination'
 import { getStartPages, isPrintable } from './layout/paginate'
 import { PropertiesPanel, readPanelOpen, storePanelOpen } from './components/PropertiesPanel'
@@ -80,11 +85,8 @@ import './ReportPaper.scss'
 
 let panelIds = 0
 
-// A question asked in the report, which Rerun asks again.
-const isRerunnable = (block) => block?.type === 'data' && !!block.askedHere && block.source?.type === 'query'
-
-// What Rerun all hears of a block taken out (or no longer asking a question) since it started: done, with nothing
-// to rerun.
+// What a rerun hears of a block taken out, or that no longer asks that question or can't be rerun (blockView's
+// canRerun), since Rerun all started or by the time its answer comes: done, with nothing to rerun.
 const NOTHING_TO_RERUN = 'nothing to rerun'
 
 // How long a deleted block can be put back for.
@@ -214,6 +216,20 @@ export class ReportBuilderWithoutTheme extends React.Component {
     // approved: a copy of it (a template made from it, a report started from that), or the report changed anywhere
     // (Add to Report, say), is a draft.
     reportId: PropTypes.string,
+    // Images, and a cover that's edited on its page (RW-391). Image blocks hold a picture chosen, dropped or pasted, with
+    // a caption under it; an image pasted or dropped anywhere else on the report becomes one. With Cover page on, the
+    // cover is the editor's first page: a hero image, the title with a few lines under it, who the report is prepared
+    // for (its filter lock, until that's typed over) and by (`userName`, until typed over), and a disclosure. The
+    // images are kept in the report, made smaller first (model/images.js). A template keeps them only where AutoQL's
+    // report service does (RW-392), so it's off by default; a report that has them shows and prints them either way.
+    enableCoverAndImages: PropTypes.bool,
+    // With enableCoverAndImages: the signed-in user's name, who a cover says prepared the report until it's typed over.
+    userName: PropTypes.string,
+    // The report is a template, edited in Manage templates (RW-400). Each report started from it says on its cover what
+    // it's for and who prepared it, so the template's cover, in the editor and its preview, says what goes in those
+    // lines rather than a household or a name, and they aren't typed in. AutoQL's report service keeps a line taken
+    // off, and leaves out one typed over (RW-392).
+    isTemplate: PropTypes.bool,
     className: PropTypes.string,
   }
 
@@ -247,6 +263,9 @@ export class ReportBuilderWithoutTheme extends React.Component {
     enableApproval: false,
     approverName: undefined,
     reportId: undefined,
+    enableCoverAndImages: false,
+    userName: undefined,
+    isTemplate: false,
     className: undefined,
   }
 
@@ -317,11 +336,16 @@ export class ReportBuilderWithoutTheme extends React.Component {
       lockChangedAt: null,
       // The approval question open (enableApproval): 'approve', or 'edit' for an approved report; null for none.
       approvalDialog: null,
+      // An image's block id, or COVER_ID for the cover's → { reading } while it's read, { error } when it couldn't be
+      // kept (enableCoverAndImages).
+      imageWork: {},
     }
     this.pendingSeq = 0
     this.pendingSeqs = {} // blockId → the seq of the one wait that may still land
     this.pendingAborts = {} // blockId → the AbortController of a question on its way
     this.brandingSeq = 0
+    this.imageSeq = 0
+    this.imageSeqs = {} // an image's block id (or COVER_ID) → the seq of the one read that may still land
   }
 
   componentDidMount() {
@@ -630,7 +654,13 @@ export class ReportBuilderWithoutTheme extends React.Component {
 
   onTitleChange = (title) => this.change(setTitle(this.getLatestReport(), title))
 
-  onPageChange = (patch) => this.change(updatePageSetup(this.getLatestReport(), patch))
+  onPageChange = (patch) => {
+    // The cover put away: what was said about reading its image goes too (enableCoverAndImages).
+    if (patch.coverPage === false) {
+      this.forgetImage(COVER_ID)
+    }
+    this.change(updatePageSetup(this.getLatestReport(), patch))
+  }
 
   onFilterLocksChange = (locks) => {
     this.change(setSessionFilterLocks(this.getLatestReport(), locks))
@@ -644,11 +674,15 @@ export class ReportBuilderWithoutTheme extends React.Component {
     return (
       Number.isFinite(changedAt) &&
       report.blocks.some(
-        (block) =>
-          isRerunnable(block) && isCapture(block.capture) && !(Date.parse(block.capture.capturedAt) >= changedAt),
+        (block) => canRerun(block) && isCapture(block.capture) && !(Date.parse(block.capture.capturedAt) >= changedAt),
       )
     )
   }
+
+  // How many answers added from the Query view were asked with another filter lock than the report's, which Rerun
+  // all would ask them with (RW-409).
+  answersForOtherLock = (report) =>
+    report.blocks.filter((block) => canRerun(block) && otherLockOf(block, report.sessionFilterLocks)).length
 
   onBlockChange = (id, patch) => this.change(updateBlock(this.getLatestReport(), id, patch))
 
@@ -682,6 +716,8 @@ export class ReportBuilderWithoutTheme extends React.Component {
       }
       this.change(removeBlock(report, id))
       this.offerUndoRemove(report.blocks[index], index)
+      // An Image block's image being read, or what was said about one that wasn't kept, goes with it.
+      this.forgetImage(id)
       if (this.state.selectedId === id) {
         this.setState({ selectedId: null })
       }
@@ -720,7 +756,7 @@ export class ReportBuilderWithoutTheme extends React.Component {
   onFormattingBarLeave = () => this.setState({ richEditor: null, richBlockId: null })
 
   onCanvasMouseDown = (e) => {
-    if (!e.target.closest?.(`.${RB}-block`)) {
+    if (!e.target.closest?.(`.${RB}-block, [data-cover-sheet]`)) {
       this.setState({ selectedId: null })
     }
   }
@@ -830,6 +866,175 @@ export class ReportBuilderWithoutTheme extends React.Component {
     }
   }
 
+  // ---------------------------------------------------------------- the cover and images (enableCoverAndImages, RW-391)
+
+  // Images are chosen, dropped and pasted, and the cover's edited on its page, where the host turns it on. A report that
+  // has them shows and prints them either way.
+  canEditImages = () => !!this.props.enableCoverAndImages && !this.props.readOnly && !this.isLocked()
+
+  // The cover is the editor's first page while the report has one.
+  showsCoverSheet = (report) => !!this.props.enableCoverAndImages && !!report.page.coverPage
+
+  onCoverPart = (part, value) => {
+    // Its image changed (taken off, say): an image still being read for it, or what was said about one, goes.
+    if (part === 'image') {
+      this.forgetImage(COVER_ID)
+    }
+    this.change(setCoverPart(this.getLatestReport(), part, value))
+  }
+
+  onCaptionChange = (id, caption) => this.change(updateBlock(this.getLatestReport(), id, { caption }))
+
+  // An image being read for `key` is dropped when it comes, and what was said about one is cleared.
+  forgetImage = (key) => {
+    delete this.imageSeqs[key]
+    this.setImageWork(key, null)
+  }
+
+  setImageWork = (key, work) =>
+    this.setState((state) => {
+      if (!work && !state.imageWork[key]) {
+        return null
+      }
+      const imageWork = { ...state.imageWork }
+      if (work) {
+        imageWork[key] = work
+      } else {
+        delete imageWork[key]
+      }
+      return { imageWork }
+    })
+
+  // An image chosen, dropped or pasted, read (run/imageFile.js) for `key`: an Image block's id, or COVER_ID for the
+  // cover's hero image. How that's going shows where it's going (state.imageWork). It's kept if its Image block is still
+  // there, and only where the report can still be saved with it; a newer image for the same place takes over. With
+  // `madeForIt`, the Image block was made for this image (takeImage): if the image isn't kept, the block goes again,
+  // and why is said over the report.
+  readImage = (key, file, { madeForIt = false } = {}) => {
+    if (!this.canEditImages() || !file) {
+      return
+    }
+    this.imageSeq += 1
+    const seq = this.imageSeq
+    this.imageSeqs[key] = seq
+    this.setImageWork(key, { reading: true })
+    const current = () => this.mounted && this.imageSeqs[key] === seq
+    const notKept = (why) => {
+      const report = this.getLatestReport()
+      const made = madeForIt && report.blocks.find((block) => block.id === key && block.type === 'image')
+      if (made && !made.image) {
+        this.setImageWork(key, null)
+        this.change(removeBlock(report, key))
+        this.setState((state) => ({
+          notice: STRINGS.image.notAdded(why),
+          selectedId: state.selectedId === key ? null : state.selectedId,
+        }))
+        return
+      }
+      this.setImageWork(key, { error: why })
+    }
+    readImageFile(file).then(
+      (image) => {
+        if (!current()) {
+          return
+        }
+        delete this.imageSeqs[key]
+        const report = this.getLatestReport()
+        let next = null
+        if (key === COVER_ID) {
+          next = setCoverPart(report, 'image', image)
+        } else if (report.blocks.some((block) => block.id === key && block.type === 'image')) {
+          next = updateBlock(report, key, { image })
+        }
+        if (next && !fitsInReport(next)) {
+          notKept(STRINGS.image.errors['report-full'])
+          return
+        }
+        this.setImageWork(key, null)
+        if (next) {
+          this.change(next)
+        }
+      },
+      (error) => {
+        if (!current()) {
+          return
+        }
+        delete this.imageSeqs[key]
+        notKept(STRINGS.image.errors[error?.reason] || STRINGS.image.errors.unreadable)
+      },
+    )
+  }
+
+  onImageFile = (id, file) => this.readImage(id, file)
+
+  onCoverImageFile = (file) => this.readImage(COVER_ID, file)
+
+  // An image pasted or dropped on the report, not onto a place for one: the selected Image block's, the cover's while
+  // it's selected, or else a new Image block's, after the selected block (or at the end). A file that can't be an image
+  // here makes no block: why is said over the report.
+  takeImage = (file) => {
+    const report = this.getLatestReport()
+    const { selectedId } = this.state
+    if (selectedId === COVER_ID && this.showsCoverSheet(report)) {
+      this.readImage(COVER_ID, file)
+      return
+    }
+    const selected = report.blocks.find((block) => block.id === selectedId)
+    if (selected?.type === 'image') {
+      this.readImage(selected.id, file)
+      return
+    }
+    const problem = imageFileProblem(file)
+    if (problem) {
+      this.setState({ notice: STRINGS.image.notAdded(STRINGS.image.errors[problem]) })
+      return
+    }
+    const block = createBlock('image')
+    this.change(insertBlock(report, block, selected?.id))
+    this.setState({ selectedId: block.id, details: null, notice: null }, () => this.scrollToBlock(block.id))
+    this.readImage(block.id, file, { madeForIt: true })
+  }
+
+  // Whether the editor is what's shown, where an image can go.
+  isEditing = () => this.canEditImages() && !this.state.previewOpen
+
+  // An image pasted anywhere but into words goes into the report (takeImage).
+  onPaste = (e) => {
+    if (!this.isEditing()) {
+      return
+    }
+    const target = e.target
+    if (/^(INPUT|TEXTAREA|SELECT)$/.test(target?.tagName || '') || target?.isContentEditable) {
+      return
+    }
+    const file = imageFileOf(e.clipboardData)
+    if (file) {
+      e.preventDefault()
+      this.takeImage(file)
+    }
+  }
+
+  // A file dragged over the builder is caught where an image can't go too, so dropping it doesn't open it in the
+  // browser in the page's place.
+  onDragOver = (e) => {
+    if (this.canEditImages() && carriesFiles(e.dataTransfer)) {
+      e.preventDefault()
+      e.dataTransfer.dropEffect = this.isEditing() ? 'copy' : 'none'
+    }
+  }
+
+  // An image dropped anywhere but onto a place for one goes into the report (takeImage).
+  onDrop = (e) => {
+    if (!this.canEditImages() || !carriesFiles(e.dataTransfer)) {
+      return
+    }
+    e.preventDefault()
+    const file = imageFileOf(e.dataTransfer)
+    if (file && this.isEditing()) {
+      this.takeImage(file)
+    }
+  }
+
   onZoomChange = (zoom) => {
     this.setState({ zoom })
     storeZoom(zoom)
@@ -929,12 +1134,14 @@ export class ReportBuilderWithoutTheme extends React.Component {
       })
   }
 
-  // A question asked on a Data block: asked once, and its answer kept as the block's capture, marked askedHere
-  // so it can be asked again (Rerun). Asked again, the answer keeps the block's table and chart settings, as the
-  // block has them when it comes. A failed question stays with the block, with why, to be fixed and asked again. The
-  // answer is dropped if the block is gone or filled by then, and the request stopped if the builder goes away.
-  // Resolves with true once the answer is kept, false when the question didn't answer, and null when it wasn't asked
-  // (one is on its way already), was stopped, or its answer was dropped.
+  // A question asked on a Data block: asked once, and its answer kept as the block's capture, marked askedHere (asked
+  // in the builder). Asked again (Rerun, where blockView's canRerun says it can be), the answer keeps the block's table
+  // and chart settings, as the block has them when it comes, and the block is marked askedHere too: its answer was
+  // asked here now. A failed question stays with the block, with why, to be fixed and asked again. The answer is
+  // dropped if the block is gone or filled by then, and the request stopped if the builder goes away. Resolves with
+  // true once the answer is kept, false when the question didn't answer, and null when it wasn't asked (one is on its
+  // way already), was stopped, or its answer was dropped. A rerun resolves with NOTHING_TO_RERUN when, by the time its
+  // answer comes, its block is gone, or no longer asks that question or can't be rerun.
   //
   // It's asked with the report's filter lock (model/filterLocks.js), and its answer dropped if the lock has changed
   // by the time it comes back: it would be for the old one.
@@ -978,15 +1185,15 @@ export class ReportBuilderWithoutTheme extends React.Component {
       this.setPending(id, null)
       const report = this.getLatestReport()
       const target = report.blocks.find((block) => block.id === id)
+      // A rerun only while the block still asks this question and can be rerun.
+      if (rerun && !(canRerun(target) && target.source.query === query)) {
+        return NOTHING_TO_RERUN
+      }
       if (!target || target.type !== 'data' || filterLocksKey(report.sessionFilterLocks) !== lock) {
         return null
       }
       if (rerun) {
-        // Only while the block still asks this question.
-        if (!target.askedHere || target.source?.type !== 'query' || target.source.query !== query) {
-          return null
-        }
-        this.change(updateBlock(report, id, { capture: result.capture }))
+        this.change(updateBlock(report, id, { capture: result.capture, askedHere: true }))
         return true
       }
       if (target.source || target.capture) {
@@ -1008,7 +1215,7 @@ export class ReportBuilderWithoutTheme extends React.Component {
 
   onRerun = (id) => {
     const block = this.getLatestReport().blocks.find((b) => b.id === id)
-    if (isRerunnable(block)) {
+    if (canRerun(block)) {
       this.askQuestion(id, block.source.query, { rerun: true })
     }
   }
@@ -1025,7 +1232,7 @@ export class ReportBuilderWithoutTheme extends React.Component {
       return
     }
     const ids = this.getLatestReport()
-      .blocks.filter(isRerunnable)
+      .blocks.filter(canRerun)
       .map((block) => block.id)
     if (!ids.length) {
       return
@@ -1043,7 +1250,7 @@ export class ReportBuilderWithoutTheme extends React.Component {
       job.next += 1
       const block = this.getLatestReport().blocks.find((b) => b.id === id)
       let asking
-      if (!isRerunnable(block)) {
+      if (!canRerun(block)) {
         // Taken out, or asking something else, since: there's nothing of it to rerun.
         asking = Promise.resolve(NOTHING_TO_RERUN)
       } else if (this.pendingSeqs[id]) {
@@ -1377,26 +1584,30 @@ export class ReportBuilderWithoutTheme extends React.Component {
     // How the palette and details layer describe a Data block made here: with the host's tile picker or not.
     const fill = onPickTiles ? 'tiles' : 'ask'
     const canAnalyze = !!this.props.enableAnalysis
+    const images = !!this.props.enableCoverAndImages
     const selected = report.blocks.find((block) => block.id === selectedId) || null
     const runAt = run && run.status !== 'running' ? run.runAt : null
-    const { editorPages } = this.state
+    const { editorPages, imageWork } = this.state
+    // The cover, as the editor's first page (enableCoverAndImages): selected, its settings are in the panel.
+    const coverShown = this.showsCoverSheet(report)
+    const coverSelected = coverShown && selectedId === COVER_ID
+    const defaults = coverDefaults(report, this.props.userName)
     // What prints before the content pages, for the editor's page numbers (as the preview counts them).
     const frontPages =
       (report.page.coverPage ? 1 : 0) +
       (report.page.tableOfContents && report.blocks.some((block) => block.type === 'heading' && isPrintable(block))
         ? 1
         : 0)
+    // A Data block made here is filled by running, or by a question asked (or tiles picked) here; otherwise data comes
+    // with "Add to Report…". An analysis needs Auto Analyze (enableAnalysis), and an image enableCoverAndImages.
+    const offered = { data: canRun || canCapture, analysis: canAnalyze, image: images }
     return (
       <>
         <Palette
           openType={details?.type}
           onOpen={this.openDetails}
           onGetStarted={this.props.onGetStarted}
-          // A Data block made here is filled by running, or by a question asked (or tiles picked) here;
-          // otherwise data comes with "Add to Report…". An analysis needs Auto Analyze (enableAnalysis).
-          types={BLOCK_TYPES.filter((type) =>
-            type === 'data' ? canRun || canCapture : type === 'analysis' ? canAnalyze : true,
-          )}
+          types={BLOCK_TYPES.filter((type) => offered[type] ?? true)}
           note={
             canRun
               ? STRINGS.paletteNote
@@ -1420,6 +1631,30 @@ export class ReportBuilderWithoutTheme extends React.Component {
             enableApproval={!!this.props.enableApproval}
           />
           <ZoomFrame zoom={this.state.zoom} onFit={this.onFit}>
+            {coverShown ? (
+              <CoverSheet
+                report={report}
+                geometry={geometry}
+                branding={branding}
+                selected={coverSelected}
+                onSelect={this.onSelect}
+                enableApproval={!!this.props.enableApproval}
+                generated={formatPrintedDate(new Date().toISOString())}
+                dataAsOf={runAt ? formatPrintedDate(runAt, { time: true }) : ''}
+                hasData={canRun && hasDataBlocks(report)}
+                defaults={defaults}
+                template={!!this.props.isTemplate}
+                edit={{
+                  onTitleChange: this.onTitleChange,
+                  onPartChange: this.onCoverPart,
+                  onImageFile: this.onCoverImageFile,
+                  imageWork: imageWork[COVER_ID],
+                  richEditor: this.state.richEditor,
+                  richBlockId: this.state.richBlockId,
+                  onFormattingLeave: this.onFormattingBarLeave,
+                }}
+              />
+            ) : null}
             <Sheet
               report={report}
               views={views}
@@ -1454,6 +1689,10 @@ export class ReportBuilderWithoutTheme extends React.Component {
               lockLabel={this.props.filterLockLabels?.title}
               onPreview={this.openPrintPreview}
               onFrontMatterSettings={this.onFrontMatterSettings}
+              onCaptionChange={images ? this.onCaptionChange : undefined}
+              onImageFile={images ? this.onImageFile : undefined}
+              imageWork={imageWork}
+              coverShown={coverShown}
             />
           </ZoomFrame>
         </main>
@@ -1492,6 +1731,14 @@ export class ReportBuilderWithoutTheme extends React.Component {
               targets={selected?.type === 'analysis' ? getAnalysisTargets(report.blocks, views) : undefined}
               onAnalyze={canAnalyze ? this.onAnalyze : undefined}
               pending={selected ? pending[selected.id] : undefined}
+              onImageFile={images ? this.onImageFile : undefined}
+              imageWork={selected ? imageWork[selected.id] : undefined}
+              coverSelected={coverSelected}
+              coverDefaults={defaults}
+              isTemplate={!!this.props.isTemplate}
+              coverImageWork={imageWork[COVER_ID]}
+              onCoverImageFile={this.onCoverImageFile}
+              onCoverPart={this.onCoverPart}
             />
           </>
         ) : null}
@@ -1510,7 +1757,24 @@ export class ReportBuilderWithoutTheme extends React.Component {
     )
   }
 
-  // The line over the report for Rerun all: how it's going, how many didn't answer, or how many have no answer yet.
+  // Why the line over the report offers Rerun all, if it does: questions answered before the report's filter lock
+  // changed, answers added from the Query view with another lock than the report's, or questions with no answer yet.
+  // Rerun all asks every question with the lock the report has now.
+  rerunAllPrompt = (report) => {
+    const R = STRINGS.rerunAll
+    const lock = summarizeFilterLocks(report.sessionFilterLocks)
+    if (this.answeredBeforeLockChange(report)) {
+      return lock ? R.lockChanged(lock) : R.lockRemoved
+    }
+    const otherLock = this.answersForOtherLock(report)
+    if (otherLock) {
+      return lock ? R.otherLock(otherLock, lock) : R.lockOnAnswers(otherLock)
+    }
+    const unanswered = report.blocks.filter((block) => canRerun(block) && !isCapture(block.capture)).length
+    return unanswered ? R.unanswered(unanswered) : null
+  }
+
+  // The line over the report for Rerun all: how it's going, how many didn't answer, or why to rerun them.
   renderRerunAll = (report) => {
     if (!this.canRerunAll()) {
       return null
@@ -1525,17 +1789,11 @@ export class ReportBuilderWithoutTheme extends React.Component {
     } else if (rerunAll?.failed) {
       text = R.failed(rerunAll.failed, rerunAll.total)
       action = { label: R.dismiss, onClick: this.dismissRerunAll, test: 'report-builder-rerun-all-dismiss' }
-    } else if (this.answeredBeforeLockChange(report)) {
-      // Answered before the report's filter lock changed: Rerun all asks every question with the lock it has now.
-      const lock = summarizeFilterLocks(report.sessionFilterLocks)
-      text = lock ? R.lockChanged(lock) : R.lockRemoved
-      action = { label: R.action, onClick: this.rerunAll, test: 'report-builder-rerun-all-start' }
     } else {
-      const unanswered = report.blocks.filter((block) => isRerunnable(block) && !isCapture(block.capture)).length
-      if (!unanswered) {
+      text = this.rerunAllPrompt(report)
+      if (!text) {
         return null
       }
-      text = R.unanswered(unanswered)
       action = { label: R.action, onClick: this.rerunAll, test: 'report-builder-rerun-all-start' }
     }
     return (
@@ -1570,6 +1828,9 @@ export class ReportBuilderWithoutTheme extends React.Component {
             className={`${RB}${this.props.className ? ` ${this.props.className}` : ''}`}
             data-mode={previewOpen ? 'preview' : 'edit'}
             onKeyDown={this.onKeyDown}
+            onPaste={this.onPaste}
+            onDragOver={this.onDragOver}
+            onDrop={this.onDrop}
             data-test='report-builder'
           >
             {this.props.fontStylesheetUrl ? <link rel='stylesheet' href={this.props.fontStylesheetUrl} /> : null}
@@ -1604,7 +1865,7 @@ export class ReportBuilderWithoutTheme extends React.Component {
               onBranding={this.canEditBranding() ? this.openBranding : undefined}
               onSaveAsTemplate={this.props.onSaveAsTemplate}
               onRerunAll={
-                this.canRerunAll() && !this.state.rerunAll?.running && report.blocks.some(isRerunnable)
+                this.canRerunAll() && !this.state.rerunAll?.running && report.blocks.some(canRerun)
                   ? this.rerunAll
                   : undefined
               }
@@ -1651,6 +1912,9 @@ export class ReportBuilderWithoutTheme extends React.Component {
                   onFit={this.onFit}
                   enableApproval={!!this.props.enableApproval}
                   approval={approval}
+                  coverDetails={!!this.props.enableCoverAndImages}
+                  userName={this.props.userName}
+                  isTemplate={!!this.props.isTemplate}
                 />
               ) : (
                 this.renderEditor({ report, views, geometry, branding })

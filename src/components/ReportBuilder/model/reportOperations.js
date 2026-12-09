@@ -118,7 +118,7 @@ export const setDataSource = (report, id, source) => updateBlock(report, id, { s
 
 // A data block given a new answer: its source and capture change together (a capture without its source
 // doesn't print), and how it's shown starts again from that answer — its rows as given, no chosen display.
-// `askedHere` marks a question asked in the builder, which can be asked again (Rerun).
+// `askedHere` marks a question asked in the builder, which Rerun can always ask again (blockView's canRerun).
 export const replaceDataSource = (report, id, { source, capture, rows, askedHere = false }) =>
   withBlocks(
     report,

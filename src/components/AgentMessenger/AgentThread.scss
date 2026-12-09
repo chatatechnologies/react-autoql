@@ -223,6 +223,26 @@
   }
 }
 
+.react-autoql-agent-thinking-text {
+  min-width: 0;
+  color: var(--am-t2);
+  font-size: 0.8125rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  animation: react-autoql-agent-thinking-text-in 0.3s ease;
+}
+
+@keyframes react-autoql-agent-thinking-text-in {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
 @keyframes react-autoql-agent-dot {
   0%,
   60%,
@@ -280,7 +300,8 @@
 
 @media (prefers-reduced-motion: reduce) {
   .react-autoql-agent-scroll-to-bottom,
-  .react-autoql-agent-thinking-dots span {
+  .react-autoql-agent-thinking-dots span,
+  .react-autoql-agent-thinking-text {
     animation: none;
   }
 }
