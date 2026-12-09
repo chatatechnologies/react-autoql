@@ -129,6 +129,8 @@ export default class NotificationQueryResponse extends React.Component {
             popoverAlign='end'
             enableMagicWand={this.props.enableMagicWand}
             showMagicWandQuoteButton={this.props.showMagicWandQuoteButton}
+            // A notification's data is a stored result, not a live query, so it is summarized without a query id
+            summarizeWithoutQueryID={true}
             enableBillingGate={this.props.enableBillingGate}
             onQuotaExceeded={this.props.onQuotaExceeded}
           />

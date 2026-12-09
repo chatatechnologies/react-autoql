@@ -1149,6 +1149,10 @@ export class DataMessenger extends React.Component {
           enableCustomColumns={this.props.enableCustomColumns}
           enableCyclicalDates={this.props.enableCyclicalDates}
           valueActionCallbacks={this.props.valueActionCallbacks}
+          enableMagicWand={this.props.enableMagicWand}
+          showMagicWandQuoteButton={this.props.showMagicWandQuoteButton}
+          enableBillingGate={this.props.enableBillingGate}
+          onQuotaExceeded={this.props.onQuotaExceeded}
         />
       </ErrorBoundary>
     )

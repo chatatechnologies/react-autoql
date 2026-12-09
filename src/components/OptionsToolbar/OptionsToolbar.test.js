@@ -1084,6 +1084,24 @@ describe('billing gate (enableBillingGate)', () => {
 
     queryOutputComponent.unmount()
   })
+
+  test('summarizing without a query id passes through to the summary modal and hides the quote button', () => {
+    const { wrapper, queryOutputComponent } = setup(
+      { showMagicWandQuoteButton: true, summarizeWithoutQueryID: true },
+      { initialDisplayType: 'table' },
+    )
+    const instance = wrapper.instance()
+
+    expect(instance.renderSummaryModal().props.summarizeWithoutQueryID).toBe(true)
+
+    const popoverContentElement = instance.renderSummaryPopoverContent()
+    const focusPromptElement = popoverContentElement.props.children.find(
+      (child) => child && child.type && child.type.name === 'FocusPromptPopoverContent',
+    )
+    expect(focusPromptElement.props.showQuoteButton).toBe(false)
+
+    queryOutputComponent.unmount()
+  })
 })
 
 // While an answer's rows are a preview, every option that reads them would hand ten
