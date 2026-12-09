@@ -220,6 +220,9 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
   const applyReplayRef = useRef(null)
   // The dimming for what's focused (called again when the graph is rebuilt)
   const applyFocusRef = useRef(null)
+  // Arrowhead marker ids, unique to this chart: a url(#id) resolves to the first in the document, which could be
+  // another chart's (eg. a hidden dashboard tile's)
+  const arrowheadIdRef = useRef(`network-arrowhead-${uuid()}`)
   // Each drawn link by its key and node by its id, and the links and nodes drawn in full for the period shown
   // (null: all of them), so a period only touches what changes
   const linkElementsRef = useRef(new Map())
@@ -1543,7 +1546,7 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       const marker = svg
         .append('defs')
         .append('marker')
-        .attr('id', 'arrowhead')
+        .attr('id', arrowheadIdRef.current)
         .attr('viewBox', '0 -5 10 10')
         .attr('refX', 10)
         .attr('refY', 0)
@@ -1562,7 +1565,7 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       const dimmedMarker = svg
         .select('defs')
         .append('marker')
-        .attr('id', 'arrowhead-unfocused')
+        .attr('id', `${arrowheadIdRef.current}-unfocused`)
         .attr('viewBox', '0 -5 10 10')
         .attr('refX', 10)
         .attr('refY', 0)
@@ -1924,7 +1927,7 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
         .style('stroke-width', (d) => d.originalStrokeWidth)
         .style('outline', 'none')
         .style('pointer-events', 'none') // Let hover layer handle pointer events
-        .attr('marker-end', 'url(#arrowhead)')
+        .attr('marker-end', `url(#${arrowheadIdRef.current})`)
 
       linkSelectionRef.current = linkSelection
       linkElementsRef.current = new Map()
@@ -2794,7 +2797,8 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
         dimmed ? element.setAttribute(attribute, FOCUS_DIMMED_OPACITY) : element.removeAttribute(attribute),
       )
       if (attributes.length === 1) {
-        element.setAttribute('marker-end', dimmed ? 'url(#arrowhead-unfocused)' : 'url(#arrowhead)')
+        const markerId = dimmed ? `${arrowheadIdRef.current}-unfocused` : arrowheadIdRef.current
+        element.setAttribute('marker-end', `url(#${markerId})`)
       }
     }
     nodeElementsRef.current.forEach((element, id) => {

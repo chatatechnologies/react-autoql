@@ -36,6 +36,17 @@ describe('filterNetworkRows', () => {
     expect(result.nodeCount).toBe(3)
   })
 
+  test('the minimum amount is by size, so a large negative link is kept', () => {
+    const negative = [['Fay', 'Gus', -500]]
+    expect(filterNetworkRows([...rows, ...negative], networkColumns, { minAmount: 30 }).rows).toEqual([
+      rows[0],
+      rows[1],
+      rows[3],
+      rows[4],
+      ...negative,
+    ])
+  })
+
   test('a link of zero amounts is under a minimum amount of 1', () => {
     const zero = [
       ['Fay', 'Gus', 0],

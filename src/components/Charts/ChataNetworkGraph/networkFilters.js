@@ -43,7 +43,7 @@ export const filterNetworkRows = (rows = [], networkColumns, { maxNodes, minAmou
   }
   const amountLinks = []
   links.forEach((link, key) => {
-    if (hasMinAmount && link.weight < Number(minAmount)) {
+    if (hasMinAmount && Math.abs(link.weight) < Number(minAmount)) {
       return
     }
     amountLinks.push(key)
