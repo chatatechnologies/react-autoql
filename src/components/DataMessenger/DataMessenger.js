@@ -103,6 +103,10 @@ export class DataMessenger extends React.Component {
       isResizing: false,
       isWindowResizing: false,
       placement: this.getPlacementProp(props.placement),
+      // Which side of the window the handle was dragged to and how far along it, and the
+      // translate that puts it there - see onHandlePointerDown. Undefined until it's moved.
+      handlePosition: undefined,
+      handleTranslate: undefined,
       isOptionsDropdownOpen: false,
       selectedValueLabel: undefined,
       isSizeMaximum: false,
@@ -134,6 +138,7 @@ export class DataMessenger extends React.Component {
     showHandle: PropTypes.bool,
     handleImage: PropTypes.string,
     handleStyles: PropTypes.shape({}),
+    enableHandleDrag: PropTypes.bool,
     shiftScreen: PropTypes.bool,
     userDisplayName: PropTypes.string,
     clearOnClose: PropTypes.bool,
@@ -242,6 +247,7 @@ export class DataMessenger extends React.Component {
     showHandle: true,
     handleImage: undefined,
     handleStyles: undefined,
+    enableHandleDrag: true,
     shiftScreen: false,
     userDisplayName: 'there',
     clearOnClose: false,
@@ -326,6 +332,9 @@ export class DataMessenger extends React.Component {
 
       if (this.props.placement !== prevProps.placement) {
         nextState.placement = this.getPlacementProp(this.props.placement)
+        // A new placement moves the handle's resting spot, so it starts over from there
+        nextState.handlePosition = undefined
+        nextState.handleTranslate = undefined
       }
       if (this.state.isSizeMaximum !== prevState.isSizeMaximum) {
         this.forceUpdate()
@@ -371,6 +380,7 @@ export class DataMessenger extends React.Component {
       window.removeEventListener('resize', this.onWindowResize)
       this.stopResizingDrawer()
       this.stopTrackingPillPointer()
+      this.stopDraggingHandle()
 
       clearTimeout(this.windowResizeTimer)
       clearTimeout(this.executeQueryTimeout)
@@ -411,6 +421,7 @@ export class DataMessenger extends React.Component {
       this.setState({
         isWindowResizing: false,
       })
+      this.placeHandle()
     }, 300)
   }
 
@@ -540,8 +551,11 @@ export class DataMessenger extends React.Component {
           ref={(r) => (this.drawerHandle = r)}
           className={`drawer-handle
             ${this.state.isVisible ? ' hide' : ''}
-            ${this.props.handleImage ? '' : ' default-logo'}`}
-          style={this.props.handleStyles}
+            ${this.props.handleImage ? '' : ' default-logo'}
+            ${this.props.enableHandleDrag ? ' draggable' : ''}`}
+          style={{ ...this.props.handleStyles, translate: this.getHandleTranslateStyle(this.state.handleTranslate) }}
+          onPointerDown={this.props.enableHandleDrag ? this.onHandlePointerDown : undefined}
+          onClickCapture={this.onHandleClickCapture}
           data-test='data-messenger-handle'
         >
           {this.props.handleImage ? (
@@ -555,6 +569,232 @@ export class DataMessenger extends React.Component {
       )
     }
     return false
+  }
+
+  // The handle can be dragged out of the way of whatever the host page has under it.
+  // It moves freely while held, and on release snaps to the nearest side of the window
+  // with a small bounce. Only the handle moves - the drawer still opens from its own
+  // placement. Where it was put lasts until the page reloads.
+  HANDLE_DRAG_THRESHOLD = 4
+  HANDLE_EDGE_MARGIN = 8
+  HANDLE_BOUNCE_PX = 6
+  HANDLE_BOUNCE_DURATION = 420
+
+  getHandleTranslateStyle = (translate) => (translate ? `${translate.x}px ${translate.y}px` : undefined)
+
+  // The handle element itself. rc-drawer replaces the handle's ref with its own, so it's
+  // found through the drawer's id instead.
+  getHandleElement = () =>
+    document.querySelector?.(`#react-autoql-drawer-${this.COMPONENT_KEY} .drawer-handle`) ?? undefined
+
+  getViewportSize = () => ({
+    width: document.documentElement.clientWidth || window.innerWidth,
+    height: document.documentElement.clientHeight || window.innerHeight,
+  })
+
+  // Where the handle sits with no translate
+  getHandleRestingRect = (el, translate) => {
+    const rect = el.getBoundingClientRect()
+    return {
+      left: rect.left - translate.x,
+      right: rect.right - translate.x,
+      top: rect.top - translate.y,
+      bottom: rect.bottom - translate.y,
+    }
+  }
+
+  // How far in from the drawer's edge the handle rests, so it sits the same distance in
+  // from whichever side it's snapped to
+  getHandleInset = (resting) => {
+    const { width, height } = this.getViewportSize()
+    switch (this.getPlacementProp()) {
+      case 'left':
+        return resting.left
+      case 'top':
+        return resting.top
+      case 'bottom':
+        return height - resting.bottom
+      default:
+        return width - resting.right
+    }
+  }
+
+  // The translate that puts the handle on `side`, `along` px from that side's start (its
+  // top, or its left for the top and bottom sides), kept inside the window
+  getHandleTranslateFor = ({ side, along }, resting) => {
+    const { width, height } = this.getViewportSize()
+    const handleWidth = resting.right - resting.left
+    const handleHeight = resting.bottom - resting.top
+    const inset = Math.max(this.getHandleInset(resting), 0)
+    const margin = this.HANDLE_EDGE_MARGIN
+    const clamp = (value, max) => Math.min(Math.max(value, margin), max - margin)
+
+    let left
+    let top
+    if (side === 'left' || side === 'right') {
+      top = clamp(along, height - handleHeight)
+      left = side === 'left' ? inset : width - inset - handleWidth
+    } else {
+      left = clamp(along, width - handleWidth)
+      top = side === 'top' ? inset : height - inset - handleHeight
+    }
+
+    return { x: Math.round(left - resting.left), y: Math.round(top - resting.top) }
+  }
+
+  // Re-fits a moved handle to the window. Skipped while the drawer is open, since the
+  // handle travels with the drawer's edge then - see onDrawerAfterVisibleChange.
+  placeHandle = () => {
+    const { handlePosition, handleTranslate } = this.state
+    if (!handlePosition || this.isOpen()) {
+      return
+    }
+
+    const el = this.getHandleElement()
+    if (!el) {
+      return
+    }
+
+    const resting = this.getHandleRestingRect(el, handleTranslate ?? { x: 0, y: 0 })
+    const translate = this.getHandleTranslateFor(handlePosition, resting)
+    if (translate.x !== handleTranslate?.x || translate.y !== handleTranslate?.y) {
+      this.setState({ handleTranslate: translate })
+    }
+  }
+
+  onDrawerAfterVisibleChange = (isOpen) => {
+    if (!isOpen) {
+      this.placeHandle()
+    }
+  }
+
+  onHandlePointerDown = (e) => {
+    // Only the main button drags - a right or middle press is left to the browser
+    if (e.button !== 0) {
+      return
+    }
+
+    // Caught mid-bounce, it carries on from where it was going to land
+    this.handleBounce?.cancel()
+
+    const el = e.currentTarget
+    const current = this.state.handleTranslate ?? { x: 0, y: 0 }
+    const resting = this.getHandleRestingRect(el, current)
+    const { width, height } = this.getViewportSize()
+    const margin = this.HANDLE_EDGE_MARGIN
+
+    this.didDragHandle = false
+    this.handleDrag = {
+      el,
+      startX: e.clientX,
+      startY: e.clientY,
+      current,
+      resting,
+      bounds: {
+        minX: margin - resting.left,
+        maxX: width - margin - resting.right,
+        minY: margin - resting.top,
+        maxY: height - margin - resting.bottom,
+      },
+      isDragging: false,
+    }
+
+    document.addEventListener('pointermove', this.onHandlePointerMove)
+    document.addEventListener('pointerup', this.stopDraggingHandle)
+    document.addEventListener('pointercancel', this.stopDraggingHandle)
+  }
+
+  onHandlePointerMove = (e) => {
+    const drag = this.handleDrag
+    if (!drag) {
+      return
+    }
+
+    const dx = e.clientX - drag.startX
+    const dy = e.clientY - drag.startY
+
+    // A press only becomes a drag once the pointer moves a few px, so a slightly shaky
+    // click still opens the drawer
+    if (!drag.isDragging) {
+      if (Math.max(Math.abs(dx), Math.abs(dy)) <= this.HANDLE_DRAG_THRESHOLD) {
+        return
+      }
+      drag.isDragging = true
+      this.didDragHandle = true
+      drag.el.classList.add('dragging')
+    }
+
+    const { bounds } = drag
+    drag.x = Math.min(Math.max(drag.current.x + dx, bounds.minX), bounds.maxX)
+    drag.y = Math.min(Math.max(drag.current.y + dy, bounds.minY), bounds.maxY)
+    drag.el.style.translate = this.getHandleTranslateStyle(drag)
+  }
+
+  stopDraggingHandle = () => {
+    document.removeEventListener('pointermove', this.onHandlePointerMove)
+    document.removeEventListener('pointerup', this.stopDraggingHandle)
+    document.removeEventListener('pointercancel', this.stopDraggingHandle)
+
+    const drag = this.handleDrag
+    this.handleDrag = undefined
+    if (!drag?.isDragging) {
+      return
+    }
+
+    // Snaps to whichever side of the window its centre is closest to
+    const { el, resting, x, y } = drag
+    const { width, height } = this.getViewportSize()
+    const centerX = (resting.left + resting.right) / 2 + x
+    const centerY = (resting.top + resting.bottom) / 2 + y
+    const distances = { left: centerX, right: width - centerX, top: centerY, bottom: height - centerY }
+    const side = Object.keys(distances).reduce((closest, s) => (distances[s] < distances[closest] ? s : closest))
+    const along = side === 'left' || side === 'right' ? resting.top + y : resting.left + x
+
+    const handlePosition = { side, along }
+    const translate = this.getHandleTranslateFor(handlePosition, resting)
+
+    el.classList.remove('dragging')
+    el.style.translate = this.getHandleTranslateStyle(translate)
+    this.bounceHandle(el, { x, y }, translate, side)
+
+    if (this._isMounted) {
+      this.setState({ handlePosition, handleTranslate: translate })
+    }
+  }
+
+  // Slides onto the side, runs a few px into it, and settles back. A fixed overshoot
+  // rather than an overshooting easing, which would scale with how far it travels.
+  bounceHandle = (el, from, to, side) => {
+    if (!el.animate || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      return
+    }
+
+    const bounce = this.HANDLE_BOUNCE_PX
+    const past = {
+      left: { x: to.x - bounce, y: to.y },
+      right: { x: to.x + bounce, y: to.y },
+      top: { x: to.x, y: to.y - bounce },
+      bottom: { x: to.x, y: to.y + bounce },
+    }[side]
+
+    this.handleBounce = el.animate(
+      [
+        { translate: this.getHandleTranslateStyle(from), easing: 'cubic-bezier(0.4, 0, 0.6, 1)' },
+        { translate: this.getHandleTranslateStyle(past), offset: 0.6, easing: 'ease-out' },
+        { translate: this.getHandleTranslateStyle(to) },
+      ],
+      { duration: this.HANDLE_BOUNCE_DURATION },
+    )
+  }
+
+  // The click that ends a drag isn't a click on the handle. It's stopped before it
+  // reaches rc-drawer's own onClick, which is what toggles the drawer.
+  onHandleClickCapture = (e) => {
+    if (this.didDragHandle) {
+      this.didDragHandle = false
+      e.stopPropagation()
+      e.preventDefault()
+    }
   }
 
   getDrawerHeight = () => {
@@ -1479,6 +1719,7 @@ export class DataMessenger extends React.Component {
           width={this.getDrawerWidth()}
           height={this.getDrawerHeight()}
           onChange={this.onDrawerChange}
+          afterVisibleChange={this.onDrawerAfterVisibleChange}
           maskClosable={true}
           handler={this.getHandleProp()}
           level={this.props.shiftScreen ? 'all' : null}
