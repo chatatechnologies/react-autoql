@@ -869,6 +869,26 @@ describe('deleting a message removes its query from the session context', () => 
       expect(wrapper.state('messages').map((m) => m.id)).toEqual(['res-2', 'req-2', 'res-3'])
     })
 
+    test('a newer question that never reached the history (an error) does not block deleting the last answered one', () => {
+      const withFailedQuestion = [
+        ...twoQuestions,
+        { id: 'req-3', isResponse: false, queryMessageID: 'q-msg-3', content: 'bad query' },
+        { id: 'res-4', isResponse: true, queryMessageID: 'q-msg-3', content: 'Something went wrong' },
+      ]
+      const wrapper = setup({ isSessionTab: true, querySessionId: 'session-1' })
+      wrapper.setState({ messages: withFailedQuestion })
+
+      expect(getDeleteEnabled(wrapper)).toEqual({
+        'req-1': false,
+        'res-1': false,
+        'res-2': true,
+        'req-2': true,
+        'res-3': true,
+        'req-3': true,
+        'res-4': true,
+      })
+    })
+
     test('enableMessageDelete={false} still hides it everywhere', () => {
       const wrapper = setup({ isSessionTab: true, querySessionId: 'session-1', enableMessageDelete: false })
       wrapper.setState({ messages: twoQuestions })

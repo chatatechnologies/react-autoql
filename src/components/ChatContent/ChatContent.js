@@ -1161,19 +1161,25 @@ export default class ChatContent extends React.Component {
     return !!response?.data?.data?.items
   }
 
-  getLatestQueryMessageID = () =>
-    [...this.state.messages].reverse().find((message) => !!message.queryMessageID)?.queryMessageID
+  // The questions that reached the session's history: the ones whose answer has a query id, oldest first
+  getHistoryQueryMessageIDs = () => [
+    ...new Set(
+      this.state.messages
+        .filter((message) => message.queryMessageID && message.response?.data?.data?.query_id)
+        .map((message) => message.queryMessageID),
+    ),
+  ]
 
-  // In a session only the latest question can be deleted, since the backend can only
-  // drop the last turn of the session's history. Messages that aren't part of a
-  // question (drilldowns, notices) were never in that history, so they stay deletable.
+  // In a session only the latest question in the history can be deleted, since the
+  // backend can only drop the last turn of the session's history. Messages that never
+  // reached that history (drilldowns, notices, failed questions) stay deletable.
   // A plain thread has no history, so anything can be deleted there.
-  canDeleteMessage = (message, latestQueryMessageID = this.getLatestQueryMessageID()) => {
-    if (!this.props.querySessionId || !message?.queryMessageID) {
+  canDeleteMessage = (message, historyQueryMessageIDs = this.getHistoryQueryMessageIDs()) => {
+    if (!this.props.querySessionId || !historyQueryMessageIDs.includes(message?.queryMessageID)) {
       return true
     }
 
-    return message.queryMessageID === latestQueryMessageID
+    return message.queryMessageID === historyQueryMessageIDs[historyQueryMessageIDs.length - 1]
   }
 
   deleteMessage = (id) => {
@@ -1906,7 +1912,7 @@ export default class ChatContent extends React.Component {
       queryInputOpacity = '0'
     }
 
-    const latestQueryMessageID = this.getLatestQueryMessageID()
+    const historyQueryMessageIDs = this.getHistoryQueryMessageIDs()
 
     return (
       <ErrorBoundary>
@@ -1927,7 +1933,7 @@ export default class ChatContent extends React.Component {
             >
               <div className='chat-content-container'>
                 {messages.map((message) => {
-                  const canDelete = this.canDeleteMessage(message, latestQueryMessageID)
+                  const canDelete = this.canDeleteMessage(message, historyQueryMessageIDs)
                   return (
                     <ChatMessage
                       key={message.id}
