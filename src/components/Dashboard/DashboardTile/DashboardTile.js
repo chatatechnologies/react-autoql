@@ -48,6 +48,8 @@ import {
   getTileScopedAuthentication,
   getTileScopedAutoQLConfig,
   normalizeTileAxisSorts,
+  getResetTile,
+  getTileResetClears,
 } from '../tileQueryConfig'
 
 import './DashboardTile.scss'
@@ -761,20 +763,11 @@ export class DashboardTile extends React.Component {
           const hasValidCurrentDataConfig = this.hasValidDataConfig(currentTile.dataConfig)
 
           if (isReset) {
-            // props.tile is stale during reset — only update display-type fields; clear the rest to match the zeroed tile.
-            this.savedTileConfig = {
+            // props.tile is stale during reset — only take its display type; everything a reset clears stays cleared.
+            this.savedTileConfig = getResetTile({
               ...this.savedTileConfig,
               displayType: currentTile.displayType || this.savedTileConfig.displayType,
-              columns: [],
-              tableFilters: [],
-              aggConfig: undefined,
-              dataConfig: undefined,
-              axisSorts: undefined,
-              networkColumnConfig: undefined,
-              columnOrder: undefined,
-              frozenColumns: undefined,
-              columnVisibility: undefined,
-            }
+            })
           } else {
             this.savedTileConfig = {
               ...this.savedTileConfig,
@@ -930,62 +923,40 @@ export class DashboardTile extends React.Component {
     const queryChanged = this.props.tile.query !== query
     const skipValidation = skipQueryValidation || (this.props.tile.skipQueryValidation && !queryChanged)
 
+    // A new query gets a clean tile, same as a reset: every view setting was made for the old query's columns.
+    const clearsView = isReset || queryChanged
+
     const queryValidationSelections =
       userSelection || (queryChanged ? undefined : this.props.tile?.queryValidationSelections)
 
-    // Use saved config as fallback if props haven't been updated yet (e.g., after error restoration)
-    // Check if dataConfig actually has valid values (not just an object with undefined properties)
-    const propsDataConfig = this.props.tile.dataConfig
-    const hasValidPropsDataConfig =
-      propsDataConfig && (propsDataConfig.tableConfig != null || propsDataConfig.pivotTableConfig != null)
-    const dataConfig = queryChanged
-      ? undefined
-      : hasValidPropsDataConfig
-      ? propsDataConfig
-      : this.savedTileConfig.dataConfig
-
-    // isReset: use empty arrays since props may carry stale values before parent re-renders.
-    const columns = isReset ? [] : queryChanged ? undefined : this.props.tile.columns || this.savedTileConfig.columns
-    const tableFilters = isReset
-      ? []
-      : queryChanged
-      ? undefined
-      : this.props.tile.tableFilters || this.savedTileConfig.tableFilters
-
     // New query is running, reset temporary state fields
-    // Only include dataConfig if it has valid values
     const paramsToSet = {
       query,
       skipQueryValidation: skipValidation,
-      columns,
       defaultSelectedSuggestion: undefined,
       queryValidationSelections,
     }
 
-    if (this.hasValidDataConfig(dataConfig)) {
-      paramsToSet.dataConfig = dataConfig
-    }
-    if (tableFilters != null) {
-      paramsToSet.tableFilters = tableFilters
-    }
+    if (clearsView) {
+      // props.tile and savedTileConfig are stale here, so clear every field a reset clears from either.
+      Object.assign(paramsToSet, getTileResetClears(this.props.tile, this.savedTileConfig, paramsToSet))
+      // Cut the saved config too, so an error doesn't restore the cleared settings.
+      this.savedTileConfig = getResetTile(this.savedTileConfig)
+    } else {
+      // Use saved config as fallback if props haven't been updated yet (e.g., after error restoration)
+      // Only include dataConfig if it has valid values (not just an object with undefined properties)
+      const dataConfig = this.hasValidDataConfig(this.props.tile.dataConfig)
+        ? this.props.tile.dataConfig
+        : this.savedTileConfig.dataConfig
+      const tableFilters = this.props.tile.tableFilters || this.savedTileConfig.tableFilters
 
-    // Reset all tile configs when query changes
-    if (queryChanged) {
-      paramsToSet.columnSelects = undefined
-      paramsToSet.filters = undefined
-      paramsToSet.orders = undefined
-      paramsToSet.displayOverrides = undefined
-      paramsToSet.columnOrder = undefined
-      paramsToSet.frozenColumns = undefined
-    } else if (isReset) {
-      // tableFilters already set to [] above; set the remaining reset fields here.
-      paramsToSet.orders = []
-      paramsToSet.columnSelects = []
-      paramsToSet.displayOverrides = []
-      paramsToSet.filters = []
-      paramsToSet.dataConfig = undefined
-      paramsToSet.columnOrder = []
-      paramsToSet.frozenColumns = []
+      paramsToSet.columns = this.props.tile.columns || this.savedTileConfig.columns
+      if (this.hasValidDataConfig(dataConfig)) {
+        paramsToSet.dataConfig = dataConfig
+      }
+      if (tableFilters != null) {
+        paramsToSet.tableFilters = tableFilters
+      }
     }
 
     this.debouncedSetParamsForTile(paramsToSet)
@@ -996,18 +967,18 @@ export class DashboardTile extends React.Component {
       skipQueryValidation: skipQueryValidation,
       source,
       isCachedRefresh,
-      isReset,
+      isReset: clearsView,
       axiosSource,
     })
       .then((response) => {
-        return this.endTopQuery({ response, isReset, queryChanged, isCachedRefresh })
+        return this.endTopQuery({ response, isReset: clearsView, queryChanged, isCachedRefresh })
       })
       .catch((response) => {
         if (response?.data?.message === REQUEST_CANCELLED_ERROR) {
           return undefined
         }
 
-        return this.endTopQuery({ response, isReset, isCachedRefresh })
+        return this.endTopQuery({ response, isReset: clearsView, isCachedRefresh })
       })
   }
 

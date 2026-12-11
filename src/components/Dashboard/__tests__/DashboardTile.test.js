@@ -620,8 +620,8 @@ describe('network column detection in endTopQuery', () => {
     instance.endTopQuery({ response, isReset: true })
 
     // Reset-cleared fields must be zeroed so a subsequent error-restore uses clean state.
-    expect(instance.savedTileConfig.columns).toEqual([])
-    expect(instance.savedTileConfig.tableFilters).toEqual([])
+    expect(instance.savedTileConfig.columns).toBeUndefined()
+    expect(instance.savedTileConfig.tableFilters).toBeUndefined()
     expect(instance.savedTileConfig.aggConfig).toBeUndefined()
     expect(instance.savedTileConfig.dataConfig).toBeUndefined()
     expect(instance.savedTileConfig.axisSorts).toBeUndefined()
@@ -647,14 +647,14 @@ describe('isReset flag in processTileTop', () => {
     wrapper.unmount()
   })
 
-  test('passes isReset=false by default', () => {
+  test('passes isReset=false by default when the query is unchanged', () => {
     const wrapper = setup({ tile: sampleTile })
     const instance = wrapper.instance()
 
     const mockResponse = { data: { data: { rows: [] } } }
     const processQuerySpy = jest.spyOn(instance, 'processQuery').mockImplementation(() => Promise.resolve(mockResponse))
 
-    instance.processTileTop({})
+    instance.processTileTop({ query: sampleTile.query })
 
     const callArgs = processQuerySpy.mock.calls[0][0]
     expect(callArgs.isReset).toBeFalsy()
@@ -663,7 +663,7 @@ describe('isReset flag in processTileTop', () => {
     wrapper.unmount()
   })
 
-  test('clears columnOrder on isReset so stale drag-order does not survive a tile reset', () => {
+  test('clears columnOrder and frozenColumns on isReset so stale drag-order does not survive a tile reset', () => {
     const wrapper = setup({ tile: { ...sampleTile, columnOrder: ['colB', 'colA'] } })
     const instance = wrapper.instance()
 
@@ -673,7 +673,25 @@ describe('isReset flag in processTileTop', () => {
 
     instance.processTileTop({ query: sampleTile.query, isReset: true })
 
-    expect(setParamsSpy).toHaveBeenCalledWith(expect.objectContaining({ columnOrder: [], frozenColumns: [] }))
+    const firstCallParams = setParamsSpy.mock.calls[0][0]
+    expect(firstCallParams).toHaveProperty('columnOrder', undefined)
+    expect(firstCallParams).toHaveProperty('frozenColumns', undefined)
+
+    wrapper.unmount()
+  })
+
+  test('clears columnVisibility on isReset so hidden columns show again after a tile reset', () => {
+    const wrapper = setup({ tile: { ...sampleTile, columnVisibility: { colA: false } } })
+    const instance = wrapper.instance()
+
+    const mockResponse = { data: { data: { rows: [] } } }
+    jest.spyOn(instance, 'processQuery').mockImplementation(() => Promise.resolve(mockResponse))
+    const setParamsSpy = jest.spyOn(instance, 'debouncedSetParamsForTile')
+
+    instance.processTileTop({ query: sampleTile.query, isReset: true })
+
+    const firstCallParams = setParamsSpy.mock.calls[0][0]
+    expect(firstCallParams).toHaveProperty('columnVisibility', undefined)
 
     wrapper.unmount()
   })
@@ -693,6 +711,78 @@ describe('isReset flag in processTileTop', () => {
     )
 
     wrapper.unmount()
+  })
+})
+
+describe('query change in processTileTop', () => {
+  const tweakedTile = {
+    ...sampleTile,
+    displayType: 'column',
+    tableFilters: [{ name: 'region', value: 'West' }],
+    filters: [{ name: 'a', value: 'b' }],
+    orders: [{ name: 'region', sort: 'ASC' }],
+    columnSelects: [{ name: 'c' }],
+    columnVisibility: { region: false },
+    aggConfig: { sales: 'SUM' },
+    chartControls: { showAverageLine: true },
+  }
+
+  test('clears every view setting but keeps the display type', () => {
+    const wrapper = setup({ tile: tweakedTile })
+    const instance = wrapper.instance()
+    jest.spyOn(instance, 'processQuery').mockImplementation(() => Promise.resolve({ data: { data: { rows: [] } } }))
+    const setParamsSpy = jest.spyOn(instance, 'debouncedSetParamsForTile')
+
+    instance.processTileTop({ query: 'a totally different query' })
+
+    const params = setParamsSpy.mock.calls[0][0]
+    ;['tableFilters', 'filters', 'orders', 'columnSelects', 'columnVisibility', 'aggConfig', 'chartControls'].forEach(
+      (field) => expect(params).toHaveProperty(field, undefined),
+    )
+    expect(params).not.toHaveProperty('displayType')
+
+    wrapper.unmount()
+  })
+
+  test('a failed new query does not bring back the old query’s view settings', async () => {
+    const wrapper = setup({ tile: tweakedTile })
+    const instance = wrapper.instance()
+    instance.savedTileConfig = {
+      displayType: 'column',
+      tableFilters: tweakedTile.tableFilters,
+      aggConfig: tweakedTile.aggConfig,
+    }
+    const errorResponse = { data: { message: 'Bad query', reference_id: '1.1.430' } }
+    jest.spyOn(instance, 'processQuery').mockImplementation(() => Promise.reject(errorResponse))
+    const setParamsSpy = jest.spyOn(instance, 'debouncedSetParamsForTile')
+
+    await instance.processTileTop({ query: 'a totally different query' })
+
+    const errorParams = setParamsSpy.mock.calls[setParamsSpy.mock.calls.length - 1][0]
+    expect(errorParams.queryResponse).toBe(errorResponse)
+    expect(errorParams.tableFilters).toBeUndefined()
+    expect(errorParams.aggConfig).toBeUndefined()
+    expect(errorParams.displayType).toBe('column')
+
+    wrapper.unmount()
+  })
+
+  test('does not send the old query’s filters, sorts or columns with the new query', () => {
+    const wrapper = setup({ tile: tweakedTile })
+    const instance = wrapper.instance()
+    const requestSpy = jest.spyOn(instance, 'executeQueryWithForceRetry').mockResolvedValue({})
+
+    instance.processTileTop({ query: 'a totally different query' })
+
+    return Promise.resolve().then(() => {
+      const [requestData] = requestSpy.mock.calls[0]
+      expect(requestData.query).toBe('a totally different query')
+      expect(requestData.tableFilters).toEqual([])
+      expect(requestData.filters).toEqual([])
+      expect(requestData.orders).toEqual([])
+      expect(requestData.newColumns).toEqual([])
+      wrapper.unmount()
+    })
   })
 })
 
@@ -1361,7 +1451,6 @@ describe('DashboardTile dirty badge guard', () => {
     expect(wrapper.find('.react-autoql-dashboard-tile-dirty-badge').exists()).toBe(false)
     wrapper.unmount()
   })
-
 })
 
 describe('DashboardTile failed class and badge', () => {
@@ -1518,7 +1607,6 @@ describe('DashboardTile wasBottomFilteringBeforeRemount', () => {
     expect(typeof instance.wasBottomFilteringBeforeRemount).toBe('boolean')
     wrapper.unmount()
   })
-
 })
 
 describe('DashboardTile localRTFilterResponse cleared on mode transitions', () => {
@@ -1725,7 +1813,6 @@ describe('filterValidConfig', () => {
   })
 })
 
-
 describe('onNewQueryId: skipping falsy values', () => {
   beforeEach(() => {
     jest.useFakeTimers()
@@ -1764,7 +1851,6 @@ describe('onNewQueryId: skipping falsy values', () => {
     expect(call).toBeDefined()
     wrapper.unmount()
   })
-
 })
 
 describe('DashboardTile dirty class/badge for replacements and items responses', () => {

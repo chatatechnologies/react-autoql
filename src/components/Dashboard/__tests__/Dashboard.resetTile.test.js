@@ -139,8 +139,22 @@ describe('Dashboard resetTile new fields', () => {
     const resetTile = instance.pendingResetTiles?.find((t) => t.i === 'tile-1')
     expect(resetTile).toBeDefined()
     expect(resetTile.dataConfig).toBeUndefined()
-    expect(resetTile.tableFilters).toEqual([])
-    expect(resetTile.orders).toEqual([])
+    expect(resetTile.tableFilters).toBeUndefined()
+    expect(resetTile.orders).toBeUndefined()
+
+    wrapper.unmount()
+  })
+
+  it('clears columnVisibility on reset so hidden columns show again', () => {
+    const tile = makeTile({ columnVisibility: { colA: false, colB: true } })
+    const wrapper = mount(<Dashboard tiles={[tile]} onChange={jest.fn()} isEditing={true} />)
+    const instance = wrapper.find('DashboardWithoutTheme').instance()
+
+    instance.resetTile('tile-1')
+
+    const resetTile = instance.pendingResetTiles?.find((t) => t.i === 'tile-1')
+    expect(resetTile).toBeDefined()
+    expect(resetTile.columnVisibility).toBeUndefined()
 
     wrapper.unmount()
   })
@@ -417,10 +431,10 @@ describe('resetTile guard flags', () => {
     const pendingTile = instance.pendingResetTiles?.find((t) => t.i === 'tile-1')
     expect(pendingTile).toBeDefined()
     expect(pendingTile.queryResponse).toBeNull()
-    expect(pendingTile.tableFilters).toEqual([])
-    expect(pendingTile.filters).toEqual([])
-    expect(pendingTile.orders).toEqual([])
-    expect(pendingTile.columnSelects).toEqual([])
+    expect(pendingTile.tableFilters).toBeUndefined()
+    expect(pendingTile.filters).toBeUndefined()
+    expect(pendingTile.orders).toBeUndefined()
+    expect(pendingTile.columnSelects).toBeUndefined()
 
     wrapper.unmount()
   })

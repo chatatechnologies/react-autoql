@@ -663,3 +663,213 @@ describe('dragging the maximize and restore pills', () => {
     wrapper.unmount()
   })
 })
+
+describe('dragging the handle', () => {
+  // A 50px handle resting at (950, 72) in jsdom's 1024x768 window, 24px in from the
+  // right edge
+  const makeHandleEl = () => {
+    const el = document.createElement('div')
+    el.getBoundingClientRect = () => {
+      const [x, y] = (el.style.translate || '0px 0px').split(' ').map((v) => parseFloat(v) || 0)
+      return { left: 950 + x, right: 1000 + x, top: 72 + y, bottom: 122 + y }
+    }
+    return el
+  }
+
+  const setupHandle = (props = {}) => {
+    const wrapper = shallow(<DataMessenger {...defaultProps} {...props} />)
+    const instance = wrapper.instance()
+    const getHandle = () => shallow(<div>{instance.getHandleProp()}</div>).find('.drawer-handle')
+    return { wrapper, instance, getHandle }
+  }
+
+  const drag = (instance, handle, el, from, to) => {
+    handle.simulate('pointerdown', { button: 0, clientX: from.x, clientY: from.y, currentTarget: el })
+    instance.onHandlePointerMove({ clientX: to.x, clientY: to.y })
+    instance.stopDraggingHandle()
+  }
+
+  const press = { x: 975, y: 97 }
+
+  const sides = [
+    { side: 'right', to: { x: 900, y: 297 }, along: 272, translate: { x: 0, y: 200 } },
+    // 24px in from the left, like it rests 24px in from the right
+    { side: 'left', to: { x: 50, y: 297 }, along: 272, translate: { x: -926, y: 200 } },
+    { side: 'top', to: { x: 500, y: 20 }, along: 475, translate: { x: -475, y: -48 } },
+    { side: 'bottom', to: { x: 500, y: 740 }, along: 475, translate: { x: -475, y: 622 } },
+  ]
+
+  sides.forEach(({ side, to, along, translate }) => {
+    test(`snaps to the ${side} side when let go nearest it`, () => {
+      const { wrapper, instance, getHandle } = setupHandle({ placement: 'right' })
+      const el = makeHandleEl()
+
+      drag(instance, getHandle(), el, press, to)
+
+      expect(wrapper.state('handlePosition')).toEqual({ side, along })
+      expect(wrapper.state('handleTranslate')).toEqual(translate)
+      expect(el.style.translate).toBe(`${translate.x}px ${translate.y}px`)
+      expect(getHandle().prop('style').translate).toBe(`${translate.x}px ${translate.y}px`)
+      wrapper.unmount()
+    })
+  })
+
+  test('stays inside the window', () => {
+    const { wrapper, instance, getHandle } = setupHandle({ placement: 'right' })
+    const el = makeHandleEl()
+
+    // Dragged off the left of the window, it stops 8px in from the edge...
+    getHandle().simulate('pointerdown', { button: 0, clientX: 975, clientY: 97, currentTarget: el })
+    instance.onHandlePointerMove({ clientX: -5000, clientY: 400 })
+    expect(el.style.translate).toBe('-942px 303px')
+
+    // ...and lands 24px in from it
+    instance.stopDraggingHandle()
+    expect(wrapper.state('handlePosition')).toEqual({ side: 'left', along: 375 })
+    expect(wrapper.state('handleTranslate')).toEqual({ x: -926, y: 303 })
+    wrapper.unmount()
+  })
+
+  test('is pulled back into a window that shrinks, and goes back when it grows', () => {
+    const { wrapper, instance, getHandle } = setupHandle({ placement: 'right' })
+    const el = makeHandleEl()
+    instance.getHandleElement = () => el
+    const originalHeight = window.innerHeight
+
+    try {
+      drag(instance, getHandle(), el, press, { x: 975, y: 600 })
+      expect(wrapper.state('handleTranslate')).toEqual({ x: 0, y: 503 })
+
+      window.innerHeight = 400
+      instance.placeHandle()
+      // 400 - 8px margin - 50px handle = a top of 342
+      expect(wrapper.state('handleTranslate')).toEqual({ x: 0, y: 270 })
+
+      el.style.translate = '0px 270px'
+      window.innerHeight = originalHeight
+      instance.placeHandle()
+      expect(wrapper.state('handleTranslate')).toEqual({ x: 0, y: 503 })
+    } finally {
+      window.innerHeight = originalHeight
+    }
+    wrapper.unmount()
+  })
+
+  test('bounces a few px into the side it snaps to', () => {
+    const { wrapper, instance, getHandle } = setupHandle({ placement: 'right' })
+    const el = makeHandleEl()
+    el.animate = jest.fn()
+
+    drag(instance, getHandle(), el, press, { x: 50, y: 297 })
+
+    const keyframes = el.animate.mock.calls[0][0].map((frame) => frame.translate)
+    expect(keyframes).toEqual(['-925px 200px', '-932px 200px', '-926px 200px'])
+    wrapper.unmount()
+  })
+
+  test('just snaps, without the bounce, when reduced motion is on', () => {
+    const { wrapper, instance, getHandle } = setupHandle({ placement: 'right' })
+    const el = makeHandleEl()
+    el.animate = jest.fn()
+    window.matchMedia = jest.fn(() => ({ matches: true }))
+
+    try {
+      drag(instance, getHandle(), el, press, { x: 50, y: 297 })
+      expect(el.animate).not.toHaveBeenCalled()
+      expect(el.style.translate).toBe('-926px 200px')
+    } finally {
+      delete window.matchMedia
+    }
+    wrapper.unmount()
+  })
+
+  test('is back at its default spot in a new Data Messenger, and when the placement changes', () => {
+    const first = setupHandle({ placement: 'right' })
+    drag(first.instance, first.getHandle(), makeHandleEl(), press, { x: 50, y: 297 })
+    expect(first.wrapper.state('handleTranslate')).toEqual({ x: -926, y: 200 })
+
+    first.wrapper.setProps({ placement: 'left' })
+    expect(first.wrapper.state('handleTranslate')).toBeUndefined()
+    expect(first.getHandle().prop('style').translate).toBeUndefined()
+    first.wrapper.unmount()
+
+    const second = setupHandle({ placement: 'right' })
+    expect(second.wrapper.state('handleTranslate')).toBeUndefined()
+    second.wrapper.unmount()
+  })
+
+  test('the click that ends a drag does not open the drawer, and the next click does', () => {
+    const { wrapper, instance, getHandle } = setupHandle()
+
+    drag(instance, getHandle(), makeHandleEl(), press, { x: 975, y: 197 })
+    const afterDrag = { stopPropagation: jest.fn(), preventDefault: jest.fn() }
+    getHandle().simulate('clickCapture', afterDrag)
+    expect(afterDrag.stopPropagation).toHaveBeenCalled()
+
+    const nextClick = { stopPropagation: jest.fn(), preventDefault: jest.fn() }
+    getHandle().simulate('clickCapture', nextClick)
+    expect(nextClick.stopPropagation).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  test('a press that moves less than the threshold is still a click', () => {
+    const { wrapper, instance, getHandle } = setupHandle()
+
+    drag(instance, getHandle(), makeHandleEl(), press, { x: 978, y: 100 })
+    const click = { stopPropagation: jest.fn(), preventDefault: jest.fn() }
+    getHandle().simulate('clickCapture', click)
+
+    expect(click.stopPropagation).not.toHaveBeenCalled()
+    expect(wrapper.state('handleTranslate')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  test('a drag that ends off the handle does not swallow the next click', () => {
+    const { wrapper, instance, getHandle } = setupHandle()
+
+    // Released somewhere else, so no click landed on the handle
+    drag(instance, getHandle(), makeHandleEl(), press, { x: 975, y: 197 })
+
+    getHandle().simulate('pointerdown', { button: 0, clientX: 975, clientY: 297, currentTarget: makeHandleEl() })
+    instance.stopDraggingHandle()
+    const click = { stopPropagation: jest.fn(), preventDefault: jest.fn() }
+    getHandle().simulate('clickCapture', click)
+
+    expect(click.stopPropagation).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  test('cannot be dragged when enableHandleDrag is off', () => {
+    const { wrapper, getHandle } = setupHandle({ enableHandleDrag: false })
+    expect(getHandle().prop('onPointerDown')).toBeUndefined()
+    expect(getHandle().hasClass('draggable')).toBe(false)
+    wrapper.unmount()
+  })
+})
+
+describe('dragging the mounted handle', () => {
+  const originalFetch = globalThis.fetch
+  beforeAll(() => {
+    globalThis.fetch = jest.fn().mockResolvedValue({ ok: true, json: async () => ({}) })
+  })
+  afterAll(() => {
+    globalThis.fetch = originalFetch
+  })
+
+  // The capture-phase stop has to beat rc-drawer's own onClick on the same element
+  test('the click that ends a drag does not toggle the drawer', () => {
+    const wrapper = mount(<DataMessenger />)
+    const instance = wrapper.instance()
+    const handle = () => findByTestAttr(wrapper, 'data-messenger-handle').hostNodes()
+
+    handle().simulate('pointerdown', { button: 0, clientX: 975, clientY: 97 })
+    document.dispatchEvent(new MouseEvent('pointermove', { clientX: 975, clientY: 197 }))
+    document.dispatchEvent(new MouseEvent('pointerup', { clientX: 975, clientY: 197 }))
+    handle().simulate('click')
+    expect(instance.isOpen()).toBe(false)
+
+    handle().simulate('click')
+    expect(instance.isOpen()).toBe(true)
+    wrapper.unmount()
+  })
+})

@@ -100,6 +100,7 @@ export class OptionsToolbar extends React.Component {
     onResetClick: PropTypes.func,
     enableMagicWand: PropTypes.bool,
     showMagicWandQuoteButton: PropTypes.bool,
+    summarizeWithoutQueryID: PropTypes.bool,
     enableBillingGate: PropTypes.bool,
     quotaStatus: PropTypes.string,
     billingExecutionType: PropTypes.oneOf(['STRIPE', 'EXPORT']),
@@ -149,6 +150,7 @@ export class OptionsToolbar extends React.Component {
     onResetClick: undefined,
     enableMagicWand: false,
     showMagicWandQuoteButton: false,
+    summarizeWithoutQueryID: false,
     enableBillingGate: false,
     quotaStatus: undefined,
     billingExecutionType: undefined,
@@ -906,7 +908,8 @@ export class OptionsToolbar extends React.Component {
               this.handleSummaryFocusPromptKeyDown(e)
             }
           }}
-          showQuoteButton={this.props.showMagicWandQuoteButton}
+          // The quote endpoint needs a query id
+          showQuoteButton={this.props.showMagicWandQuoteButton && !this.props.summarizeWithoutQueryID}
         />
         <Tooltip tooltipId={`${this.props.tooltipID ?? this.TOOLTIP_ID}-beta-popover`} delayShow={500} />
       </div>
@@ -969,6 +972,7 @@ export class OptionsToolbar extends React.Component {
         quotaStatus={this.props.quotaStatus}
         billingExecutionType={this.props.billingExecutionType}
         onQuotaExceeded={this.props.onQuotaExceeded}
+        summarizeWithoutQueryID={this.props.summarizeWithoutQueryID}
       />
     )
   }
