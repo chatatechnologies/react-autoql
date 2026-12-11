@@ -106,6 +106,10 @@ export class DashboardTile extends React.Component {
     )
     // -------------------------------------------------------------------------------------
 
+    // The query the tile's view settings (filters, sorts, columns...) were made for. tile.query can't tell us: the
+    // input writes the typed text into it before the run.
+    this.viewQuery = tile.query
+
     this.state = {
       tileIdx: tile.i,
       query: tile.query,
@@ -307,6 +311,10 @@ export class DashboardTile extends React.Component {
       this.setState({ title: this.props.tile?.title })
     }
     if (this.props.tile?.query !== prevProps.tile?.query) {
+      // A query the input didn't write came from the host (undo), along with the view settings made for it
+      if (this.props.tile?.query !== this.state.query) {
+        this.viewQuery = this.props.tile?.query
+      }
       this.setState({ query: this.props.tile?.query })
     }
     if (
@@ -924,7 +932,8 @@ export class DashboardTile extends React.Component {
     const skipValidation = skipQueryValidation || (this.props.tile.skipQueryValidation && !queryChanged)
 
     // A new query gets a clean tile, same as a reset: every view setting was made for the old query's columns.
-    const clearsView = isReset || queryChanged
+    const clearsView = isReset || query !== this.viewQuery
+    this.viewQuery = query
 
     const queryValidationSelections =
       userSelection || (queryChanged ? undefined : this.props.tile?.queryValidationSelections)

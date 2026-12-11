@@ -767,6 +767,44 @@ describe('query change in processTileTop', () => {
     wrapper.unmount()
   })
 
+  test('clears the view when the typed query was already written to the tile before the run', () => {
+    const wrapper = setup({ tile: tweakedTile })
+    const instance = wrapper.instance()
+    jest.spyOn(instance, 'processQuery').mockImplementation(() => Promise.resolve({ data: { data: { rows: [] } } }))
+
+    // The input's debounce (or picking a suggestion) writes the new text into tile.query before Enter is pressed
+    instance.setState({ query: 'a totally different query' })
+    wrapper.setProps({ tile: { ...tweakedTile, query: 'a totally different query' } })
+
+    const setParamsSpy = jest.spyOn(instance, 'debouncedSetParamsForTile')
+    instance.processTileTop({ query: 'a totally different query' })
+
+    const params = setParamsSpy.mock.calls[0][0]
+    ;['tableFilters', 'filters', 'orders', 'columnSelects', 'columnVisibility'].forEach((field) =>
+      expect(params).toHaveProperty(field, undefined),
+    )
+
+    wrapper.unmount()
+  })
+
+  test('keeps the view when the host itself puts a query back on the tile (undo)', () => {
+    const wrapper = setup({ tile: { ...sampleTile, query: 'some other query' } })
+    const instance = wrapper.instance()
+    jest.spyOn(instance, 'processQuery').mockImplementation(() => Promise.resolve({ data: { data: { rows: [] } } }))
+
+    // Undo restores the tile, its query and the view settings made for it
+    wrapper.setProps({ tile: tweakedTile })
+
+    const setParamsSpy = jest.spyOn(instance, 'debouncedSetParamsForTile')
+    instance.processTileTop({ query: tweakedTile.query })
+
+    const params = setParamsSpy.mock.calls[0][0]
+    expect(params.tableFilters).toEqual(tweakedTile.tableFilters)
+    expect(params).not.toHaveProperty('columnVisibility')
+
+    wrapper.unmount()
+  })
+
   test('does not send the old query’s filters, sorts or columns with the new query', () => {
     const wrapper = setup({ tile: tweakedTile })
     const instance = wrapper.instance()
