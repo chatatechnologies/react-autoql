@@ -813,6 +813,70 @@ describe('deleting a message removes its query from the session context', () => 
     expect(removeQueryFromSessionContext).not.toHaveBeenCalled()
   })
 
+  describe('only the latest question can be deleted in a session', () => {
+    const twoQuestions = [
+      ...thread,
+      { id: 'req-2', isResponse: false, queryMessageID: 'q-msg-2', content: 'total sales' },
+      { id: 'res-3', isResponse: true, queryMessageID: 'q-msg-2', response: { data: { data: { query_id: 'q2' } } } },
+    ]
+
+    const getDeleteEnabled = (wrapper) =>
+      Object.fromEntries(wrapper.find(ChatMessage).map((m) => [m.prop('id'), m.prop('enableMessageDelete')]))
+
+    test('hides delete on earlier questions, keeps it on the latest and on non-question messages', () => {
+      const wrapper = setup({ isSessionTab: true, querySessionId: 'session-1' })
+      wrapper.setState({ messages: twoQuestions })
+
+      expect(getDeleteEnabled(wrapper)).toEqual({
+        'req-1': false,
+        'res-1': false,
+        'res-2': true,
+        'req-2': true,
+        'res-3': true,
+      })
+    })
+
+    test('ignores a delete of an earlier question', () => {
+      const wrapper = setup({ isSessionTab: true, querySessionId: 'session-1' })
+      wrapper.setState({ messages: twoQuestions })
+
+      wrapper.instance().deleteMessage('res-1')
+
+      expect(removeQueryFromSessionContext).not.toHaveBeenCalled()
+      expect(wrapper.state('messages')).toHaveLength(5)
+    })
+
+    test('after the latest is deleted, the one before it becomes deletable', () => {
+      removeQueryFromSessionContext.mockResolvedValue({})
+      const wrapper = setup({ isSessionTab: true, querySessionId: 'session-1' })
+      wrapper.setState({ messages: twoQuestions })
+
+      wrapper.instance().deleteMessage('res-3')
+      wrapper.update()
+
+      expect(removeQueryFromSessionContext).toHaveBeenCalledWith(expect.objectContaining({ queryId: 'q2' }))
+      expect(getDeleteEnabled(wrapper)).toEqual({ 'req-1': true, 'res-1': true, 'res-2': true })
+    })
+
+    test('without tabs every message can be deleted and no call is made', () => {
+      const wrapper = setup()
+      wrapper.setState({ messages: twoQuestions })
+
+      expect(Object.values(getDeleteEnabled(wrapper)).every(Boolean)).toBe(true)
+
+      wrapper.instance().deleteMessage('res-1')
+      expect(removeQueryFromSessionContext).not.toHaveBeenCalled()
+      expect(wrapper.state('messages').map((m) => m.id)).toEqual(['res-2', 'req-2', 'res-3'])
+    })
+
+    test('enableMessageDelete={false} still hides it everywhere', () => {
+      const wrapper = setup({ isSessionTab: true, querySessionId: 'session-1', enableMessageDelete: false })
+      wrapper.setState({ messages: twoQuestions })
+
+      expect(Object.values(getDeleteEnabled(wrapper)).some(Boolean)).toBe(false)
+    })
+  })
+
   test('the next question waits until the removal is recorded', async () => {
     let finishRemoval
     removeQueryFromSessionContext.mockReturnValue(new Promise((resolve) => (finishRemoval = resolve)))
