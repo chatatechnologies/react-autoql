@@ -790,7 +790,7 @@ describe('dragging the handle', () => {
 
     first.wrapper.setProps({ placement: 'left' })
     expect(first.wrapper.state('handleTranslate')).toBeUndefined()
-    expect(first.getHandle().prop('style').translate).toBeUndefined()
+    expect(first.getHandle().prop('style')?.translate).toBeUndefined()
     first.wrapper.unmount()
 
     const second = setupHandle({ placement: 'right' })
@@ -870,6 +870,63 @@ describe('dragging the mounted handle', () => {
 
     handle().simulate('click')
     expect(instance.isOpen()).toBe(true)
+    wrapper.unmount()
+  })
+})
+
+describe('dragging the handle: pointer capture and host styles', () => {
+  const makeHandleEl = () => {
+    const el = document.createElement('div')
+    el.getBoundingClientRect = () => {
+      const [x, y] = (el.style.translate || '0px 0px').split(' ').map((v) => parseFloat(v) || 0)
+      return { left: 950 + x, right: 1000 + x, top: 72 + y, bottom: 122 + y }
+    }
+    el.setPointerCapture = jest.fn()
+    return el
+  }
+
+  const setupHandle = (props = {}) => {
+    const wrapper = shallow(<DataMessenger {...defaultProps} {...props} />)
+    const instance = wrapper.instance()
+    const getHandle = () => shallow(<div>{instance.getHandleProp()}</div>).find('.drawer-handle')
+    return { wrapper, instance, getHandle }
+  }
+
+  test('captures the pointer, and ends the drag when the capture is lost (released over an iframe)', () => {
+    const { wrapper, instance, getHandle } = setupHandle({ placement: 'right' })
+    const el = makeHandleEl()
+
+    getHandle().simulate('pointerdown', { button: 0, pointerId: 7, clientX: 975, clientY: 97, currentTarget: el })
+    expect(el.setPointerCapture).toHaveBeenCalledWith(7)
+
+    instance.onHandlePointerMove({ clientX: 900, clientY: 297 })
+    el.dispatchEvent(new Event('lostpointercapture'))
+
+    expect(wrapper.state('handlePosition')).toEqual({ side: 'right', along: 272 })
+    // The drag is over, so moving the pointer no longer moves the handle
+    document.dispatchEvent(Object.assign(new Event('pointermove'), { clientX: 100, clientY: 100 }))
+    expect(el.style.translate).toBe('0px 200px')
+    wrapper.unmount()
+  })
+
+  test("keeps the host's own translate until the handle is dragged", () => {
+    const { wrapper, getHandle } = setupHandle({ handleStyles: { translate: '5px 6px', top: 10 } })
+
+    expect(getHandle().prop('style')).toEqual({ translate: '5px 6px', top: 10 })
+    wrapper.unmount()
+  })
+
+  test('goes back to where it rests when dragging is switched off', () => {
+    const { wrapper, instance, getHandle } = setupHandle({ placement: 'right', handleStyles: { top: 10 } })
+    const el = makeHandleEl()
+
+    getHandle().simulate('pointerdown', { button: 0, pointerId: 1, clientX: 975, clientY: 97, currentTarget: el })
+    instance.onHandlePointerMove({ clientX: 900, clientY: 297 })
+    instance.stopDraggingHandle()
+    expect(getHandle().prop('style').translate).toBe('0px 200px')
+
+    wrapper.setProps({ enableHandleDrag: false })
+    expect(getHandle().prop('style')).toEqual({ top: 10 })
     wrapper.unmount()
   })
 })

@@ -553,7 +553,12 @@ export class DataMessenger extends React.Component {
             ${this.state.isVisible ? ' hide' : ''}
             ${this.props.handleImage ? '' : ' default-logo'}
             ${this.props.enableHandleDrag ? ' draggable' : ''}`}
-          style={{ ...this.props.handleStyles, translate: this.getHandleTranslateStyle(this.state.handleTranslate) }}
+          style={
+            // Only a dragged handle sets translate, so the host's own handleStyles stand until then
+            this.props.enableHandleDrag && this.state.handleTranslate
+              ? { ...this.props.handleStyles, translate: this.getHandleTranslateStyle(this.state.handleTranslate) }
+              : this.props.handleStyles
+          }
           onPointerDown={this.props.enableHandleDrag ? this.onHandlePointerDown : undefined}
           onClickCapture={this.onHandleClickCapture}
           data-test='data-messenger-handle'
@@ -699,6 +704,10 @@ export class DataMessenger extends React.Component {
       isDragging: false,
     }
 
+    // Captured, so the page still hears the release when it happens over an iframe or
+    // outside the window. If the capture is lost anyway, the drag ends there.
+    el.setPointerCapture?.(e.pointerId)
+    el.addEventListener('lostpointercapture', this.stopDraggingHandle)
     document.addEventListener('pointermove', this.onHandlePointerMove)
     document.addEventListener('pointerup', this.stopDraggingHandle)
     document.addEventListener('pointercancel', this.stopDraggingHandle)
@@ -737,6 +746,7 @@ export class DataMessenger extends React.Component {
 
     const drag = this.handleDrag
     this.handleDrag = undefined
+    drag?.el.removeEventListener('lostpointercapture', this.stopDraggingHandle)
     if (!drag?.isDragging) {
       return
     }
