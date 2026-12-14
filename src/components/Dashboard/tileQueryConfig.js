@@ -61,6 +61,51 @@ export const getTileRequestParams = ({ tile, isReset = false, dashboardSlicers, 
   }
 }
 
+// What a tile reset keeps: its place in the grid, its query and how that query runs, its title and display type.
+// Every other field is a view tweak and is cleared, so a new tweak resets without being added anywhere.
+const TILE_RESET_KEEP_FIELDS = new Set([
+  // react-grid-layout
+  'i',
+  'key',
+  'x',
+  'y',
+  'w',
+  'h',
+  'minW',
+  'maxW',
+  'minH',
+  'maxH',
+  'moved',
+  'static',
+  'isDraggable',
+  'isResizable',
+  'isBounded',
+  'resizeHandles',
+  // the query
+  'query',
+  'queryId',
+  'projectId',
+  'pageSize',
+  'skipQueryValidation',
+  'queryValidationSelections',
+  'title',
+  'displayType',
+])
+
+// The fields of a tile that survive a reset.
+export const getResetTile = (tile = {}) =>
+  Object.fromEntries(Object.entries(tile).filter(([field]) => TILE_RESET_KEEP_FIELDS.has(field)))
+
+// { field: undefined } for every field in the given objects that a reset clears, to merge over a tile.
+// queryResponse is left out - whoever runs the reset sets it.
+export const getTileResetClears = (...configs) =>
+  Object.fromEntries(
+    configs
+      .flatMap((config) => Object.keys(config || {}))
+      .filter((field) => field !== 'queryResponse' && !TILE_RESET_KEEP_FIELDS.has(field))
+      .map((field) => [field, undefined]),
+  )
+
 // The query id a tile keeps after a run. A cached refresh keeps the tile's saved query - its response names it
 // drilldown_query_id - because the cached run's own query_id has no stored post-processor request, so drilldowns
 // and exports on it fail (1.1.572). Any other run's query_id is a regular query and becomes the tile's id.

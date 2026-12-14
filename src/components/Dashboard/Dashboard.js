@@ -24,7 +24,7 @@ import { ErrorBoundary } from '../../containers/ErrorHOC'
 import { withTheme } from '../../theme'
 import { authenticationType, autoQLConfigType, dataFormattingType, valueActionCallbacksType } from '../../props/types'
 import { buildDashboardSource } from './dashboardSource'
-import { getTileScopedAuthentication, getTileScopedAutoQLConfig } from './tileQueryConfig'
+import { getResetTile, getTileScopedAuthentication, getTileScopedAutoQLConfig } from './tileQueryConfig'
 import { isSm, subscribeToScreenSize } from '../../js/breakpoints'
 
 import './Dashboard.scss'
@@ -1231,21 +1231,9 @@ class DashboardWithoutTheme extends React.Component {
         return
       }
 
-      // Clear filters, columns, sorts, aggregations, chart overlays, and cached responses; preserve query, title, and display type.
+      // Keep the tile's layout, query, title and display type (see getResetTile); clear every view tweak and the cached response.
       tiles[tileIndex] = {
-        ...tiles[tileIndex],
-        tableFilters: [],
-        filters: [],
-        columnSelects: [],
-        columns: [],
-        available_selects: [],
-        displayOverrides: [],
-        orders: [],
-        aggConfig: undefined,
-        axisSorts: undefined,
-        chartControls: undefined,
-        dataConfig: undefined,
-        legendFilterConfig: undefined,
+        ...getResetTile(tiles[tileIndex]),
         queryResponse: null,
       }
 

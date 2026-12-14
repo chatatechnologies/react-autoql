@@ -1,6 +1,6 @@
 import React from 'react'
 import { shallow } from 'enzyme'
-import { fetchLLMSummary } from 'autoql-fe-utils'
+import { fetchLLMSummary, fetchDatasetSummary } from 'autoql-fe-utils'
 
 import { testAuthentication } from '../../../test/testData'
 import SummaryModal from './SummaryModal'
@@ -8,6 +8,7 @@ import SummaryModal from './SummaryModal'
 jest.mock('autoql-fe-utils', () => ({
   ...jest.requireActual('autoql-fe-utils'),
   fetchLLMSummary: jest.fn(),
+  fetchDatasetSummary: jest.fn(),
 }))
 
 const sampleQueryResponse = {
@@ -123,5 +124,100 @@ describe('billing gate (enableBillingGate)', () => {
     )
 
     expect(notice.props.billingExecutionType).toBe('STRIPE')
+  })
+})
+
+describe('summarizeWithoutQueryID', () => {
+  const columns = [
+    { name: 'region', display_name: 'Region', type: 'STRING', drill_down: true, isStringType: true },
+    { name: 'sales', display_name: 'Sales', type: 'DOLLAR_AMT', isNumberType: true, is_sensitive: true },
+  ]
+  const datasetQueryResponse = {
+    data: {
+      data: {
+        columns,
+        rows: [
+          ['East', 100],
+          ['West', 50],
+        ],
+        text: 'sales by region',
+        interpretation: 'sales by region interpretation',
+        query_id: 'q_stored',
+      },
+    },
+  }
+
+  beforeEach(() => {
+    fetchLLMSummary.mockReset()
+    fetchDatasetSummary.mockReset()
+  })
+
+  test('requests the summary for the dataset rather than the query id, sending only the column fields it takes', async () => {
+    fetchDatasetSummary.mockResolvedValue({ data: { data: { summary: 'Dataset insights' } } })
+    const wrapper = setup({ summarizeWithoutQueryID: true, queryResponse: datasetQueryResponse })
+    const instance = wrapper.instance()
+
+    await instance.handleGenerateSummary('trends')
+
+    expect(fetchLLMSummary).not.toHaveBeenCalled()
+    expect(fetchDatasetSummary).toHaveBeenCalledWith(
+      expect.objectContaining({
+        rows: datasetQueryResponse.data.data.rows,
+        columns: [
+          { display_name: 'Region', type: 'STRING', isStringType: true },
+          { display_name: 'Sales', type: 'DOLLAR_AMT', isNumberType: true, is_sensitive: true },
+        ],
+        additionalContext: {
+          text: 'sales by region',
+          interpretation: 'sales by region interpretation',
+          focus_prompt: 'trends',
+        },
+      }),
+    )
+    expect(fetchDatasetSummary.mock.calls[0][0]).not.toHaveProperty('queryID')
+    expect(instance.state.summary).toBe('Dataset insights')
+    expect(instance.state.queryId).toBeNull()
+  })
+
+  test('sends the filtered rows from the table', async () => {
+    fetchDatasetSummary.mockResolvedValue({ data: { data: { summary: 'ok' } } })
+    const filteredRows = [['East', 100]]
+    const wrapper = setup({
+      summarizeWithoutQueryID: true,
+      queryResponse: datasetQueryResponse,
+      responseRef: { tableData: filteredRows },
+    })
+
+    await wrapper.instance().handleGenerateSummary()
+
+    expect(fetchDatasetSummary.mock.calls[0][0].rows).toBe(filteredRows)
+  })
+
+  test('hides the feedback footer, which reports against a query id', () => {
+    const wrapper = setup({ summarizeWithoutQueryID: true, queryResponse: datasetQueryResponse })
+    wrapper.setState({ summary: 'Dataset insights' })
+    expect(wrapper.find('SummaryFooter').exists()).toBe(false)
+
+    const withQueryID = setup({ queryResponse: datasetQueryResponse })
+    withQueryID.setState({ summary: 'Query insights', queryId: 'q_stored' })
+    expect(withQueryID.find('SummaryFooter').exists()).toBe(true)
+  })
+
+  test('a billing error is still shown as the billing gate', async () => {
+    fetchDatasetSummary.mockRejectedValue({
+      message: 'MagicWand monthly usage quota has been reached.',
+      data: { code: 'BILLING_USAGE_CEILING_REACHED', outcome: 'BLOCK_CEILING_EXCEEDED' },
+    })
+    const wrapper = setup({
+      summarizeWithoutQueryID: true,
+      queryResponse: datasetQueryResponse,
+      enableBillingGate: true,
+      quotaStatus: 'under_quota',
+    })
+    const instance = wrapper.instance()
+
+    await instance.handleGenerateSummary()
+
+    expect(instance.state.billingGateState).toBe('over_quota')
   })
 })

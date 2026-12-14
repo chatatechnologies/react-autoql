@@ -645,6 +645,16 @@ export class ChatMessage extends React.Component {
   // same reason, but this one is not a restore: the message stays eligible for the next
   // sweep, which is the point - it should be truncating the answer as it is now.
   onResponseUpdate = (response) => {
+    // Which columns are hidden goes in the view state too: QueryOutput takes it from initialTableConfigs, not
+    // from is_visible on the response, and a restore swaps in a freshly fetched response anyway.
+    const columns = response?.data?.data?.columns
+    if (columns) {
+      const columnVisibility = {}
+      columns.forEach((col) => {
+        if (col?.name) columnVisibility[col.name] = col.is_visible !== false
+      })
+      this.updateViewState({ columnVisibility })
+    }
     this.props.onResponseUpdate?.(this.props.id, response)
   }
 
@@ -1232,6 +1242,10 @@ export class ChatMessage extends React.Component {
       const isDataPreview = this.props.response?.data?.data?.isDataPreview
 
       const viewState = this.props.viewState ?? {}
+      const dataConfig = this.isValidConfig(this.state.dataConfig) ? this.state.dataConfig : undefined
+      const initialTableConfigs = viewState.columnVisibility
+        ? { ...dataConfig, columnVisibility: viewState.columnVisibility }
+        : dataConfig
 
       return (
         <QueryOutput
@@ -1263,7 +1277,7 @@ export class ChatMessage extends React.Component {
           isResizing={this.props.isResizing}
           enableDynamicCharting={this.props.enableDynamicCharting}
           enableQuerySuggestions={this.props.enableQuerySuggestions}
-          initialTableConfigs={this.isValidConfig(this.state.dataConfig) ? this.state.dataConfig : undefined}
+          initialTableConfigs={initialTableConfigs}
           onTableConfigChange={this.updateDataConfig}
           // How this answer was last being looked at. Seeded from the message so it
           // survives the remount that truncating and restoring the data causes.

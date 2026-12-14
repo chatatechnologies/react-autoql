@@ -1,7 +1,14 @@
 import React from 'react'
 import { v4 as uuid } from 'uuid'
 import PropTypes from 'prop-types'
-import { getAuthentication, fetchLLMSummary, authenticationDefault, autoQLConfigDefault, MAX_DATA_PAGE_SIZE } from 'autoql-fe-utils'
+import {
+  getAuthentication,
+  fetchLLMSummary,
+  fetchDatasetSummary,
+  authenticationDefault,
+  autoQLConfigDefault,
+  MAX_DATA_PAGE_SIZE,
+} from 'autoql-fe-utils'
 
 import { Modal } from '../Modal'
 import { LoadingDots } from '../LoadingDots'
@@ -18,6 +25,29 @@ import { getMagicWandBillingErrorState } from '../../hooks/billing'
 import { authenticationType, autoQLConfigType } from '../../props/types'
 
 import './SummaryModal.scss'
+
+// The dataset summary endpoint only takes these column fields
+const DATASET_SUMMARY_COLUMN_FIELDS = [
+  'display_name',
+  'type',
+  'precision',
+  'dow_style',
+  'is_sensitive',
+  'isNumberType',
+  'isStringType',
+  'isDateType',
+  'isNumberSummable',
+]
+
+const getDatasetSummaryColumn = (column) => {
+  const summaryColumn = {}
+  DATASET_SUMMARY_COLUMN_FIELDS.forEach((field) => {
+    if (column[field] !== undefined) {
+      summaryColumn[field] = column[field]
+    }
+  })
+  return summaryColumn
+}
 
 export default class SummaryModal extends React.Component {
   constructor(props) {
@@ -51,6 +81,9 @@ export default class SummaryModal extends React.Component {
     quotaStatus: PropTypes.string,
     billingExecutionType: PropTypes.oneOf(['STRIPE', 'EXPORT']),
     onQuotaExceeded: PropTypes.func,
+    // The rows come from somewhere other than a live query (e.g. a data alert notification), so the summary is
+    // requested for the dataset itself rather than for a query id
+    summarizeWithoutQueryID: PropTypes.bool,
   }
 
   static defaultProps = {
@@ -68,6 +101,7 @@ export default class SummaryModal extends React.Component {
     quotaStatus: undefined,
     billingExecutionType: undefined,
     onQuotaExceeded: undefined,
+    summarizeWithoutQueryID: false,
   }
 
   componentDidMount = () => {
@@ -84,7 +118,7 @@ export default class SummaryModal extends React.Component {
         focusPromptUsed: focusPrompt,
         focusError: null,
         billingGateState: null,
-        queryId: this.props.queryResponse?.data?.data?.query_id || null,
+        queryId: this.props.summarizeWithoutQueryID ? null : this.props.queryResponse?.data?.data?.query_id || null,
       })
 
       // Auto-generate summary when modal opens (with or without focus prompt)
@@ -133,23 +167,37 @@ export default class SummaryModal extends React.Component {
       // Get filtered data from QueryOutput's tableData (already filtered)
       const filteredRows = this.props.responseRef?.tableData || queryResponse.data.data.rows
 
-      const isOverRowLimit = filteredRows.length > MAX_DATA_PAGE_SIZE
-      const response = await fetchLLMSummary({
-        data: {
-          additional_context: {
-            text: queryResponse.data.data.text,
-            interpretation: queryResponse.data.data.interpretation,
-            focus_prompt: promptToUse.trim() || '',
+      const additionalContext = {
+        text: queryResponse.data.data.text,
+        interpretation: queryResponse.data.data.interpretation,
+        focus_prompt: promptToUse.trim() || '',
+      }
+
+      let response
+      if (this.props.summarizeWithoutQueryID) {
+        response = await fetchDatasetSummary({
+          rows: filteredRows,
+          columns: queryResponse.data.data.columns.map(getDatasetSummaryColumn),
+          additionalContext,
+          apiKey: auth.apiKey,
+          token: auth.token,
+          domain: auth.domain,
+        })
+      } else {
+        const isOverRowLimit = filteredRows.length > MAX_DATA_PAGE_SIZE
+        response = await fetchLLMSummary({
+          data: {
+            additional_context: additionalContext,
+            rows: isOverRowLimit ? [] : filteredRows,
+            columns: isOverRowLimit ? [] : queryResponse.data.data.columns,
+            ...(isOverRowLimit && { override_row_limit: true }),
           },
-          rows: isOverRowLimit ? [] : filteredRows,
-          columns: isOverRowLimit ? [] : queryResponse.data.data.columns,
-          ...(isOverRowLimit && { override_row_limit: true }),
-        },
-        queryID: queryResponse.data.data.query_id,
-        apiKey: auth.apiKey,
-        token: auth.token,
-        domain: auth.domain,
-      })
+          queryID: queryResponse.data.data.query_id,
+          apiKey: auth.apiKey,
+          token: auth.token,
+          domain: auth.domain,
+        })
+      }
 
       const summary = response?.data?.data?.summary
 
@@ -157,7 +205,7 @@ export default class SummaryModal extends React.Component {
         this.safeSetState({
           summary,
           focusPromptUsed: promptToUse.trim() || '',
-          queryId: queryResponse.data.data.query_id,
+          queryId: this.props.summarizeWithoutQueryID ? null : queryResponse.data.data.query_id,
         })
       } else {
         const errorMessage = response?.data?.data?.message || response?.data?.message || response?.message
@@ -253,16 +301,19 @@ export default class SummaryModal extends React.Component {
                 markdownClassName='summary-modal-markdown'
               />
             </div>
-            <div className='summary-modal-feedback-footer'>
-              <SummaryFooter
-                messageId={`summary-modal-${this.COMPONENT_KEY}`}
-                queryId={this.state.queryId}
-                authentication={this.props.authentication}
-                onSuccessAlert={this.props.onSuccessAlert}
-                onErrorCallback={this.props.onErrorCallback}
-                tooltipID={this.props.tooltipID}
-              />
-            </div>
+            {/* Feedback is reported against the query id, so there is nothing to attach it to without one */}
+            {!this.props.summarizeWithoutQueryID && (
+              <div className='summary-modal-feedback-footer'>
+                <SummaryFooter
+                  messageId={`summary-modal-${this.COMPONENT_KEY}`}
+                  queryId={this.state.queryId}
+                  authentication={this.props.authentication}
+                  onSuccessAlert={this.props.onSuccessAlert}
+                  onErrorCallback={this.props.onErrorCallback}
+                  tooltipID={this.props.tooltipID}
+                />
+              </div>
+            )}
           </div>
         </CustomScrollbars>
       )

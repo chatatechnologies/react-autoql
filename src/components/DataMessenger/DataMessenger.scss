@@ -805,6 +805,15 @@
     font-size: 1.375rem;
     transition: opacity 0.5s ease, transform 0.2s ease, box-shadow 0.2s ease;
 
+    &.draggable {
+      // Lets a touch drag move the handle instead of scrolling the page
+      touch-action: none;
+    }
+
+    &.dragging {
+      cursor: grabbing;
+    }
+
     &.default-logo {
       background-color: var(--react-autoql-accent-color, #26a7df);
       color: var(--react-autoql-text-color-accent);

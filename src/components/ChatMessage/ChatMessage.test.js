@@ -363,6 +363,35 @@ describe('view state round trip', () => {
   })
 })
 
+describe('hidden columns across a remount', () => {
+  test('a column hidden before the answer was truncated or restored stays hidden', () => {
+    const onViewStateChange = jest.fn()
+    const onResponseUpdate = jest.fn()
+    const wrapper = setup({ onViewStateChange, onResponseUpdate })
+    const instance = wrapper.instance()
+
+    const columns = sampleResponse.data.data.columns.map((col) =>
+      col.name === 'test' ? { ...col, is_visible: false } : col,
+    )
+    const hiddenResponse = {
+      ...sampleResponse,
+      data: { ...sampleResponse.data, data: { ...sampleResponse.data.data, columns } },
+    }
+    instance.onResponseUpdate(hiddenResponse)
+    expect(onResponseUpdate).toHaveBeenCalledWith(defaultProps.id, hiddenResponse)
+
+    const [, patch] = onViewStateChange.mock.calls[0]
+    // The remount gets a response that shows every column - a preview, or the re-run a restore fetches.
+    wrapper.setProps({ viewState: patch, dataVersion: 1, response: sampleResponse })
+    const output = wrapper.find(QueryOutput)
+
+    expect(output.prop('initialTableConfigs').columnVisibility).toEqual({
+      'sum(generalledger.amount)': true,
+      test: false,
+    })
+  })
+})
+
 // Every QueryOutput mount reports its display type - including the remount truncation
 // causes, which used to scroll an older charted answer into view.
 describe('display type reported by a remount', () => {

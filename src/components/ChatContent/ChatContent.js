@@ -1161,10 +1161,35 @@ export default class ChatContent extends React.Component {
     return !!response?.data?.data?.items
   }
 
+  // The questions that reached the session's history: the ones whose answer has a query id, oldest first
+  getHistoryQueryMessageIDs = () => [
+    ...new Set(
+      this.state.messages
+        .filter((message) => message.queryMessageID && message.response?.data?.data?.query_id)
+        .map((message) => message.queryMessageID),
+    ),
+  ]
+
+  // In a session only the latest question in the history can be deleted, since the
+  // backend can only drop the last turn of the session's history. Messages that never
+  // reached that history (drilldowns, notices, failed questions) stay deletable.
+  // A plain thread has no history, so anything can be deleted there.
+  canDeleteMessage = (message, historyQueryMessageIDs = this.getHistoryQueryMessageIDs()) => {
+    if (!this.props.querySessionId || !historyQueryMessageIDs.includes(message?.queryMessageID)) {
+      return true
+    }
+
+    return message.queryMessageID === historyQueryMessageIDs[historyQueryMessageIDs.length - 1]
+  }
+
   deleteMessage = (id) => {
     const { messages } = this.state
     const messageIndex = messages.findIndex((message) => id === message.id)
     const message = messages[messageIndex]
+
+    if (!this.canDeleteMessage(message)) {
+      return
+    }
 
     let messagesToDelete = [id]
     if (message?.queryMessageID) {
@@ -1887,6 +1912,8 @@ export default class ChatContent extends React.Component {
       queryInputOpacity = '0'
     }
 
+    const historyQueryMessageIDs = this.getHistoryQueryMessageIDs()
+
     return (
       <ErrorBoundary>
         <div
@@ -1906,6 +1933,7 @@ export default class ChatContent extends React.Component {
             >
               <div className='chat-content-container'>
                 {messages.map((message) => {
+                  const canDelete = this.canDeleteMessage(message, historyQueryMessageIDs)
                   return (
                     <ChatMessage
                       key={message.id}
@@ -1947,7 +1975,7 @@ export default class ChatContent extends React.Component {
                       enableCyclicalDates={this.props.enableCyclicalDates}
                       onSuccessAlert={this.props.onSuccessAlert}
                       deleteMessageCallback={this.deleteMessage}
-                      enableMessageDelete={this.props.enableMessageDelete}
+                      enableMessageDelete={this.props.enableMessageDelete !== false && canDelete}
                       createDataAlertCallback={this.props.createDataAlertCallback}
                       scrollContainerRef={this.messengerScrollComponent}
                       isResizing={this.props.isResizing}
