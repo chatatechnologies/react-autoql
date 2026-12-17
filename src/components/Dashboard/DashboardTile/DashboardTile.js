@@ -7,6 +7,7 @@ import _isEqual from 'lodash.isequal'
 import Autosuggest from 'react-autosuggest'
 import {
   runQuery,
+  runDrilldown,
   fetchAutocomplete,
   deepEqual,
   findNetworkColumns,
@@ -51,10 +52,42 @@ import {
   getResetTile,
   getTileResetClears,
 } from '../tileQueryConfig'
+import {
+  COMBINE_VIEW_SOURCE,
+  COMBINE_VIEW_TABLE,
+  COMBINE_VIEW_TOTAL,
+  buildCombinedResponse,
+  combineAnswers,
+  getCombineSpec,
+  getCombinedDrilldowns,
+  getCombinedViewDisplayType,
+  getOwnCombineProjectId,
+  isCombinedResponse,
+  isDataAnswer,
+  projectIdsEqual as sameProjectId,
+  stackDrilldownAnswers,
+} from '../combineTile'
 
 import './DashboardTile.scss'
 
 let autoCompleteArray = []
+
+const COMBINE_VIEW_BUTTONS = [
+  { view: COMBINE_VIEW_TOTAL, label: 'Total' },
+  { view: COMBINE_VIEW_SOURCE, label: 'By source' },
+  { view: COMBINE_VIEW_TABLE, label: 'Table' },
+]
+
+// How long a tile waits for a project's token from the host (multi-project dashboards)
+const PROJECT_AUTH_MAX_WAIT_MS = 15000
+const PROJECT_AUTH_POLL_INTERVAL_MS = 100
+
+// What a rejected request settles with: the error response a query function rejects with
+const getSettledResponse = (result) =>
+  result.status === 'fulfilled' ? result.value : result.reason?.response ?? result.reason
+
+// What a combined answer says about itself (combineTile.js buildCombinedResponse)
+const getCombinedInfo = (response) => response?.data?.data?.combined
 
 export class DashboardTile extends React.Component {
   constructor(props) {
@@ -158,6 +191,22 @@ export class DashboardTile extends React.Component {
       queryValidationSelections: PropTypes.any,
       // Project this tile's query should run against (multi-project dashboards)
       projectId: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
+      // The id of the query the tile last ran on its own project
+      queryId: PropTypes.string,
+      // Asks the query on several projects and stacks the answers (combineTile.js)
+      combine: PropTypes.shape({
+        version: PropTypes.number,
+        sources: PropTypes.arrayOf(
+          PropTypes.shape({
+            projectId: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
+            label: PropTypes.string,
+          }),
+        ),
+        columns: PropTypes.arrayOf(PropTypes.object),
+        rename: PropTypes.object,
+        sourceColumn: PropTypes.string,
+        view: PropTypes.string,
+      }),
     }).isRequired,
     isEditing: PropTypes.bool,
     isDirty: PropTypes.bool,
@@ -209,6 +258,7 @@ export class DashboardTile extends React.Component {
     isProjectDashboard: PropTypes.bool,
     // Notifies the dashboard whenever this tile starts/stops executing its top query
     onExecutionStatusChange: PropTypes.func,
+    tooltipID: PropTypes.string,
   }
 
   static defaultProps = {
@@ -507,6 +557,34 @@ export class DashboardTile extends React.Component {
     })
   }
 
+  // Another project's token, for a combined tile's other sources: waits for it as a tile waits for its own
+  // (waitForTileAuthentication), and resolves undefined if it never arrives. Never falls back to the tile's own
+  // token, which would ask the tile's own project instead.
+  waitForProjectAuthentication = (projectId) => {
+    const readAuthentication = () => {
+      const authentication = this.props.getAuthenticationForProject?.(projectId)
+      return authentication?.token ? authentication : undefined
+    }
+
+    const ready = readAuthentication()
+    if (ready || !this.props.getAuthenticationForProject) {
+      return Promise.resolve(ready)
+    }
+
+    return new Promise((resolve) => {
+      const start = Date.now()
+      const check = () => {
+        const authentication = this._isMounted ? readAuthentication() : undefined
+        if (authentication || !this._isMounted || Date.now() - start >= PROJECT_AUTH_MAX_WAIT_MS) {
+          resolve(authentication)
+          return
+        }
+        setTimeout(check, PROJECT_AUTH_POLL_INTERVAL_MS)
+      }
+      check()
+    })
+  }
+
   // Surface a clear auth error instead of firing a query that's guaranteed to 403
   handleUnavailableTileAuth = () => {
     const response = {
@@ -759,7 +837,7 @@ export class DashboardTile extends React.Component {
         Object.assign(paramsToSet, this.filterValidConfig(this.savedTileConfig))
       } else {
         if (queryChanged || !this.props.tile?.queryId || !isCachedRefresh) {
-          const queryId = getTileQueryIdAfterRun(response, { isCachedRefresh, savedQueryId: this.props.tile?.queryId })
+          const queryId = this.getQueryIdAfterRun(response, { isCachedRefresh })
           if (queryId) {
             paramsToSet.queryId = queryId
           }
@@ -794,6 +872,10 @@ export class DashboardTile extends React.Component {
           }
         }
         paramsToSet.networkColumnConfig = this.getNetworkColumnConfig(response)
+        if (isCombinedResponse(response)) {
+          // After the bookkeeping above, which a change of view undoes
+          Object.assign(paramsToSet, this.getCombinedViewParams(response))
+        }
       }
 
       // Update component key after getting new response
@@ -808,6 +890,176 @@ export class DashboardTile extends React.Component {
   getDashboardSource = () => {
     const { dashboardId, isProjectDashboard, isEditing } = this.props
     return buildDashboardSource({ dashboardId, isProjectDashboard, isEditing })
+  }
+
+  // The query id a tile keeps after a run (getTileQueryIdAfterRun). A combined answer's own id is made up in the
+  // browser, so a combined tile keeps its own source's: the next run sends it as the source query, and only the
+  // tile's own project knows it.
+  getQueryIdAfterRun = (response, { isCachedRefresh } = {}) => {
+    if (isCombinedResponse(response)) {
+      return this.combinedOwnQueryId
+    }
+    return getTileQueryIdAfterRun(response, { isCachedRefresh, savedQueryId: this.props.tile?.queryId })
+  }
+
+  // ----- Combined tiles (combineTile.js) -----
+
+  getCombineSpec = (props = this.props) => getCombineSpec(props.tile, { projectSelectList: props.projectSelectList })
+
+  getCombineOwnProjectId = (spec) =>
+    getOwnCombineProjectId({
+      spec,
+      tileProjectId: this.props.tile?.projectId,
+      defaultProjectId: getAutoQLConfig(this.props.autoQLConfig).projectId,
+    })
+
+  // A combined tile's source: its own runs the tile query as any tile does, every other one runs as a plain query
+  // with its own token and project
+  getCombinedSourceAuthentication = (projectId) => {
+    const spec = this.getCombineSpec()
+    if (sameProjectId(projectId, this.getCombineOwnProjectId(spec))) {
+      return Promise.resolve(this.getTileAuthentication())
+    }
+    return this.waitForProjectAuthentication(projectId)
+  }
+
+  runOtherCombinedSource = (source, requestData) =>
+    this.waitForProjectAuthentication(source.projectId).then((authentication) => {
+      if (!authentication) {
+        return Promise.reject({
+          data: { message: `There was no token for ${source.label}`, reference_id: '1.1.401' },
+        })
+      }
+      return runQuery({
+        ...requestData,
+        ...getAuthentication(authentication),
+        ...getTileScopedAutoQLConfig(this.props.autoQLConfig, { projectId: source.projectId }),
+        // The values the user picked for the tile's own source belong to its model; another model has its own
+        enableQueryValidation: false,
+        skipQueryValidation: true,
+        userSelection: undefined,
+        // The tile's saved query id is its own source's
+        sourceQuery: undefined,
+        // A source that can't answer is named under the tile; suggestions of other questions have nowhere to show
+        allowSuggestions: false,
+      })
+    })
+
+  // Runs the tile's question on every source of its combine spec at once, then lines up and stacks the answers.
+  // Resolves with the combined answer, or with the own source's answer when it asks the user to choose (query
+  // validation, suggestions); rejects like a single query when no source answered.
+  processCombinedQuery = ({ spec, requestData, queryFunction, isCachedRefresh }) => {
+    const ownProjectId = this.getCombineOwnProjectId(spec)
+    const runs = spec.sources.map((source) => {
+      if (!sameProjectId(source.projectId, ownProjectId)) {
+        return this.runOtherCombinedSource(source, requestData)
+      }
+      return this.executeQueryWithForceRetry(requestData, queryFunction).then((response) => {
+        // A stored answer saved from a combined tile isn't the own source's: ask the source itself
+        if (isCombinedResponse(response)) {
+          return this.executeQueryWithForceRetry(requestData, runQuery)
+        }
+        return response
+      })
+    })
+
+    return Promise.allSettled(runs).then((results) => {
+      const outcomes = results.map((result, i) => ({ ...spec.sources[i], response: getSettledResponse(result) }))
+      const cancelled = outcomes.find((outcome) => outcome.response?.data?.message === REQUEST_CANCELLED_ERROR)
+      if (cancelled) {
+        return Promise.reject(cancelled.response)
+      }
+
+      const own = outcomes.find((outcome) => sameProjectId(outcome.projectId, ownProjectId))
+      const ownData = own?.response?.data?.data
+      if (ownData?.replacements || ownData?.items) {
+        return own.response
+      }
+
+      const combined = combineAnswers({ spec, outcomes, ownProjectId })
+      if (!combined) {
+        return Promise.reject(own?.response ?? outcomes[0]?.response)
+      }
+
+      // Each source's whole answer stays here, with its own query id, for drilldowns by source
+      this.combined = combined
+      this.combinedOwnQueryId =
+        own && isDataAnswer(own.response)
+          ? getTileQueryIdAfterRun(own.response, { isCachedRefresh, savedQueryId: this.props.tile?.queryId })
+          : this.props.tile?.queryId
+
+      return buildCombinedResponse({ combined, view: spec.view, query: requestData.query })
+    })
+  }
+
+  // The display type and view settings that go with a combined answer: a view's own when the answer's columns differ
+  // from the ones the tile's settings were made for (another view, or a source dropped out), else the tile's
+  getCombinedViewParams = (response) => {
+    const previous = this.props.tile?.queryResponse
+    const columnsOf = (r) => (r?.data?.data?.columns ?? []).map((column) => `${column.name}:${column.type}`).join('|')
+    if (isCombinedResponse(previous) && columnsOf(previous) === columnsOf(response) && this.props.tile?.displayType) {
+      return {}
+    }
+    this.savedTileConfig = getResetTile(this.savedTileConfig)
+    return {
+      ...getTileResetClears(this.props.tile),
+      displayType: getCombinedViewDisplayType(response),
+    }
+  }
+
+  onCombineViewChange = (view) => {
+    const spec = this.getCombineSpec()
+    if (!spec || view === spec.view) {
+      return
+    }
+
+    const combine = { ...this.props.tile.combine, view }
+    if (!this.combined) {
+      // No answers yet in this session: keep the choice for the tile's next run
+      this.props.setParamsForTile({ combine }, this.props.tile.i, [])
+      return
+    }
+
+    const queryResponse = buildCombinedResponse({ combined: this.combined, view, query: this.props.tile.query })
+    this.savedTileConfig = getResetTile(this.savedTileConfig)
+    this.debouncedSetParamsForTile({
+      ...getTileResetClears(this.props.tile),
+      combine,
+      queryResponse,
+      displayType: getCombinedViewDisplayType(queryResponse),
+    })
+  }
+
+  // A click on a combined answer drills into the sources its row comes from, each with its own token and query id,
+  // and stacks what comes back
+  runCombinedDrilldown = ({ groupBys, pageSize }) => {
+    const combined = this.combined
+    if (!combined) {
+      return Promise.reject(new Error('This combined tile has no answers to drill into yet'))
+    }
+
+    const drilldowns = getCombinedDrilldowns({ combined, groupBys })
+    const runs = drilldowns.map((drilldown) => {
+      const isOwn = sameProjectId(drilldown.projectId, combined.ownProjectId)
+      return this.getCombinedSourceAuthentication(drilldown.projectId).then((authentication) =>
+        runDrilldown({
+          ...getAuthentication(authentication),
+          ...getTileScopedAutoQLConfig(this.props.autoQLConfig, { projectId: drilldown.projectId }),
+          // A cached run's own query id can't be drilled; the tile keeps the one that can (getTileQueryIdAfterRun)
+          queryID: isOwn ? this.combinedOwnQueryId : drilldown.queryId,
+          source: this.getDashboardSource(),
+          groupBys: drilldown.groupBys,
+          pageSize,
+        }),
+      )
+    })
+
+    return Promise.allSettled(runs).then((results) =>
+      stackDrilldownAnswers({
+        combined,
+        results: results.map((result, i) => ({ label: drilldowns[i].label, response: getSettledResponse(result) })),
+      }),
+    )
   }
 
   processQuery = ({
@@ -850,6 +1102,24 @@ export class DashboardTile extends React.Component {
         requestData.dashboardId = this.props.dashboardId
         requestData.tileKey = this.props.tileKey
         requestData.queryIndex = 0
+      }
+
+      const spec = this.getCombineSpec()
+      if (spec) {
+        // A combined tile sorts and filters in the browser, and its saved filters, sorts and added columns name the
+        // combined columns, which no source has: none of them goes with a request. Each source gets its whole answer.
+        Object.assign(requestData, {
+          newColumns: [],
+          displayOverrides: [],
+          filters: [],
+          orders: [],
+          tableFilters: [],
+          pageSize: undefined,
+        })
+        return this.processCombinedQuery({ spec, requestData, queryFunction, isCachedRefresh }).then((response) => {
+          this.topRequestData = requestData
+          return response
+        })
       }
 
       return this.executeQueryWithForceRetry(requestData, queryFunction)
@@ -1018,10 +1288,7 @@ export class DashboardTile extends React.Component {
       .then((queryResponse) => {
         // Read queryId from the response since this.props.tile.queryId is stale until the debounce lands - except
         // that a cached refresh keeps the saved id (getTileQueryIdAfterRun). Hosts store what this resolves with.
-        const queryId = getTileQueryIdAfterRun(queryResponse, {
-          isCachedRefresh,
-          savedQueryId: this.props.tile?.queryId,
-        })
+        const queryId = this.getQueryIdAfterRun(queryResponse, { isCachedRefresh })
         return {
           ...this.props.tile,
           ...(queryId ? { queryId } : {}),
@@ -1299,7 +1566,8 @@ export class DashboardTile extends React.Component {
   }
 
   renderProjectBadge = () => {
-    if (!this.shouldShowProjectPicker()) {
+    // A combined tile names all its sources above its answer instead (renderCombineBar)
+    if (!this.shouldShowProjectPicker() || this.getCombineSpec()) {
       return null
     }
 
@@ -1844,6 +2112,7 @@ export class DashboardTile extends React.Component {
   renderTopResponse = () => {
     const isExecuting = this.state.isTopExecuting
     const isExecuted = this.state.isTopExecuted
+    const isCombined = !!this.getCombineSpec() && isCombinedResponse(this.props.tile?.queryResponse)
 
     const renderPlaceholder = !this.props.tile?.queryResponse || isExecuting || !isExecuted
 
@@ -1891,6 +2160,7 @@ export class DashboardTile extends React.Component {
         skipInitialFilters: true,
         onNewQueryId: this.onNewQueryId,
         initialIsFiltering: this.wasFilteringBeforeRemount,
+        ...(isCombined ? this.getCombinedQueryOutputProps() : {}),
       },
       vizToolbarProps: {
         ref: (r) => (this.vizToolbarRef = r),
@@ -1910,20 +2180,104 @@ export class DashboardTile extends React.Component {
           !this.hasError(this.props.tile?.queryResponse),
         showResetQueryOption:
           this.props.showResetQueryOption && !!this.props.tile?.query && !!this.props.tile?.queryResponse,
-        hideReportProblem: this.hasError(this.props.tile?.queryResponse),
+        hideReportProblem: isCombined || this.hasError(this.props.tile?.queryResponse),
         hideOnError: this.shouldHideOptions(this.props.tile?.queryResponse),
+        ...(isCombined ? { autoQLConfig: this.getCombinedDisplayAutoQLConfig(), enableMagicWand: false } : {}),
       },
     })
   }
 
+  // The sources a combined tile asks, and its three views of their stacked answers
+  renderCombineBar = (spec) => {
+    const sources = getCombinedInfo(this.props.tile?.queryResponse)?.sources
+    const missing = new Set((sources ?? []).filter((source) => !source.ok).map((source) => `${source.projectId}`))
+    const tooltip = spec.sources
+      .map((source) => `${source.label}${missing.has(`${source.projectId}`) ? ' (not shown)' : ''}`)
+      .join(' + ')
+
+    return (
+      <div className='dashboard-tile-combine-bar'>
+        <span
+          className='dashboard-tile-combine-badge'
+          data-tooltip-content={`Combines ${tooltip}`}
+          data-tooltip-id={this.props.tooltipID}
+        >
+          {spec.sources.map((source) => (
+            <span
+              key={`${source.projectId}`}
+              className={`dashboard-tile-combine-source${missing.has(`${source.projectId}`) ? ' missing' : ''}`}
+            >
+              {source.label}
+            </span>
+          ))}
+        </span>
+        <div className='dashboard-tile-combine-views' role='group' aria-label='Combined view'>
+          {COMBINE_VIEW_BUTTONS.map(({ view, label }) => (
+            <button
+              key={view}
+              type='button'
+              className='dashboard-tile-combine-view'
+              aria-pressed={spec.view === view}
+              onClick={() => this.onCombineViewChange(view)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+    )
+  }
+
+  // What a combined answer leaves out, and why: a source that's missing, a total that can't be shown
+  renderCombineNotes = () => {
+    if (this.state.isTopExecuting) {
+      return null
+    }
+    const notes = getCombinedInfo(this.props.tile?.queryResponse)?.notes
+    if (!notes?.length) {
+      return null
+    }
+    return (
+      <div className='dashboard-tile-combine-notes' role='status'>
+        {notes.map((note) => (
+          <p key={note}>{note}</p>
+        ))}
+      </div>
+    )
+  }
+
+  // Features that act on one query id and one token have nothing to act on in a combined answer
+  getCombinedDisplayAutoQLConfig = () => ({
+    ...this.getTileAutoQLConfig(),
+    enableCSVDownload: false,
+    enableReportProblem: false,
+    enableNotifications: false,
+  })
+
+  // A combined answer lives in the browser: its table sorts and filters there (not on the server, as an edited
+  // tile's does), a click drills into the sources its row comes from, and nothing adds columns to it
+  getCombinedQueryOutputProps = () => ({
+    isDashboardEditing: false,
+    allowColumnAddition: false,
+    enableTableContextMenu: false,
+    enableCustomColumns: false,
+    autoQLConfig: this.getCombinedDisplayAutoQLConfig(),
+    drilldownFn: this.runCombinedDrilldown,
+  })
+
   renderContent = () => {
+    const spec = this.getCombineSpec()
     return (
       <div
         className={`dashboard-tile-response-wrapper
       ${this.props.isEditing ? ' editing' : ''}
       ${this.props.tile.h < 4 ? ' small' : ''}`}
       >
-        <div className='dashboard-tile-response-container'>{this.renderTopResponse()}</div>
+        <div className={`dashboard-tile-response-container${spec ? ' combined' : ''}`}>
+          {spec && this.renderCombineBar(spec)}
+          {this.renderTopResponse()}
+          {spec && this.renderCombineNotes()}
+        </div>
       </div>
     )
   }

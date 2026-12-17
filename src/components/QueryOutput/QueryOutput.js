@@ -419,6 +419,10 @@ export class QueryOutput extends React.Component {
     isTaskModule: PropTypes.bool,
     onDrilldownStart: PropTypes.func,
     onDrilldownEnd: PropTypes.func,
+    // Runs a drilldown on the clicked group-bys ({ groupBys, pageSize, tableFilters }) and resolves with its answer,
+    // in place of drilling into this answer's query. For answers made in the browser, such as a combined dashboard
+    // tile's, which drills into each source the clicked row comes from.
+    drilldownFn: PropTypes.func,
     enableTableSorting: PropTypes.bool,
     showSingleValueResponseTitle: PropTypes.bool,
     allowColumnAddition: PropTypes.bool,
@@ -2640,15 +2644,20 @@ export class QueryOutput extends React.Component {
           this.props.onDrilldownStart(activeKey)
           try {
             const allFilters = this.getCombinedFilters()
-            const response = await runDrilldown({
-              ...getAuthentication(this.props.authentication),
-              ...getAutoQLConfig(this.props.autoQLConfig),
-              queryID: getPinnedQueryId(this.queryResponse, this.props.queryId, this.queryID),
-              source: this.props.source,
-              groupBys,
-              pageSize,
-              tableFilters: allFilters,
-            })
+            let response
+            if (this.props.drilldownFn) {
+              response = await this.props.drilldownFn({ groupBys, pageSize, tableFilters: allFilters })
+            } else {
+              response = await runDrilldown({
+                ...getAuthentication(this.props.authentication),
+                ...getAutoQLConfig(this.props.autoQLConfig),
+                queryID: getPinnedQueryId(this.queryResponse, this.props.queryId, this.queryID),
+                source: this.props.source,
+                groupBys,
+                pageSize,
+                tableFilters: allFilters,
+              })
+            }
             const groupByFilters = (groupBys || []).map((gb) => ({
               name: gb.name,
               value: gb.value,
@@ -2663,8 +2672,6 @@ export class QueryOutput extends React.Component {
             this.props.onDrilldownEnd({ response: error, drilldownFilters: [] })
           }
         } else if ((!isNaN(stringColumnIndex) && !!row?.length) || filter) {
-          this.props.onDrilldownStart(activeKey)
-
           let clickedFilter = filter
           if (!filter) {
             clickedFilter = this.constructFilter({
@@ -2673,9 +2680,18 @@ export class QueryOutput extends React.Component {
             })
           }
 
+          const isOrDrilldown =
+            useOrLogic && clickedFilter?.useOrLogic && clickedFilter?.stringColumnIndices && clickedFilter?.rows
+          // An answer that drills its own way (drilldownFn) has no query of its own to re-run with the clicked filter
+          if (this.props.drilldownFn && !isOrDrilldown) {
+            return
+          }
+
+          this.props.onDrilldownStart(activeKey)
+
           let response
           // If useOrLogic is true, filter client-side with OR logic
-          if (useOrLogic && clickedFilter?.useOrLogic && clickedFilter?.stringColumnIndices && clickedFilter?.rows) {
+          if (isOrDrilldown) {
             // For OR logic, filter client-side instead of sending to backend
             // Use setTimeout to show loading state, just like other filter drilldowns
             setTimeout(() => {
