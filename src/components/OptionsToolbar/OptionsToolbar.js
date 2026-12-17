@@ -34,7 +34,7 @@ import SummaryModal from '../SummaryModal/SummaryModal'
 import FocusPromptPopoverContent from '../FocusPromptPopover/FocusPromptPopoverContent'
 import { shouldShowSummaryButton, getSummaryButtonDisabledState } from '../../utils/summaryButtonUtils'
 import { useMagicWandBillingGate, getMagicWandBillingErrorState } from '../../hooks/billing'
-import { getPinnedQueryId } from '../../js/responseUtils'
+import { getPinnedQueryId, isCombinedResponse } from '../../js/responseUtils'
 
 import { autoQLConfigType, authenticationType, dataFormattingType } from '../../props/types'
 
@@ -297,11 +297,15 @@ export class OptionsToolbar extends React.Component {
     const isPivotTable = displayType === 'pivot_table'
     const uniqueId = uuid()
 
-    if (isPivotTable) {
-      if (this.props.responseRef?.pivotTableRef?._isMounted) {
+    // A pivot table's CSV is built from its rows in the browser, and so is any table of an answer made there from
+    // several sources' answers (isCombinedResponse): there is no one query on the server to export.
+    if (isPivotTable || isCombinedResponse(this.props.responseRef?.queryResponse)) {
+      const tableRef = isPivotTable ? this.props.responseRef?.pivotTableRef : this.props.responseRef?.tableRef
+      if (tableRef?._isMounted) {
         this.props.onCSVDownloadStart({ id: uniqueId })
-        this.props.responseRef?.pivotTableRef
-          ?.saveAsCSV(2000)
+        // saveAsCSV throws, rather than rejects, when the table has no Tabulator yet: either way the download ends
+        Promise.resolve()
+          .then(() => tableRef.saveAsCSV(2000))
           .then(() => {
             this.props.onCSVDownloadProgress({ id: uniqueId, progress: 100 })
             this.props.onCSVDownloadFinish({ id: uniqueId })
@@ -1130,9 +1134,15 @@ export class OptionsToolbar extends React.Component {
        * often) would persist ten rows as the answer. A data alert is built off the same
        * response and then goes on running unattended, so seeding it from a preview is
        * worse still.
+       *
+       * An answer made in the browser from several data sources' answers (a combined
+       * dashboard tile's, isCombinedResponse) has no query on the server at all. Its CSV
+       * is built from the rows in the browser, like a pivot table's, and what needs one
+       * query id (report a problem, a data alert, the summary) is left off.
        */
       const isDataTruncated = !!props.isDataTruncated
-      const isClientSideCSV = displayType === 'pivot_table'
+      const isCombined = isCombinedResponse(response)
+      const isClientSideCSV = displayType === 'pivot_table' || isCombined
       const customOptions = props.customOptions ?? []
       const canShowCustomOptions = !isDataTruncated && !this.isDrilldownResponse(props)
 
@@ -1171,11 +1181,13 @@ export class OptionsToolbar extends React.Component {
         showReportProblemButton:
           !isMarkdownOnly &&
           !props.hideReportProblem &&
+          !isCombined &&
           autoQLConfig.enableReportProblem &&
           !!response?.data?.data?.query_id,
         showCreateNotificationIcon:
           !isMarkdownOnly &&
           !isDataTruncated &&
+          !isCombined &&
           (isMobile ? false : isDataResponse && autoQLConfig.enableNotifications && !this.isDrilldownResponse(props)),
         // The menu's custom options. The toolbar's follow the same rule and, like the menu behind More options, never
         // show on a markdown-only message.
@@ -1184,11 +1196,13 @@ export class OptionsToolbar extends React.Component {
         showRefreshDataButton:
           (!isMarkdownOnly && isDataResponse && !!props.onRefreshClick) ||
           (!!props.onRefreshClick && !!props.showRefreshInEdit),
-        showMagicWandButton: shouldShowSummaryButton({
-          enableMagicWand: props.enableMagicWand,
-          queryResponse: response,
-          isMarkdownOnly,
-        }),
+        showMagicWandButton:
+          !isCombined &&
+          shouldShowSummaryButton({
+            enableMagicWand: props.enableMagicWand,
+            queryResponse: response,
+            isMarkdownOnly,
+          }),
       }
 
       // Hide reset button when there's no query text or display type is single-value.

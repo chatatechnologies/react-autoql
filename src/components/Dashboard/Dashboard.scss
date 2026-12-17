@@ -120,6 +120,12 @@
       flex-direction: column;
       overflow: hidden;
 
+      // A combined tile's drilldown into several sources: what it leaves out (DrilldownTable)
+      .dashboard-drilldown-combine-notes {
+        flex: 0 0 auto;
+        margin: 0 0 0.5rem;
+      }
+
       .drilldown-modal-toolbars {
         flex: 0;
         display: flex;

@@ -45,6 +45,7 @@ import { enrichTableFilters } from '../../js/followOnFilters'
 import CustomColumnModal from '../AddColumnBtn/CustomColumnModal'
 import PivotAxisSelector, { computePivotAxisSelectorLocation } from './PivotAxisSelector'
 import { arePropsEqualByIdentity } from '../../js/propsEqual'
+import { isCombinedResponse } from '../../js/responseUtils'
 
 import './ChataTable.scss'
 import 'tabulator-tables/dist/css/tabulator.min.css' //import Tabulator stylesheet
@@ -54,6 +55,21 @@ import 'tabulator-tables/dist/css/tabulator.min.css' //import Tabulator styleshe
 // their identity already answers the question. Columns are deliberately left out: they
 // are rebuilt by formatColumnsForTable and compared structurally just above.
 const TABLE_IDENTITY_PROPS = new Set(['data', 'response'])
+
+// Whether the table's sorting, filtering and paging ask the server (remote) or are done here (local): remote while a
+// dashboard is edited or when the answer has more rows than Tabulator holds. An answer made in the browser from
+// several sources' answers (isCombinedResponse) has no query on the server, so it is always local.
+const getLocalOrRemote = (props) => {
+  if (isCombinedResponse(props.response)) {
+    return LOCAL_OR_REMOTE.LOCAL
+  }
+  if (props.isEditing || props.isDashboardEditing) {
+    return LOCAL_OR_REMOTE.REMOTE
+  }
+  return props.response?.data?.data?.count_rows > TABULATOR_LOCAL_ROW_LIMIT
+    ? LOCAL_OR_REMOTE.REMOTE
+    : LOCAL_OR_REMOTE.LOCAL
+}
 
 export default class ChataTable extends React.Component {
   constructor(props) {
@@ -77,12 +93,7 @@ export default class ChataTable extends React.Component {
 
     // Pre-rendered hamburger icon markup for header injection
     this.PIVOT_HAMBURGER_ICON = ReactDOMServer.renderToStaticMarkup(<Icon type='menu' />)
-    this.useRemote =
-      props.isEditing || props.isDashboardEditing
-        ? LOCAL_OR_REMOTE.REMOTE
-        : this.props.response?.data?.data?.count_rows > TABULATOR_LOCAL_ROW_LIMIT
-        ? LOCAL_OR_REMOTE.REMOTE
-        : LOCAL_OR_REMOTE.LOCAL
+    this.useRemote = getLocalOrRemote(props)
     this.isLocal = this.useRemote === LOCAL_OR_REMOTE.LOCAL
     this.totalPages = this.getTotalPages(props.response)
     if (isNaN(this.totalPages) || !this.totalPages) {
@@ -1006,8 +1017,13 @@ export default class ChataTable extends React.Component {
   }
 
   queryFn = (params) => {
-    // Force server-side in edit mode so every filter is applied in SQL and query_id is captured.
-    if ((this.props.isEditing || this.props.isDashboardEditing) && !this.props.pivot) {
+    // Force server-side in edit mode so every filter is applied in SQL and query_id is captured - except for an answer
+    // made in the browser, which has no query on the server (getLocalOrRemote).
+    if (
+      (this.props.isEditing || this.props.isDashboardEditing) &&
+      !this.props.pivot &&
+      !isCombinedResponse(this.props.response)
+    ) {
       return this.props.queryFn(params)
     }
 

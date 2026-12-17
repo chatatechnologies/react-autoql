@@ -5,6 +5,7 @@ import { authenticationDefault, autoQLConfigDefault, dataFormattingDefault, getA
 import { QueryOutput } from '../QueryOutput'
 import { VizToolbar } from '../VizToolbar'
 import { OptionsToolbar } from '../OptionsToolbar'
+import { isCombinedResponse } from '../../js/responseUtils'
 
 import { authenticationType, autoQLConfigType, dataFormattingType, valueActionCallbacksType } from '../../props/types'
 
@@ -21,6 +22,9 @@ export default class DrilldownTable extends React.Component {
     enableBillingGate: PropTypes.bool,
     onQuotaExceeded: PropTypes.func,
     valueActionCallbacks: valueActionCallbacksType,
+    // The drilldown's answer: one source's as it came, or several stacked in the browser (combineTile.js)
+    queryResponse: PropTypes.object,
+    showQueryInterpretation: PropTypes.bool,
   }
 
   static defaultProps = {
@@ -47,10 +51,29 @@ export default class DrilldownTable extends React.Component {
     })
   }
 
+  // What a drilldown made in the browser from several sources' answers leaves out (combineTile.js
+  // stackDrilldownAnswers): a source that failed, or one that returned only part of its rows
+  renderCombinedNotes = () => {
+    const notes = this.props.queryResponse?.data?.data?.combined?.notes
+    if (!notes?.length) {
+      return null
+    }
+    return (
+      <div className='dashboard-tile-combine-notes dashboard-drilldown-combine-notes' role='status'>
+        {notes.map((note) => (
+          <p key={note}>{note}</p>
+        ))}
+      </div>
+    )
+  }
+
   render = () => {
+    // An answer made in the browser has no query on the server to say how its filters read
+    const isCombined = isCombinedResponse(this.props.queryResponse)
     return (
       <div className='react-autoql-dashboard-drilldown-table'>
         <div className='dashboard-drilldown-table-and-toolbars-container'>
+          {this.renderCombinedNotes()}
           <QueryOutput
             ref={(r) => (this.responseRef = r)}
             vizToolbarRef={this.vizToolbarRef}
@@ -69,7 +92,7 @@ export default class DrilldownTable extends React.Component {
             drilldownFilters={this.props.drilldownFilters}
             renderTooltips={false}
             reportProblemCallback={this.props.reportProblemCallback}
-            showQueryInterpretation={this.props.showQueryInterpretation}
+            showQueryInterpretation={this.props.showQueryInterpretation && !isCombined}
             reverseTranslationPlacement='top'
             tooltipID={this.props.tooltipID}
             chartTooltipID={this.props.chartTooltipID}

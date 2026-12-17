@@ -1233,6 +1233,32 @@ describe('Dashboard edit-mode filtering', () => {
       expect(setup({ isEditing: false, response: smallResponse }).instance().isLocal).toBe(true)
     })
 
+    // An answer made in the browser from several data sources' answers (a combined dashboard tile's) has no query on
+    // the server to sort, filter or page
+    test('is LOCAL for an answer made in the browser, while editing and past the local row limit too', () => {
+      const combined = (countRows) => ({
+        data: { data: { rows: [], count_rows: countRows, query_id: 'combined_1', combined: { version: 1 } } },
+      })
+      expect(setup({ isEditing: true, response: combined(4) }).instance().isLocal).toBe(true)
+      expect(setup({ isDashboardEditing: true, response: combined(4) }).instance().isLocal).toBe(true)
+      expect(setup({ response: combined(60000) }).instance().isLocal).toBe(true)
+      expect(setup({ response: combined(60000) }).instance().useInfiniteScroll).toBe(false)
+    })
+
+    test('sorts and filters an answer made in the browser here, never through queryFn, while editing', async () => {
+      const queryFn = jest.fn()
+      const response = {
+        data: { data: { ...mockResponse.data.data, query_id: 'combined_1', combined: { version: 1 } } },
+      }
+      const instance = setup({ isEditing: true, isDashboardEditing: true, response, queryFn }).instance()
+      const clientSortAndFilterData = jest.spyOn(instance, 'clientSortAndFilterData').mockReturnValue({ rows: [] })
+
+      await instance.queryFn({ tableFilters: [], orders: [] })
+
+      expect(queryFn).not.toHaveBeenCalled()
+      expect(clientSortAndFilterData).toHaveBeenCalledTimes(1)
+    })
+
     test('skipInitialFilters=true does not affect useRemote decision', () => {
       expect(setup({ skipInitialFilters: true, response: smallResponse }).instance().isLocal).toBe(true)
     })
