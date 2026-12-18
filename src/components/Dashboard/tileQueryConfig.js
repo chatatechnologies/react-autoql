@@ -85,6 +85,8 @@ const TILE_RESET_KEEP_FIELDS = new Set([
   'query',
   'queryId',
   'projectId',
+  // the sources a combined tile asks, and how their answers line up (combineTile.js)
+  'combine',
   'pageSize',
   'skipQueryValidation',
   'queryValidationSelections',

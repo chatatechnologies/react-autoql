@@ -419,6 +419,11 @@ export class QueryOutput extends React.Component {
     isTaskModule: PropTypes.bool,
     onDrilldownStart: PropTypes.func,
     onDrilldownEnd: PropTypes.func,
+    // Runs a drilldown on the clicked group-bys ({ groupBys, pageSize, tableFilters, columnName }, columnName being the
+    // clicked value column) and resolves with its answer, in place of drilling into this answer's query. For answers
+    // made in the browser, such as a combined dashboard tile's, which drills into each source the clicked row comes
+    // from. A drilldown by filter is then made from this answer's own rows (drillIntoRowsInBrowser).
+    drilldownFn: PropTypes.func,
     enableTableSorting: PropTypes.bool,
     showSingleValueResponseTitle: PropTypes.bool,
     allowColumnAddition: PropTypes.bool,
@@ -2626,11 +2631,78 @@ export class QueryOutput extends React.Component {
     }
   }
 
+  // A test of a row against one clicked filter (constructFilter's), when it can be applied here: a value, an empty
+  // value, or a date's period. Undefined otherwise.
+  getRowFilterTest = (filter) => {
+    const columnIndex = (this.state.columns ?? []).findIndex((column) => column?.name === filter?.name)
+    const column = this.state.columns?.[columnIndex]
+    if (!column) {
+      return undefined
+    }
+    const operator = filter.operator ?? '='
+    if (operator === 'is' && `${filter.value}`.toUpperCase() === 'NULL') {
+      return (row) => row[columnIndex] === null || row[columnIndex] === undefined
+    }
+    if (operator === 'between') {
+      const [start, end] = `${filter.value}`.split(',').map((value) => dayjs(value).valueOf())
+      if (!Number.isFinite(start) || !Number.isFinite(end)) {
+        return undefined
+      }
+      return (row) => {
+        const time = getDayJSObj({ value: row[columnIndex], column, config: this.props.dataFormatting })?.valueOf()
+        return Number.isFinite(time) && time >= start && time <= end
+      }
+    }
+    if (operator === '=') {
+      return (row) => `${row[columnIndex]}` === `${filter.value}`
+    }
+    return undefined
+  }
+
+  // A drilldown by filter (a list's value, a split series, a link) on an answer that drills its own way (drilldownFn),
+  // such as a combined dashboard tile's: its rows matching every filter, filtered here, since there's no query to ask
+  // again with them. The filters only describe it, and never go with its requests. When a filter can't be applied
+  // here, the drilldown says so.
+  drillIntoRowsInBrowser = ({ filters, activeKey }) => {
+    this.props.onDrilldownStart(activeKey)
+    const tests = filters.map(this.getRowFilterTest)
+    let response
+    if (tests.length && tests.every(Boolean)) {
+      const rows = (this.tableData ?? []).filter((row) => tests.every((test) => test(row)))
+      response = _cloneDeep(this.queryResponse)
+      response.data.data.rows = rows
+      response.data.data.count_rows = rows.length
+      response.isClientSideFilter = true
+    } else {
+      response = { data: { message: "This can't be drilled into here.", reference_id: '1.1.400' } }
+    }
+    // After onDrilldownStart has been handled, as for an OR drilldown
+    setTimeout(() => {
+      if (!this._isMounted) {
+        return
+      }
+      this.props.onDrilldownEnd({
+        response,
+        originalQueryID: this.queryID,
+        drilldownFilters: filters.map((filter) => ({ ...filter, isClientSideFilter: true })),
+      })
+    }, 0)
+  }
+
   cancelCurrentRequest = () => {
     this.axiosSource?.cancel(REQUEST_CANCELLED_ERROR)
   }
 
-  processDrilldown = async ({ groupBys, supportedByAPI, row, activeKey, stringColumnIndex, filter, useOrLogic }) => {
+  processDrilldown = async ({
+    groupBys,
+    supportedByAPI,
+    row,
+    activeKey,
+    stringColumnIndex,
+    filter,
+    useOrLogic,
+    columnName,
+  }) => {
     if (getAutoQLConfig(this.props.autoQLConfig).enableDrilldowns) {
       try {
         // This will be a new query so we want to reset the page size back to default
@@ -2640,31 +2712,39 @@ export class QueryOutput extends React.Component {
           this.props.onDrilldownStart(activeKey)
           try {
             const allFilters = this.getCombinedFilters()
-            const response = await runDrilldown({
-              ...getAuthentication(this.props.authentication),
-              ...getAutoQLConfig(this.props.autoQLConfig),
-              queryID: getPinnedQueryId(this.queryResponse, this.props.queryId, this.queryID),
-              source: this.props.source,
-              groupBys,
-              pageSize,
-              tableFilters: allFilters,
-            })
+            let response
+            if (this.props.drilldownFn) {
+              response = await this.props.drilldownFn({ groupBys, pageSize, tableFilters: allFilters, columnName })
+            } else {
+              response = await runDrilldown({
+                ...getAuthentication(this.props.authentication),
+                ...getAutoQLConfig(this.props.autoQLConfig),
+                queryID: getPinnedQueryId(this.queryResponse, this.props.queryId, this.queryID),
+                source: this.props.source,
+                groupBys,
+                pageSize,
+                tableFilters: allFilters,
+              })
+            }
             const groupByFilters = (groupBys || []).map((gb) => ({
               name: gb.name,
               value: gb.value,
               operator: gb.operator || '=',
             }))
+            const drilldownFilters = [...allFilters, ...groupByFilters]
             this.props.onDrilldownEnd({
               response,
               originalQueryID: this.queryID,
-              drilldownFilters: [...allFilters, ...groupByFilters],
+              // An answer that drills its own way (drilldownFn) names the clicked values by its own columns, which the
+              // drilldown's answer needn't have: then they only describe it, and never go with its requests
+              drilldownFilters: this.props.drilldownFn
+                ? drilldownFilters.map((drilldownFilter) => ({ ...drilldownFilter, isClientSideFilter: true }))
+                : drilldownFilters,
             })
           } catch (error) {
             this.props.onDrilldownEnd({ response: error, drilldownFilters: [] })
           }
         } else if ((!isNaN(stringColumnIndex) && !!row?.length) || filter) {
-          this.props.onDrilldownStart(activeKey)
-
           let clickedFilter = filter
           if (!filter) {
             clickedFilter = this.constructFilter({
@@ -2673,9 +2753,20 @@ export class QueryOutput extends React.Component {
             })
           }
 
+          const isOrDrilldown =
+            useOrLogic && clickedFilter?.useOrLogic && clickedFilter?.stringColumnIndices && clickedFilter?.rows
+          // An answer that drills its own way (drilldownFn) has no query to ask again with the clicked filter, but it
+          // holds all of its rows here: they're filtered here, as an OR drilldown's are
+          if (this.props.drilldownFn && !isOrDrilldown) {
+            this.drillIntoRowsInBrowser({ filters: [].concat(clickedFilter), activeKey })
+            return
+          }
+
+          this.props.onDrilldownStart(activeKey)
+
           let response
           // If useOrLogic is true, filter client-side with OR logic
-          if (useOrLogic && clickedFilter?.useOrLogic && clickedFilter?.stringColumnIndices && clickedFilter?.rows) {
+          if (isOrDrilldown) {
             // For OR logic, filter client-side instead of sending to backend
             // Use setTimeout to show loading state, just like other filter drilldowns
             setTimeout(() => {
@@ -2853,7 +2944,9 @@ export class QueryOutput extends React.Component {
     }
 
     if (!!groupBys?.length) {
-      this.processDrilldown({ groupBys: groupBys ?? [], supportedByAPI: true })
+      // The clicked column too, for an answer that drills its own way (drilldownFn): in a combined tile's table, a
+      // value column says which source the value is from
+      this.processDrilldown({ groupBys: groupBys ?? [], supportedByAPI: true, columnName: columnDefinition?.name })
     }
   }
 
@@ -3045,6 +3138,8 @@ export class QueryOutput extends React.Component {
       row,
       activeKey,
       stringColumnIndex,
+      // The clicked series, for an answer that drills its own way (see onTableCellClick)
+      columnName: column?.name,
     })
   }
 

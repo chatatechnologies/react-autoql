@@ -25,6 +25,7 @@ import { withTheme } from '../../theme'
 import { authenticationType, autoQLConfigType, dataFormattingType, valueActionCallbacksType } from '../../props/types'
 import { buildDashboardSource } from './dashboardSource'
 import { getResetTile, getTileScopedAuthentication, getTileScopedAutoQLConfig } from './tileQueryConfig'
+import { getCombinedDrilldownSource } from './combineTile'
 import { isSm, subscribeToScreenSize } from '../../js/breakpoints'
 
 import './Dashboard.scss'
@@ -170,6 +171,11 @@ class DashboardWithoutTheme extends React.Component {
     showProjectIndicator: PropTypes.bool,
     // Whether this dashboard is project-based (PROJECT type), as opposed to a CUSTOM dashboard
     isProjectDashboard: PropTypes.bool,
+    // Whether a tile with a `combine` spec asks its question on each data source (project) the spec lists and combines
+    // the answers: a total, a split by source, or the sources side by side (Dashboard/combineTile.js). Each source other
+    // than the tile's own is asked with its token from getAuthenticationForProject. Off (the default), such a tile asks
+    // only its own source, as a tile without a spec does, and keeps its spec.
+    enableCombinedTiles: PropTypes.bool,
     // Text for the Options menu's delete item and its confirmation, for a host whose word for removing this dashboard
     // isn't "delete" (e.g. "Stop sharing" a shared copy). Fields left out keep the toolbar's default text.
     deleteDashboardText: PropTypes.shape({
@@ -224,6 +230,7 @@ class DashboardWithoutTheme extends React.Component {
     getAuthenticationForProject: undefined,
     onTileAuthExpired: undefined,
     showProjectIndicator: true,
+    enableCombinedTiles: false,
   }
 
   static getDerivedStateFromProps(nextProps, prevState) {
@@ -1390,6 +1397,17 @@ class DashboardWithoutTheme extends React.Component {
     return (tiles || []).find((tile) => tile?.i === tileId || tile?.key === tileId)
   }
 
+  // Which project the open drilldown's pop-up asks for anything more: its tile's, or, for a combined tile's drilldown
+  // into one of its sources, that source's (combineTile.js stackDrilldownAnswers).
+  getDrilldownScope = (tiles) => {
+    const tile = this.getDrilldownTile(tiles)
+    const source = getCombinedDrilldownSource(this.state.activeDrilldownResponse)
+    if (source?.projectId === undefined || source?.projectId === null) {
+      return tile
+    }
+    return { ...tile, projectId: source.projectId }
+  }
+
   renderEmptyDashboardMessage = () => {
     if (this.props.isEditable && !this.props.isEditing) {
       return (
@@ -1556,6 +1574,7 @@ class DashboardWithoutTheme extends React.Component {
             onTileAuthExpired={this.props.onTileAuthExpired}
             showProjectIndicator={this.props.showProjectIndicator}
             isProjectDashboard={this.props.isProjectDashboard}
+            enableCombinedTiles={this.props.enableCombinedTiles}
             onExecutionStatusChange={(isExecuting) => this.onTileExecutionStatusChange(tile.key, isExecuting)}
           />
         ))}
@@ -1571,8 +1590,9 @@ class DashboardWithoutTheme extends React.Component {
     const isAnyTileExecuting = this.state.executingTileKeys.size > 0
 
     // A drilldown is asked on its tile's own project (multi-project dashboards), so the pop-up's own requests (paging,
-    // CSV, further drilldowns) go with that project's authentication and projectId too.
-    const drilldownTile = this.getDrilldownTile(tiles)
+    // CSV, further drilldowns) go with that project's authentication and projectId too. A combined tile's drilldown
+    // into one of its sources goes on with that source's.
+    const drilldownScope = this.getDrilldownScope(tiles)
 
     return (
       <ErrorBoundary>
@@ -1630,13 +1650,13 @@ class DashboardWithoutTheme extends React.Component {
           <DrilldownModal
             authentication={getTileScopedAuthentication({
               authentication: this.props.authentication,
-              tile: drilldownTile,
+              tile: drilldownScope,
               getAuthenticationForProject: this.props.getAuthenticationForProject,
             })}
             autoQLConfig={
-              drilldownTile?.projectId === undefined || drilldownTile?.projectId === null
+              drilldownScope?.projectId === undefined || drilldownScope?.projectId === null
                 ? this.props.autoQLConfig
-                : getTileScopedAutoQLConfig(this.props.autoQLConfig, drilldownTile)
+                : getTileScopedAutoQLConfig(this.props.autoQLConfig, drilldownScope)
             }
             dataFormatting={this.props.dataFormatting}
             isOpen={this.state.isDrilldownModalVisible}

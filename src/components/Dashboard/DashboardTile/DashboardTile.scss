@@ -794,3 +794,92 @@
 .react-autoql-dashboard-tile-failed-badge {
   background-color: var(--react-autoql-error-color, #ff0000);
 }
+
+// A combined tile (combineTile.js): its sources and views above the answer, what it leaves out below
+.dashboard-tile-response-wrapper .dashboard-tile-response-container.combined {
+  display: flex;
+  flex-direction: column;
+
+  > .loading-container-centered {
+    position: relative;
+    flex: 1 1 0;
+    height: auto;
+    min-height: 0;
+  }
+}
+
+.dashboard-tile-combine-bar {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.375rem 0.75rem;
+  padding: 0 0.9375rem;
+}
+
+.dashboard-tile-combine-badge {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 0.6875rem;
+  line-height: 1.4;
+  color: var(--react-autoql-text-color-placeholder, rgba(0, 0, 0, 0.55));
+}
+
+.dashboard-tile-combine-source + .dashboard-tile-combine-source::before {
+  content: '+';
+  margin-right: 0.25rem;
+}
+
+.dashboard-tile-combine-source.missing {
+  text-decoration: line-through;
+}
+
+.dashboard-tile-combine-views {
+  display: inline-flex;
+  overflow: hidden;
+  border: 1px solid var(--react-autoql-border-color, rgba(0, 0, 0, 0.1));
+  border-radius: 1rem;
+}
+
+.dashboard-tile-combine-view {
+  padding: 0.125rem 0.625rem;
+  border: 0;
+  background: transparent;
+  color: var(--react-autoql-text-color-primary, rgb(64, 64, 64));
+  font: inherit;
+  font-size: 0.6875rem;
+  line-height: 1.4;
+  cursor: pointer;
+
+  & + & {
+    border-left: 1px solid var(--react-autoql-border-color, rgba(0, 0, 0, 0.1));
+  }
+
+  &[aria-pressed='true'] {
+    background: var(--react-autoql-accent-color, #26a7df);
+    color: #fff;
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--react-autoql-accent-color, #26a7df);
+    outline-offset: -2px;
+  }
+}
+
+.dashboard-tile-combine-notes {
+  flex-shrink: 0;
+  margin: 0 0.9375rem 0.5rem;
+  padding: 0.125rem 0 0.125rem 0.5rem;
+  border-left: 2px solid var(--react-autoql-warning-color, #ffa700);
+  font-size: 0.6875rem;
+  line-height: 1.4;
+  text-align: left;
+  color: var(--react-autoql-text-color-primary, rgb(64, 64, 64));
+
+  p {
+    margin: 0;
+  }
+}

@@ -101,6 +101,15 @@ export const getPinnedQueryId = (queryResponse, pinnedQueryId, answerQueryId) =>
   queryResponse?.data?.data?.drilldown_query_id || pinnedQueryId || answerQueryId || queryResponse?.data?.data?.query_id
 
 /**
+ * Is this an answer made in the browser from several data sources' answers, as a combined dashboard tile shows
+ * (Dashboard/combineTile.js), rather than one query's?
+ *
+ * Its query id is made up, so nothing can be asked of the server about it: its table sorts and filters in the
+ * browser, its CSV is built from the rows on screen, and report a problem, data alerts and the summary are left off.
+ */
+export const isCombinedResponse = (response) => !!response?.data?.data?.combined
+
+/**
  * Does a query response carry an answer we can act on?
  *
  * The backend returns HTTP 200 for a lot of non-answers, so "did the request

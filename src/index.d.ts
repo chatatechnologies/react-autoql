@@ -184,6 +184,47 @@ export interface DataFormatting {
 
 // ─── Dashboard ───────────────────────────────────────────────────────────────
 
+/** The view a combined tile shows: the total, by source, or a table with a column per source and a Total column. */
+export type CombineView = 'total' | 'source' | 'table'
+
+/** One data source (project) a combined tile asks. */
+export interface CombineSource {
+  projectId: string | number
+  /** Its name in the tile: the Source column's value and its table column. Defaults to its projectSelectList name. */
+  label?: string
+}
+
+/** How one combined column comes from each source's answer. */
+export interface CombineColumn {
+  /** The combined column's name. */
+  as: string
+  /** A group-by, a number, or a list column. Worked out from the first source's column when left out. */
+  role?: 'group' | 'measure' | 'detail'
+  /** 'sum' or 'count': the number adds up across sources. Any other value (an average, say): it doesn't. */
+  total?: string
+  /** Each source's column, by name or display name, keyed by project id. A source left out uses the column named `as`. */
+  from?: Record<string, string>
+}
+
+/**
+ * A combined tile's spec (DashboardTile.combine), used while the Dashboard's enableCombinedTiles is on. The tile asks
+ * its question on each source at once: its own project through the tile query, every other one with that project's
+ * token from getAuthenticationForProject. The answers are lined up by `columns`, or by role and type without them,
+ * value renames are applied, and the rows are stacked with a Source column last.
+ */
+export interface CombineSpec {
+  version?: number
+  /** Two or more data sources. The tile's own project is usually one. */
+  sources: CombineSource[]
+  columns?: CombineColumn[]
+  /** Value renames, by combined column: { [column]: { [value]: newValue } }. */
+  rename?: Record<string, Record<string, string>>
+  /** The column naming each row's source. 'Source' by default. */
+  sourceColumn?: string
+  /** 'source' by default. */
+  view?: CombineView
+}
+
 export interface DashboardTile {
   key?: string
   i?: string | number
@@ -199,6 +240,8 @@ export interface DashboardTile {
   dataConfig?: any
   aggConfig?: any
   projectId?: string | number
+  /** Asks the tile's question on several data sources and combines the answers, with enableCombinedTiles. */
+  combine?: CombineSpec
   [key: string]: any
 }
 
@@ -287,6 +330,11 @@ export interface DashboardProps {
   onTileAuthExpired?: (projectId: string | number) => void
   showProjectIndicator?: boolean
   isProjectDashboard?: boolean
+  /**
+   * Whether a tile with a `combine` spec asks each data source the spec lists and combines their answers. Off by
+   * default: such a tile asks only its own project, as a tile without a spec does, and keeps its spec.
+   */
+  enableCombinedTiles?: boolean
   /** Text for the Options menu's delete item and its confirmation. Fields left out keep the default text. */
   deleteDashboardText?: {
     menuItem?: string
@@ -426,6 +474,12 @@ export interface QueryOutputProps {
   onNoneOfTheseClick?: () => void
   onDrilldownStart?: (params: any) => void
   onDrilldownEnd?: () => void
+  /**
+   * Runs a drilldown on the clicked group-bys and resolves with its answer, in place of drilling into this answer's
+   * query: for an answer made in the browser, such as a combined dashboard tile's. The filters it hands on to
+   * onDrilldownEnd only describe the drilldown, and never go with the drilldown's own requests.
+   */
+  drilldownFn?: (params: { groupBys: any[]; pageSize?: number; tableFilters?: any[] }) => Promise<any>
   onErrorCallback?: (error: any) => void
   // Called when the value is clicked in a cell of a column whose value_action is
   // { type: 'callback', callback_name }. Keyed by callback_name; the row is keyed by column name.

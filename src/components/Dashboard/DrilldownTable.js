@@ -5,6 +5,8 @@ import { authenticationDefault, autoQLConfigDefault, dataFormattingDefault, getA
 import { QueryOutput } from '../QueryOutput'
 import { VizToolbar } from '../VizToolbar'
 import { OptionsToolbar } from '../OptionsToolbar'
+import { isCombinedResponse } from '../../js/responseUtils'
+import CombinedNotes from './CombinedNotes'
 
 import { authenticationType, autoQLConfigType, dataFormattingType, valueActionCallbacksType } from '../../props/types'
 
@@ -21,6 +23,9 @@ export default class DrilldownTable extends React.Component {
     enableBillingGate: PropTypes.bool,
     onQuotaExceeded: PropTypes.func,
     valueActionCallbacks: valueActionCallbacksType,
+    // The drilldown's answer: one source's as it came, or several stacked in the browser (combineTile.js)
+    queryResponse: PropTypes.object,
+    showQueryInterpretation: PropTypes.bool,
   }
 
   static defaultProps = {
@@ -48,9 +53,16 @@ export default class DrilldownTable extends React.Component {
   }
 
   render = () => {
+    // An answer made in the browser has no query on the server to say how its filters read
+    const isCombined = isCombinedResponse(this.props.queryResponse)
     return (
       <div className='react-autoql-dashboard-drilldown-table'>
         <div className='dashboard-drilldown-table-and-toolbars-container'>
+          {/* What a drilldown stacked in the browser leaves out: a source that failed or returned part of its rows */}
+          <CombinedNotes
+            notes={this.props.queryResponse?.data?.data?.combined?.notes}
+            className='dashboard-drilldown-combine-notes'
+          />
           <QueryOutput
             ref={(r) => (this.responseRef = r)}
             vizToolbarRef={this.vizToolbarRef}
@@ -69,7 +81,7 @@ export default class DrilldownTable extends React.Component {
             drilldownFilters={this.props.drilldownFilters}
             renderTooltips={false}
             reportProblemCallback={this.props.reportProblemCallback}
-            showQueryInterpretation={this.props.showQueryInterpretation}
+            showQueryInterpretation={this.props.showQueryInterpretation && !isCombined}
             reverseTranslationPlacement='top'
             tooltipID={this.props.tooltipID}
             chartTooltipID={this.props.chartTooltipID}
