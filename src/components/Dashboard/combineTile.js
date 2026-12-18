@@ -670,6 +670,10 @@ export const buildCombinedResponse = ({ combined, view, query }) => {
   if (combined.missing.length) {
     combined.missing.forEach((m) => notes.push(`${m.label} isn't shown: ${m.reason}.`))
   }
+  // A source that answered with no rows adds nothing to any view, so the views can look like another source's alone
+  combined.answered
+    .filter((answer) => !answer.response?.data?.data?.rows?.length)
+    .forEach((answer) => notes.push(`${answer.label} has no rows for this question.`))
   const withheld = view === COMBINE_VIEW_TOTAL ? getTotalWithheldReason(combined) : undefined
   if (withheld) {
     notes.push(`${withheld}, so this shows each source.`)

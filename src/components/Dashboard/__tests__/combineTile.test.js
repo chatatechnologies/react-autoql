@@ -326,6 +326,34 @@ describe('buildCombinedResponse', () => {
     expect(table.data.data.combined.notes).toContain('No combined figure: Vault is missing.')
   })
 
+  // Otherwise every view shows the other source's figures alone, and switching views seems to do nothing
+  it('names a source that answered with no rows, and still adds up the sources', () => {
+    const emptyVault = answer({ queryId: 'q_vault', columns: vaultByClass.data.data.columns, rows: [] })
+    const combined = combineBoth({ vault: emptyVault })
+
+    const total = buildCombinedResponse({ combined, view: COMBINE_VIEW_TOTAL })
+    expect(total.data.data.combined.effectiveView).toBe(COMBINE_VIEW_TOTAL)
+    expect(rowsOf(total)).toEqual([
+      ['Equity', 400],
+      ['Fixed Income', 200],
+      ['Cash', 40],
+    ])
+    expect(total.data.data.combined.notes).toEqual(['Vault has no rows for this question.'])
+    expect(total.data.data.combined.sources).toEqual([
+      expect.objectContaining({ label: 'Ledger', ok: true, rows: 3 }),
+      expect.objectContaining({ label: 'Vault', ok: true, rows: 0 }),
+    ])
+
+    const table = buildCombinedResponse({ combined, view: COMBINE_VIEW_TABLE })
+    expect(columnNamesOf(table)).toEqual(['Asset Class', 'Ledger', 'Vault', 'Total'])
+    expect(table.data.data.combined.notes).toEqual(['Vault has no rows for this question.'])
+
+    // A source with rows gets no note
+    expect(
+      buildCombinedResponse({ combined: combineBoth(), view: COMBINE_VIEW_TOTAL }).data.data.combined.notes,
+    ).toEqual([])
+  })
+
   it("doesn't add up averages", () => {
     const average = (name, value, queryId) =>
       answer({
