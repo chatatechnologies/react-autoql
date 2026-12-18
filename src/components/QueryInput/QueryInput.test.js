@@ -198,7 +198,14 @@ describe('saved queries menu', () => {
       query: 'total sales',
       source: ['saved_queries'],
       requestParams: { orders: [{ name: 'sales', sort: 'DESC' }] },
-      messageParams: { viewState: { displayType: 'column' }, settings: [{ type: 'sort', label: 'Sales ↓' }] },
+      messageParams: {
+        viewState: {
+          displayType: 'column',
+          // The table shows the saved sort as its own
+          formattedTableParams: { filters: [], sorters: [{ name: 'sales', sort: 'DESC' }] },
+        },
+        settings: [{ type: 'sort', label: 'Sales ↓' }],
+      },
     })
   })
 

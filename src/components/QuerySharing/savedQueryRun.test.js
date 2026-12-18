@@ -17,6 +17,7 @@ const SAVED = {
   ],
   orders: [{ name: 'sales', sort: 'DESC' }],
   tableFilters: [{ name: 'transfer.amount', value: '100', displayValue: '> 100' }],
+  tableParams: { filter: [{ field: '3', type: '>', value: '100' }], sort: [{ field: '1', dir: 'desc' }] },
 }
 
 describe('getSavedQueryRun', () => {
@@ -35,6 +36,9 @@ describe('getSavedQueryRun', () => {
       chartControls: { showAverageLine: true },
       columnVisibility: { customer: true, sales: false },
       tableConfigs: { tableConfig: { numberColumnIndex: 1 } },
+      // The table shows the saved filters and sort as its own
+      tableParams: SAVED.tableParams,
+      formattedTableParams: { filters: SAVED.tableFilters, sorters: SAVED.orders },
     })
     expect(run.settings.length).toBeGreaterThan(0)
   })

@@ -76,7 +76,7 @@ export class OptionsToolbar extends React.Component {
       saveStatus: undefined, // 'saving' | 'saved' | 'removing' | 'error': the bookmark, and the note by it
       saveError: undefined,
       savedQueryId: undefined, // what the filled bookmark removes
-      savedForQueryId: undefined, // the answer's query id when it was saved
+      savedFingerprint: undefined, // the answer as it was when it was saved (getSaveFingerprint)
     }
   }
 
@@ -539,13 +539,14 @@ export class OptionsToolbar extends React.Component {
     this.setState({ activeMenu: undefined, saveStatus: 'saving', saveError: undefined })
     const save = this.props.saveQuery || saveQueryForMe
     const query = this.getSharePayload()
+    const savedFingerprint = this.getSaveFingerprint()
     return Promise.resolve()
       .then(() => save({ query, authentication: this.props.authentication }))
       .then((share) => {
         if (this._isMounted === false) return
         // The saved queries bookmark in this conversation's input shows where it went. Where there isn't one
         // (e.g. on a dashboard), the note says it saved instead.
-        this.setState({ saveStatus: 'saved', savedQueryId: share?.id, savedForQueryId: query.queryId }, () => {
+        this.setState({ saveStatus: 'saved', savedQueryId: share?.id, savedFingerprint }, () => {
           if (!signalQuerySaved(this.saveButtonRef)) {
             this.setState({ activeMenu: 'save-status' })
             this.closeSaveStatusSoon()
@@ -583,12 +584,28 @@ export class OptionsToolbar extends React.Component {
       })
   }
 
-  // Whether the answer as it is now is saved. A filter, an added column and so on run it again as a new query, which
-  // hasn't been saved, so the bookmark is empty again and saves the new one (the old one stays saved).
+  // What a save of the answer as it is now would differ by: its query (a new one after an added column, a server-side
+  // filter…), its table filters and sort (client-side ones don't make a new query), hidden columns and display type.
+  getSaveFingerprint = () => {
+    const responseRef = this.props.responseRef
+    const hiddenColumns = (responseRef?.state?.columns || [])
+      .filter((col) => col?.is_visible === false)
+      .map((col) => col.name)
+    return JSON.stringify({
+      queryId: this.getResponseQueryId(),
+      filters: responseRef?.getCombinedFilters?.() || [],
+      sorters: responseRef?.formattedTableParams?.sorters || [],
+      hiddenColumns,
+      displayType: responseRef?.state?.displayType,
+    })
+  }
+
+  // Whether the answer as it is now is saved. After a change to any of the above the bookmark is empty again, and
+  // saves the new version (the old one stays saved).
   isAnswerSaved = () => {
-    const { saveStatus, savedForQueryId } = this.state
+    const { saveStatus, savedFingerprint } = this.state
     const isSaved = saveStatus === 'saved' || saveStatus === 'removing'
-    return isSaved && savedForQueryId === this.getResponseQueryId()
+    return isSaved && savedFingerprint === this.getSaveFingerprint()
   }
 
   onSaveBtnClick = () => (this.isAnswerSaved() ? this.unsaveQuery() : this.saveQueryForMe())
@@ -694,9 +711,20 @@ export class OptionsToolbar extends React.Component {
 
   // What a share stores: the query and how it's shown, not its rows. Shares are live, so the recipient's view
   // runs the query again with their own access.
+  //
+  // The table's own filters and sort are what's saved: tableFilters (getCombinedFilters) and, when the table has a
+  // sort of its own, its sorters rather than the answer's - a client-side sort isn't in fe_req. Its tableParams go
+  // too, so the table's column headers show them when it's opened.
   getSharePayload = () => {
     const { queryResponse, ...payload } = this.getResponsePayload()
-    return payload
+    const responseRef = this.props.responseRef
+    const sorters = responseRef?.formattedTableParams?.sorters
+    const tableParams = responseRef?.tableParams
+    return {
+      ...payload,
+      orders: sorters?.length ? _cloneDeep(sorters) : payload.orders,
+      tableParams: tableParams ? _cloneDeep({ filter: tableParams.filter, sort: tableParams.sort }) : undefined,
+    }
   }
 
   // What a custom option's callback is handed, whether it was clicked on the toolbar or in the menu

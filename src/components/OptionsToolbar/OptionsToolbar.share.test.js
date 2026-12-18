@@ -178,6 +178,67 @@ describe('OptionsToolbar share', () => {
     withoutLink.unmount()
   })
 
+  it('saves the table’s own sort and filters, including client-side ones', async () => {
+    const ref = responseRef()
+    const sorters = [{ name: 'sales', sort: 'DESC', id: 'c1' }]
+    const filters = [{ name: 'region', value: 'west', operator: 'like' }]
+    const tableParams = {
+      filter: [{ field: '0', type: 'like', value: 'west' }],
+      sort: [{ field: '1', dir: 'desc' }],
+      page: 3,
+    }
+    ref.formattedTableParams = { filters, sorters }
+    ref.getCombinedFilters = () => filters
+    ref.tableParams = tableParams
+    const saveQuery = jest.fn(async () => ({}))
+    const toolbar = setup({ autoQLConfig: { enableQuerySharing: true }, saveQuery, responseRef: ref })
+    await clickSave(toolbar)
+
+    const { query } = saveQuery.mock.calls[0][0]
+    expect(query.orders).toEqual(sorters)
+    expect(query.tableFilters).toEqual(filters)
+    // The table's own state, so its column headers show the same filters and sort; not which page it was on
+    expect(query.tableParams).toEqual({ filter: tableParams.filter, sort: tableParams.sort })
+    toolbar.unmount()
+  })
+
+  it('falls back to the answer’s own sort when the table has none', async () => {
+    const ref = responseRef()
+    const orders = [{ name: 'sales', sort: 'ASC' }]
+    ref.queryResponse = {
+      ...ref.queryResponse,
+      data: { ...ref.queryResponse.data, data: { ...ref.queryResponse.data.data, fe_req: { orders } } },
+    }
+    const saveQuery = jest.fn(async () => ({}))
+    const toolbar = setup({ autoQLConfig: { enableQuerySharing: true }, saveQuery, responseRef: ref })
+    await clickSave(toolbar)
+    expect(saveQuery.mock.calls[0][0].query.orders).toEqual(orders)
+    toolbar.unmount()
+  })
+
+  it.each([
+    ['filtering the table', (ref) => (ref.getCombinedFilters = () => [{ name: 'region', value: 'east' }])],
+    ['sorting the table', (ref) => (ref.formattedTableParams = { sorters: [{ name: 'sales', sort: 'ASC' }] })],
+    ['hiding a column', (ref) => (ref.state = { ...ref.state, columns: [{ name: 'sales', is_visible: false }] })],
+    ['switching to a chart', (ref) => (ref.state = { ...ref.state, displayType: 'column' })],
+  ])('can be saved again after %s', async (_, change) => {
+    const ref = responseRef()
+    const toolbar = setup({
+      autoQLConfig: { enableQuerySharing: true },
+      saveQuery: jest.fn(async () => ({ id: 'sq_1' })),
+      responseRef: ref,
+    })
+    await clickSave(toolbar)
+    expect(saveButton(toolbar).find('Icon').prop('type')).toBe('bookmark-filled')
+
+    // QueryOutput has the toolbar re-render after each of these
+    change(ref)
+    toolbar.instance().forceUpdate()
+    toolbar.update()
+    expect(saveButton(toolbar).find('Icon').prop('type')).toBe('bookmark-outline')
+    toolbar.unmount()
+  })
+
   it('can be saved again once the answer is a new query (a filter, an added column…)', async () => {
     const saveQuery = jest.fn().mockResolvedValueOnce({ id: 'sq_1' }).mockResolvedValueOnce({ id: 'sq_2' })
     const unsaveQuery = jest.fn(async () => {})

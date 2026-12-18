@@ -73,6 +73,12 @@ export const getSavedQueryRun = (share) => {
       chartControls: savedQuery.chartControls,
       columnVisibility: savedQuery.columnVisibility,
       tableConfigs: savedQuery.dataConfig,
+      // The table shows the saved filters and sort as its own (the request has them applied already)
+      tableParams: savedQuery.tableParams,
+      formattedTableParams:
+        hasItems(savedQuery.tableFilters) || hasItems(savedQuery.orders)
+          ? { filters: savedQuery.tableFilters || [], sorters: savedQuery.orders || [] }
+          : undefined,
     }),
     settings: describeSavedQuerySettings(savedQuery),
   }
