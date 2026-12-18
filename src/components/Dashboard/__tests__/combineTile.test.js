@@ -408,6 +408,35 @@ describe('buildCombinedResponse', () => {
     )
   })
 
+  it("doesn't add up numbers of different types that the spec pairs, unless the spec gives their total", () => {
+    const vaultUnits = answer({
+      columns: [
+        column({ name: 'cls', display_name: 'Asset Class', groupable: true }),
+        column({ name: 'units', display_name: 'Units', type: 'QUANTITY' }),
+      ],
+      rows: [['Equity', 3]],
+    })
+    const specWith = (total) =>
+      specFor({
+        columns: [
+          { as: 'Asset class', role: 'group', from: { 'p-ledger': 'holdings.asset_class', 'p-vault': 'cls' } },
+          {
+            as: 'Value',
+            role: 'measure',
+            ...(total ? { total } : {}),
+            from: { 'p-ledger': 'sum(holdings.market_value)', 'p-vault': 'units' },
+          },
+        ],
+      })
+
+    const paired = combineBoth({ spec: specWith(), vault: vaultUnits })
+    expect(getTotalWithheldReason(paired)).toBe("Value has a different type in each source, so it doesn't add up")
+    expect(getEffectiveCombinedView(paired, COMBINE_VIEW_TOTAL)).toBe(COMBINE_VIEW_SOURCE)
+
+    // The spec's author says they add up (both a market value, typed differently by each source)
+    expect(getTotalWithheldReason(combineBoth({ spec: specWith('sum'), vault: vaultUnits }))).toBeUndefined()
+  })
+
   it('stacks lists without a total', () => {
     const list = (name, values) =>
       answer({ columns: [column({ name, display_name: 'Household' })], rows: values.map((v) => [v]) })
@@ -441,6 +470,7 @@ describe('getCombinedDrilldowns', () => {
         label: 'Vault',
         queryId: 'q_vault',
         groupBys: [{ name: 'positions.asset_class_name', value: 'Equities', operator: '=' }],
+        tableFilters: [],
       },
     ])
   })
@@ -455,6 +485,72 @@ describe('getCombinedDrilldowns', () => {
       ['Ledger', [{ name: 'holdings.asset_class', value: 'Cash', operator: '=', drill_down: 'h.asset_class' }]],
       ['Vault', [{ name: 'positions.asset_class_name', value: 'Cash & Equivalents', operator: '=' }]],
     ])
+  })
+
+  // In the table view each source is a value column, not a Source group-by
+  it("drills a source's value column of the table view into that source only, and the Total column into every one", () => {
+    const combined = combineBoth()
+    const groupBys = [{ name: 'Asset Class', value: 'Equity', operator: '=' }]
+    const labelsFor = (columnName, view = COMBINE_VIEW_TABLE) =>
+      getCombinedDrilldowns({ combined, groupBys, columnName, view }).map((d) => d.label)
+
+    expect(labelsFor('Vault')).toEqual(['Vault'])
+    expect(labelsFor('Ledger')).toEqual(['Ledger'])
+    expect(labelsFor('Total')).toEqual(['Ledger', 'Vault'])
+    // Outside the table view a column named like a source is just a column
+    expect(labelsFor('Vault', COMBINE_VIEW_SOURCE)).toEqual(['Ledger', 'Vault'])
+  })
+
+  it("names the table's filters as each source does, with a renamed value spelt the source's way", () => {
+    const drilldowns = getCombinedDrilldowns({
+      combined: combineBoth(),
+      groupBys: [{ name: 'Asset Class', value: 'Equity', operator: '=' }],
+      tableFilters: [
+        { name: 'Asset Class', value: 'Equity', operator: '=', columnName: 'Asset Class' },
+        { name: 'Asset Class', value: 'eq', operator: 'like' },
+      ],
+      view: COMBINE_VIEW_TOTAL,
+    })
+
+    expect(drilldowns.map((d) => [d.label, d.tableFilters])).toEqual([
+      [
+        'Ledger',
+        [
+          { name: 'holdings.asset_class', value: 'Equity', operator: '=', columnName: 'Asset Class' },
+          { name: 'holdings.asset_class', value: 'eq', operator: 'like' },
+        ],
+      ],
+      [
+        'Vault',
+        [
+          { name: 'positions.asset_class_name', value: 'Equities', operator: '=', columnName: 'Asset Class' },
+          { name: 'positions.asset_class_name', value: 'eq', operator: 'like' },
+        ],
+      ],
+    ])
+  })
+
+  it('sends a filter on a number only where the number is the source’s own: by source, not summed in the total', () => {
+    const filter = { name: 'Total Market Value', value: '100', operator: '>' }
+    const filtersFor = (view) =>
+      getCombinedDrilldowns({ combined: combineBoth(), tableFilters: [filter], view }).map((d) => d.tableFilters)
+
+    expect(filtersFor(COMBINE_VIEW_SOURCE)).toEqual([
+      [{ ...filter, name: 'sum(holdings.market_value)' }],
+      [{ ...filter, name: 'sum(positions.market_value)' }],
+    ])
+    expect(filtersFor(COMBINE_VIEW_TOTAL)).toEqual([[], []])
+  })
+
+  it('drills only into the sources a filter on the Source column lets through', () => {
+    const labelsFor = (filter) =>
+      getCombinedDrilldowns({ combined: combineBoth(), tableFilters: [filter], view: COMBINE_VIEW_SOURCE }).map((d) => [
+        d.label,
+        d.tableFilters,
+      ])
+
+    expect(labelsFor({ name: 'Source', value: 'vau', operator: 'like' })).toEqual([['Vault', []]])
+    expect(labelsFor({ name: 'Source', value: 'Ledger', operator: '=' })).toEqual([['Ledger', []]])
   })
 })
 

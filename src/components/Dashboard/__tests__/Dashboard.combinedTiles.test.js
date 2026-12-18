@@ -7,6 +7,7 @@ import DrilldownModal from '../DrilldownModal'
 import DrilldownTable from '../DrilldownTable'
 import { QueryOutput } from '../../QueryOutput'
 import { stackDrilldownAnswers } from '../combineTile'
+import CombinedNotes from '../CombinedNotes'
 
 jest.mock('tabulator-tables', () => require('../../../../test/utils/tabulatorMockFactory')())
 // The grid only places tiles; jsdom has no width for it to measure.
@@ -156,7 +157,7 @@ describe('DrilldownTable', () => {
     })
     const wrapper = mount(<DrilldownTable queryResponse={response} showQueryInterpretation />)
 
-    expect(wrapper.find('.dashboard-drilldown-combine-notes').text()).toBe("Vault isn't shown: Timeout (1.1.550).")
+    expect(wrapper.find('div.dashboard-drilldown-combine-notes').text()).toBe("Vault isn't shown: Timeout (1.1.550).")
     expect(wrapper.find(QueryOutput).prop('showQueryInterpretation')).toBe(false)
 
     wrapper.unmount()
@@ -169,9 +170,20 @@ describe('DrilldownTable', () => {
     })
     const wrapper = mount(<DrilldownTable queryResponse={response} showQueryInterpretation />)
 
-    expect(wrapper.find('.dashboard-drilldown-combine-notes').exists()).toBe(false)
+    expect(wrapper.find('div.dashboard-drilldown-combine-notes').exists()).toBe(false)
     expect(wrapper.find(QueryOutput).prop('showQueryInterpretation')).toBe(true)
 
     wrapper.unmount()
+  })
+})
+
+describe('CombinedNotes', () => {
+  it('shows each note once, and nothing without notes', () => {
+    const wrapper = mount(<CombinedNotes notes={['Vault has no rows.', 'Vault has no rows.', 'Ledger is slow.']} />)
+    expect(wrapper.find('p').map((p) => p.text())).toEqual(['Vault has no rows.', 'Ledger is slow.'])
+    expect(wrapper.find('div[role="status"]').hasClass('dashboard-tile-combine-notes')).toBe(true)
+    wrapper.unmount()
+
+    expect(mount(<CombinedNotes notes={[]} />).html()).toBeNull()
   })
 })

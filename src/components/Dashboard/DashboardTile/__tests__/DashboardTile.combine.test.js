@@ -402,6 +402,173 @@ describe('DashboardTile with a combine spec', () => {
     wrapper.unmount()
   })
 
+  it("sends the dashboard's slicers to every source, the tile's own included", async () => {
+    const slicer = { key: 'REGION', value: 'East', filter_type: 'include' }
+    const { wrapper, tile } = mountTile({ dashboardSlicers: [slicer] })
+    const own = jest.spyOn(tile, 'executeQueryWithForceRetry').mockResolvedValue(OWN_ANSWER)
+    runQuery.mockResolvedValue(OTHER_ANSWER)
+
+    await tile.processTile()
+
+    expect(own.mock.calls[0][0].filters).toEqual([slicer])
+    expect(runQuery.mock.calls[0][0].filters).toEqual([slicer])
+
+    wrapper.unmount()
+  })
+
+  it("forgets the answers it combined once the next run doesn't combine, so a view click keeps only the choice", async () => {
+    const { wrapper, tile, lastParams, params } = mountTile()
+    const own = jest.spyOn(tile, 'executeQueryWithForceRetry').mockResolvedValue(OWN_ANSWER)
+    runQuery.mockResolvedValue(OTHER_ANSWER)
+    await tile.processTile()
+    await flush()
+    expect(tile.combined).toBeDefined()
+
+    // The next question fails on every source
+    const failure = { data: { reference_id: '1.1.550', message: 'Internal Service Error' } }
+    own.mockRejectedValue(failure)
+    runQuery.mockRejectedValue(failure)
+    await tile.processTile({ query: 'something else' })
+    await flush()
+    expect(tile.combined).toBeUndefined()
+    wrapper.setProps({ tile: { ...makeTile(), ...lastParams() } })
+    params.length = 0
+
+    wrapper
+      .find('.dashboard-tile-combine-view')
+      .filterWhere((button) => button.text() === 'Table')
+      .simulate('click')
+    await flush()
+
+    // The choice is kept for the next answer; the failed answer isn't replaced by the first question's rows
+    expect(params).toContainEqual({ combine: { ...COMBINE, view: 'table' } })
+    expect(params.some((p) => 'queryResponse' in p)).toBe(false)
+    expect(runQuery).toHaveBeenCalledTimes(2)
+
+    wrapper.unmount()
+  })
+
+  it('asks the sources again before switching views or drilling on a combined answer shown as it was saved', async () => {
+    // A combined answer made in another session, saved with the tile
+    const { wrapper: first, tile: firstTile, lastParams: firstParams } = mountTile()
+    jest.spyOn(firstTile, 'executeQueryWithForceRetry').mockResolvedValue(OWN_ANSWER)
+    runQuery.mockResolvedValue(OTHER_ANSWER)
+    await firstTile.processTile()
+    await flush()
+    const saved = { ...makeTile(), ...firstParams() }
+    first.unmount()
+    runQuery.mockReset()
+
+    // The dashboard draws it without running its tiles
+    const { wrapper, tile, lastParams } = mountTile({ tile: saved })
+    expect(tile.combined).toBeUndefined()
+    const own = jest.spyOn(tile, 'executeQueryWithForceRetry').mockResolvedValue(OWN_ANSWER)
+    runQuery.mockResolvedValue(OTHER_ANSWER)
+
+    wrapper
+      .find('.dashboard-tile-combine-view')
+      .filterWhere((button) => button.text() === 'Table')
+      .simulate('click')
+    await flush()
+
+    expect(own).toHaveBeenCalledTimes(1)
+    expect(runQuery).toHaveBeenCalledTimes(1)
+    expect(lastParams().combine.view).toBe('table')
+    expect(lastParams().queryResponse.data.data.columns.map((c) => c.name)).toEqual(['Class', 'Own', 'Other', 'Total'])
+
+    // The answers stay for a drilldown, with no more asking
+    runDrilldown.mockResolvedValue(answer({ queryId: 'q_drill', label: 'own', value: 1 }))
+    await tile.runCombinedDrilldown({ groupBys: [{ name: 'Class', value: 'A' }], pageSize: 50 })
+    expect(own).toHaveBeenCalledTimes(1)
+    expect(runDrilldown).toHaveBeenCalledTimes(2)
+
+    wrapper.unmount()
+  })
+
+  it("drills with the table's filters as each source names them, and into the source of a table view's column", async () => {
+    const { wrapper, tile } = mountTile({ tile: makeTile({ combine: { ...COMBINE, view: 'table' } }) })
+    jest.spyOn(tile, 'executeQueryWithForceRetry').mockResolvedValue(OWN_ANSWER)
+    runQuery.mockResolvedValue(OTHER_ANSWER)
+    await tile.processTile()
+    await flush()
+    runDrilldown.mockResolvedValue(answer({ queryId: 'q_drill', label: 'other', value: 1 }))
+
+    await tile.runCombinedDrilldown({
+      groupBys: [{ name: 'Class', value: 'B', operator: '=' }],
+      tableFilters: [{ name: 'Class', value: 'B', operator: '=' }],
+      columnName: 'Other',
+      pageSize: 50,
+    })
+
+    expect(runDrilldown).toHaveBeenCalledTimes(1)
+    expect(runDrilldown.mock.calls[0][0]).toMatchObject({
+      token: 'other-token',
+      projectId: 'p-other',
+      groupBys: [{ name: 'other.class', value: 'B', operator: '=' }],
+      tableFilters: [{ name: 'other.class', value: 'B', operator: '=' }],
+    })
+
+    wrapper.unmount()
+  })
+
+  it("asks the host for a fresh token when the tile's own source turns its drilldown away, and drills once more", async () => {
+    const authByProject = { 'p-own': OWN_AUTH, 'p-other': OTHER_AUTH }
+    const onTileAuthExpired = jest.fn((projectId) => {
+      authByProject[projectId] = { ...OWN_AUTH, token: 'fresh-own-token' }
+    })
+    const { wrapper, tile } = mountTile({ authByProject, onTileAuthExpired })
+    jest.spyOn(tile, 'executeQueryWithForceRetry').mockResolvedValue(OWN_ANSWER)
+    runQuery.mockResolvedValue(OTHER_ANSWER)
+    await tile.processTile()
+    const drilled = answer({ queryId: 'q_drill', label: 'own', value: 1 })
+    runDrilldown
+      .mockRejectedValueOnce({ status: 401, data: { message: 'Unauthenticated' } })
+      .mockResolvedValueOnce(drilled)
+
+    const response = await tile.runCombinedDrilldown({
+      groupBys: [{ name: 'Source', value: 'Own', operator: '=' }],
+      pageSize: 50,
+    })
+
+    expect(onTileAuthExpired).toHaveBeenCalledWith('p-own')
+    expect(runDrilldown.mock.calls.map(([request]) => request.token)).toEqual(['own-token', 'fresh-own-token'])
+    expect(response.data).toBe(drilled.data)
+
+    wrapper.unmount()
+  })
+
+  it('presses the view it shows, and keeps a click on that view as the choice without building it again', async () => {
+    const { wrapper, tile, lastParams, params } = mountTile({
+      tile: makeTile({ combine: { ...COMBINE, view: 'total' } }),
+    })
+    jest.spyOn(tile, 'executeQueryWithForceRetry').mockResolvedValue(OWN_ANSWER)
+    runQuery.mockRejectedValue({ data: { reference_id: '1.1.550', message: 'Internal Service Error' } })
+    await tile.processTile()
+    await flush()
+    wrapper.setProps({ tile: { ...makeTile({ combine: { ...COMBINE, view: 'total' } }), ...lastParams() } })
+
+    // A source is missing, so the total gives way to each source
+    const pressed = () =>
+      wrapper
+        .find('.dashboard-tile-combine-view')
+        .filterWhere((button) => button.prop('aria-pressed'))
+        .map((button) => button.text())
+    expect(pressed()).toEqual(['By source'])
+
+    params.length = 0
+    wrapper
+      .find('.dashboard-tile-combine-view')
+      .filterWhere((button) => button.text() === 'By source')
+      .simulate('click')
+    await flush()
+
+    // Kept as the choice; the answer shown isn't built again, and its view settings stay
+    expect(params).toContainEqual({ combine: { ...COMBINE, view: 'source' } })
+    expect(params.some((p) => 'queryResponse' in p)).toBe(false)
+
+    wrapper.unmount()
+  })
+
   it('runs a tile without a combine spec as before', async () => {
     const { wrapper, tile } = mountTile({ tile: makeTile({ combine: undefined }) })
     const own = jest.spyOn(tile, 'executeQueryWithForceRetry').mockResolvedValue(OWN_ANSWER)

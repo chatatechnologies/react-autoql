@@ -222,6 +222,17 @@ const describeRoles = (items) =>
     .filter(Boolean)
     .join(', ')
 
+// Measures whose types differ (a dollar amount against a count) don't add up either, unless the spec's `total` says so
+const markTypesThatDiffer = (pairs) => {
+  pairs.forEach((pair) => {
+    if (pair.role === ROLE_MEASURE && !pair.totalGiven && new Set(pair.columns.map((column) => column.type)).size > 1) {
+      pair.additive = false
+      pair.typesDiffer = true
+    }
+  })
+  return pairs
+}
+
 // Lines up the columns of the answers by the spec's columns, or by role and type when it names none. The first answer
 // sets the order and the types. Returns the column pairs and, for each answer that can't be lined up, why.
 const lineUpColumns = ({ spec, answers }) => {
@@ -258,9 +269,11 @@ const lineUpColumns = ({ spec, answers }) => {
         indexes,
         columns,
         additive: isAdditive({ role, type: base?.type, total: specColumn.total, columns }),
+        // The spec says outright whether the number adds up, whatever each source types it as
+        totalGiven: !!specColumn.total,
       }
     })
-    return { pairs, unmatched }
+    return { pairs: markTypesThatDiffer(pairs), unmatched }
   }
 
   const referenceItems = getVisibleColumns(referenceColumns)
@@ -320,15 +333,7 @@ const lineUpColumns = ({ spec, answers }) => {
     }
   })
 
-  // Measures whose types differ (a dollar amount against a count) don't add up either
-  pairs.forEach((pair) => {
-    if (pair.role === ROLE_MEASURE && new Set(pair.columns.map((column) => column.type)).size > 1) {
-      pair.additive = false
-      pair.typesDiffer = true
-    }
-  })
-
-  return { pairs, unmatched }
+  return { pairs: markTypesThatDiffer(pairs), unmatched }
 }
 
 // Maps a value to the spec's rename for that combined column: the exact value first, then ignoring case and spaces
@@ -719,32 +724,84 @@ export const buildCombinedResponse = ({ combined, view, query }) => {
 
 export { isCombinedResponse }
 
-// Where a click on a combined answer drills: one drilldown per source the clicked row comes from (the one its Source
-// names, else every source that answered), with the combined group-bys named and valued as that source has them.
-// A renamed value drills on the source's own value.
-export const getCombinedDrilldowns = ({ combined, groupBys = [] }) => {
+// The source a value column of the table view is for, so a click on it drills there. Undefined for the Total column.
+const getTableColumnSource = (combined, columnName) => {
+  if (isNil(columnName)) {
+    return undefined
+  }
+  const valueColumn = getTableValueColumns(combined, indexesOfRole(combined.pairs, ROLE_MEASURE)).find(
+    (column) => column.name === columnName,
+  )
+  if (valueColumn) {
+    return valueColumn.source
+  }
+  // The table of numbers with no group-by names each source's column after the source alone (buildTableView)
+  return combined.answered.find((answer) => answer.label === columnName)?.label
+}
+
+// Whether a source passes a table filter on the Source column
+const passesSourceFilter = (label, filter) => {
+  const value = normalize(filter?.value)
+  return filter?.operator === 'like' ? normalize(label).includes(value) : normalize(label) === value
+}
+
+// The source a click is on: the one the clicked row's Source names, or the one the clicked value column of the table
+// view is for. Undefined when the click is on every source.
+const getClickedSource = ({ combined, groupBys, columnName, view }) => {
   const sourceGroupBy = groupBys.find((groupBy) => groupBy?.name === combined.sourceColumn)
-  const targets = sourceGroupBy
-    ? combined.answered.filter((answer) => answer.label === sourceGroupBy.value)
-    : combined.answered
+  if (sourceGroupBy) {
+    return sourceGroupBy.value
+  }
+  if (view === COMBINE_VIEW_TABLE) {
+    return getTableColumnSource(combined, columnName)
+  }
+  return undefined
+}
+
+// The sources a click drills into (getClickedSource, else every source that answered), and only those a filter on
+// the Source column lets through
+const getDrilldownTargets = ({ combined, groupBys, tableFilters, columnName, view }) => {
+  const clickedSource = getClickedSource({ combined, groupBys, columnName, view })
+  const sourceFilters = tableFilters.filter((filter) => filter?.name === combined.sourceColumn)
+  return combined.answered.filter(
+    (answer) =>
+      (isNil(clickedSource) || answer.label === clickedSource) &&
+      sourceFilters.every((filter) => passesSourceFilter(answer.label, filter)),
+  )
+}
+
+// A combined column's value as one source has it: what its row has where the stacked row shows `value` (so a renamed
+// value is the source's own again). Undefined when no row of the source shows it.
+const getOwnValue = ({ answer, stackedRows, pairIndex, columnIndex, value }) => {
+  const rowIndex = stackedRows.findIndex((row) => `${row.values[pairIndex]}` === `${value}`)
+  return rowIndex >= 0 ? answer.response.data.data.rows[rowIndex]?.[columnIndex] : undefined
+}
+
+// Where a click on a combined answer drills: one drilldown per source it comes from (getDrilldownTargets), with the
+// clicked group-bys and the table's filters named and valued as that source has them. A number the view adds up over
+// the sources (in the total) isn't one source's, and a column the table view made (a source's, the Total) is no
+// source's own: filters on those stay out, and the clicked row passes them already.
+export const getCombinedDrilldowns = ({ combined, groupBys = [], tableFilters = [], columnName, view }) => {
+  const targets = getDrilldownTargets({ combined, groupBys, tableFilters, columnName, view })
 
   return targets.map((answer) => {
     const key = projectKey(answer.projectId)
-    const sourceRows = answer.response.data.data.rows
     // This source's stacked rows, in the order of its own answer's rows
     const stackedRows = combined.rows.filter((row) => projectIdsEqual(row.projectId, answer.projectId))
+    const sourceColumnFor = (name) => {
+      const pairIndex = combined.pairs.findIndex((pair) => pair.as === name)
+      const columnIndex = combined.pairs[pairIndex]?.indexes[key]
+      return { pairIndex, pair: combined.pairs[pairIndex], columnIndex, column: answer.columns[columnIndex] }
+    }
+
     const mapped = groupBys
       .filter((groupBy) => groupBy?.name !== combined.sourceColumn)
       .map((groupBy) => {
-        const pairIndex = combined.pairs.findIndex((pair) => pair.as === groupBy.name)
-        const columnIndex = combined.pairs[pairIndex]?.indexes[key]
-        const column = answer.columns[columnIndex]
+        const { pairIndex, columnIndex, column } = sourceColumnFor(groupBy.name)
         if (!column) {
           return undefined
         }
-        // The source's own value: what its row has where the combined row shows the clicked one
-        const rowIndex = stackedRows.findIndex((row) => `${row.values[pairIndex]}` === `${groupBy.value}`)
-        const ownValue = rowIndex >= 0 ? sourceRows[rowIndex]?.[columnIndex] : undefined
+        const ownValue = getOwnValue({ answer, stackedRows, pairIndex, columnIndex, value: groupBy.value })
         return {
           name: column.name,
           value: isNil(ownValue) ? groupBy.value : `${ownValue}`,
@@ -754,11 +811,26 @@ export const getCombinedDrilldowns = ({ combined, groupBys = [] }) => {
       })
       .filter(Boolean)
 
+    const filters = tableFilters
+      .map((filter) => {
+        const { pairIndex, pair, columnIndex, column } = sourceColumnFor(filter?.name)
+        if (!column || (pair.role === ROLE_MEASURE && view !== COMBINE_VIEW_SOURCE)) {
+          return undefined
+        }
+        const isExactText = pair.role !== ROLE_MEASURE && (filter.operator ?? '=') === '='
+        const ownValue = isExactText
+          ? getOwnValue({ answer, stackedRows, pairIndex, columnIndex, value: filter.value })
+          : undefined
+        return { ...filter, name: column.name, ...(isNil(ownValue) ? {} : { value: `${ownValue}` }) }
+      })
+      .filter(Boolean)
+
     return {
       projectId: answer.projectId,
       label: answer.label,
       queryId: answer.response?.data?.data?.query_id,
       groupBys: mapped,
+      tableFilters: filters,
     }
   })
 }
