@@ -1528,3 +1528,5 @@ export declare const SpeechToTextButton: React.ComponentType<any>
 export declare const ExploreQueries: React.ComponentType<any>
 export declare const VizToolbar: React.ComponentType<any>
 export declare const OptionsToolbar: React.ComponentType<any>
+export declare const ShareQueryModal: React.ComponentType<any>
+export declare const EmailChipInput: React.ComponentType<any>

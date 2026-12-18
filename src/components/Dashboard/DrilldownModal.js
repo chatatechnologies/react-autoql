@@ -7,7 +7,7 @@ import { CHART_TYPES, authenticationDefault, autoQLConfigDefault, dataFormatting
 
 import { Modal } from '../Modal'
 import { QueryOutput } from '../QueryOutput'
-import { Tooltip } from '../Tooltip'
+import { Tooltip, ChartTooltip } from '../Tooltip'
 import { LoadingDots } from '../LoadingDots'
 import DrilldownTable from './DrilldownTable'
 import { ErrorBoundary } from '../../containers/ErrorHOC'
@@ -289,7 +289,7 @@ export default class DrilldownModal extends React.Component {
             )}
             {this.props.tooltipID && <Tooltip tooltipId={this.props.tooltipID} />}
             {this.props.chartTooltipID && (
-              <Tooltip tooltipId={this.props.chartTooltipID} className='react-autoql-chart-tooltip' delayShow={0} />
+              <ChartTooltip tooltipId={this.props.chartTooltipID} />
             )}
           </>
         </Modal>

@@ -429,6 +429,34 @@
   }
 }
 
+// The saved queries bookmark sits left of the mic (or of send, without one), sized like them, and the text clears it
+// too. Same offset arithmetic as the mic above.
+.input-saved-queries-button {
+  position: absolute;
+  right: 47px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  z-index: 2;
+}
+
+.react-autoql-chatbar-input-container.has-saved-queries {
+  .react-autoql-chatbar-input {
+    padding-right: 70px;
+  }
+
+  &.has-microphone {
+    .react-autoql-chatbar-input {
+      padding-right: 102px;
+    }
+
+    .input-saved-queries-button {
+      right: 79px;
+    }
+  }
+}
+
 // The filter lock, at the head of the query input. It scopes the next query, so it
 // reads as part of asking a question rather than as window chrome. A disc with a
 // resting fill and a hairline, echoing the send button at the other end of the pill

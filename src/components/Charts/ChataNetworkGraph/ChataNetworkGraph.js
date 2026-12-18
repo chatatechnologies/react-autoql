@@ -16,7 +16,7 @@ import {
   getThemeValue,
 } from 'autoql-fe-utils'
 import { chartDefaultProps, chartPropTypes } from '../chartPropHelpers'
-import { Tooltip } from '../../Tooltip'
+import { ChartTooltip } from '../../Tooltip'
 import { Popover } from '../../Popover'
 import { Button } from '../../Button'
 import ColumnSelector from './ColumnSelector'
@@ -624,8 +624,8 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       const weightColumnIndex = weightByCount
         ? null
         : selectedWeightColumnIndex !== null && selectedWeightColumnIndex !== undefined
-          ? selectedWeightColumnIndex
-          : detected.weightColumnIndex
+        ? selectedWeightColumnIndex
+        : detected.weightColumnIndex
 
       const sourceColName =
         sourceColumnIndex !== -1 ? props.columns[sourceColumnIndex]?.display_name || 'Source' : 'Source'
@@ -634,8 +634,8 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       const weightColName = weightByCount
         ? 'Count'
         : weightColumnIndex !== -1 && weightColumnIndex !== null
-          ? props.columns[weightColumnIndex]?.display_name || 'Amount'
-          : 'Amount'
+        ? props.columns[weightColumnIndex]?.display_name || 'Amount'
+        : 'Amount'
 
       const formattingConfig = props.dataFormatting || getAutoQLConfig(props.autoQLConfig)?.dataFormatting
       const weightColumn =
@@ -645,14 +645,14 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
             maximumFractionDigits: 0,
           }).format(Number(d.weight || 0))
         : weightColumn
-          ? formatElement({
-              element: d.weight || 0,
-              column: weightColumn,
-              config: formattingConfig,
-            })
-          : new Intl.NumberFormat(formattingConfig?.languageCode || 'en-US', {
-              maximumFractionDigits: 4,
-            }).format(Number(d.weight || 0))
+        ? formatElement({
+            element: d.weight || 0,
+            column: weightColumn,
+            config: formattingConfig,
+          })
+        : new Intl.NumberFormat(formattingConfig?.languageCode || 'en-US', {
+            maximumFractionDigits: 4,
+          }).format(Number(d.weight || 0))
 
       return `
        <div>
@@ -695,8 +695,8 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       const weightColumnIndex = weightByCount
         ? null
         : selectedWeightColumnIndex !== null && selectedWeightColumnIndex !== undefined
-          ? selectedWeightColumnIndex
-          : detected.weightColumnIndex
+        ? selectedWeightColumnIndex
+        : detected.weightColumnIndex
 
       const sourceColumn = sourceColumnIndex !== -1 ? props.columns[sourceColumnIndex] : null
       const targetColumn = targetColumnIndex !== -1 ? props.columns[targetColumnIndex] : null
@@ -710,26 +710,26 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       const formattedAmountSent = weightByCount
         ? countFmt.format(Number(d.amountSent || 0))
         : weightColumn
-          ? formatElement({
-              element: d.amountSent || 0,
-              column: weightColumn,
-              config: formattingConfig,
-            })
-          : new Intl.NumberFormat(formattingConfig?.languageCode || 'en-US', {
-              maximumFractionDigits: 4,
-            }).format(Number(d.amountSent || 0))
+        ? formatElement({
+            element: d.amountSent || 0,
+            column: weightColumn,
+            config: formattingConfig,
+          })
+        : new Intl.NumberFormat(formattingConfig?.languageCode || 'en-US', {
+            maximumFractionDigits: 4,
+          }).format(Number(d.amountSent || 0))
 
       const formattedAmountReceived = weightByCount
         ? countFmt.format(Number(d.amountReceived || 0))
         : weightColumn
-          ? formatElement({
-              element: d.amountReceived || 0,
-              column: weightColumn,
-              config: formattingConfig,
-            })
-          : new Intl.NumberFormat(formattingConfig?.languageCode || 'en-US', {
-              maximumFractionDigits: 4,
-            }).format(Number(d.amountReceived || 0))
+        ? formatElement({
+            element: d.amountReceived || 0,
+            column: weightColumn,
+            config: formattingConfig,
+          })
+        : new Intl.NumberFormat(formattingConfig?.languageCode || 'en-US', {
+            maximumFractionDigits: 4,
+          }).format(Number(d.amountReceived || 0))
 
       const weightColumnName = weightColumn?.display_name || 'Amount'
       const senderColumnName = sourceColumn?.display_name || 'Sender'
@@ -3436,8 +3436,8 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
       if (isInsideSVG && !isInsideNetworkMenu(clickTarget, svgElement.parentNode)) {
         setShowFilterDropdown(false)
         setShowSourceDropdown(false)
-      setShowTargetDropdown(false)
-      setShowAmountDropdown(false)
+        setShowTargetDropdown(false)
+        setShowAmountDropdown(false)
       }
     }
 
@@ -3604,7 +3604,7 @@ const ChataNetworkGraph = forwardRef((props, forwardedRef) => {
         chartTooltipID={props.chartTooltipID}
       />
       {/* Separate tooltip IDs for nodes and links to avoid conflicts with float prop */}
-      <Tooltip tooltipId={`${props.chartTooltipID}-links`} float={true} />
+      <ChartTooltip tooltipId={`${props.chartTooltipID}-links`} float={true} />
     </g>
   )
 })

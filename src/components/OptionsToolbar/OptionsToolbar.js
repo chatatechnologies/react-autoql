@@ -31,6 +31,9 @@ import ErrorBoundary from '../../containers/ErrorHOC/ErrorHOC'
 import { ColumnVisibilityModal } from '../ColumnVisibilityModal'
 import DataAlertModal from '../Notifications/DataAlertModal/DataAlertModal'
 import SummaryModal from '../SummaryModal/SummaryModal'
+import ShareQueryModal from '../QuerySharing/ShareQueryModal'
+import { saveQueryForMe, deleteShare } from '../QuerySharing/sharingApi'
+import { signalQuerySaved } from '../QuerySharing/savedQueriesSignal'
 import FocusPromptPopoverContent from '../FocusPromptPopover/FocusPromptPopoverContent'
 import { shouldShowSummaryButton, getSummaryButtonDisabledState } from '../../utils/summaryButtonUtils'
 import { useMagicWandBillingGate, getMagicWandBillingErrorState } from '../../hooks/billing'
@@ -70,6 +73,10 @@ export class OptionsToolbar extends React.Component {
       quoteResult: null,
       isFetchingQuote: false,
       previousDisplayType: null, // Track display type before switching to table for filtering
+      saveStatus: undefined, // 'saving' | 'saved' | 'removing' | 'error': the bookmark, and the note by it
+      saveError: undefined,
+      savedQueryId: undefined, // what the filled bookmark removes
+      savedForQueryId: undefined, // the answer's query id when it was saved
     }
   }
 
@@ -122,6 +129,16 @@ export class OptionsToolbar extends React.Component {
         tooltip: PropTypes.string,
       }),
     ),
+    // ({ recipients, note, query }) => Promise<share>. Defaults to the share modal's own.
+    createShare: PropTypes.func,
+    // ({ query, authentication }) => Promise. Defaults to saving with the saved queries API.
+    saveQuery: PropTypes.func,
+    // (savedQueryId, authentication) => Promise. Removes a save (the filled bookmark). Defaults to the saved queries API.
+    unsaveQuery: PropTypes.func,
+    // (share) => void, after a save. The toolbar shows that it saved, so this is only for the host's own use.
+    onQuerySaved: PropTypes.func,
+    // () => void. Where the "Saved" note's View link goes, e.g. Data Messenger's Saved tab; without it there's no link.
+    onViewSavedQueries: PropTypes.func,
   }
 
   static defaultProps = {
@@ -193,6 +210,7 @@ export class OptionsToolbar extends React.Component {
     this._isMounted = false
     clearTimeout(this.temporaryStateTimeout)
     clearTimeout(this.pivotTableCSVDownloadTimeout)
+    clearTimeout(this.saveStatusTimeout)
   }
   renderOpenInNewBtn = () => {
     return (
@@ -408,6 +426,21 @@ export class OptionsToolbar extends React.Component {
     )
   }
 
+  renderShareModal = () => {
+    return (
+      <ShareQueryModal
+        isVisible={this.state.activeMenu === 'share'}
+        onClose={() => this.setState({ activeMenu: undefined })}
+        query={this.state.sharePayload}
+        authentication={this.props.authentication}
+        onSuccessAlert={this.props.onSuccessAlert}
+        onErrorCallback={this.props.onErrorCallback}
+        tooltipID={this.props.tooltipID ?? this.TOOLTIP_ID}
+        {...(this.props.createShare ? { createShare: this.props.createShare } : {})}
+      />
+    )
+  }
+
   renderReportProblemModal = () => {
     return (
       <ReportProblemModal
@@ -465,43 +498,217 @@ export class OptionsToolbar extends React.Component {
     )
   }
 
-  // What a custom option's callback is handed, whether it was clicked on the toolbar or in the menu
-  onCustomOptionClick = (option) => {
+  // The answer as a custom option's callback gets it.
+  getResponsePayload = () => {
     const responseRef = this.props.responseRef
     const responseCopy = _cloneDeep(responseRef?.queryResponse)
-    this.setState({ activeMenu: undefined })
     const cols = responseRef?.state?.columns
     const columnVisibility = {}
     cols?.forEach((col) => {
       if (col.name) columnVisibility[col.name] = col.is_visible
     })
+    return {
+      query: responseRef?.queryResponse?.data?.data?.text,
+      queryId: this.getResponseQueryId(),
+      queryResponse: responseCopy,
+      aggConfig: _cloneDeep(responseRef?.state?.aggConfig),
+      displayType: responseRef?.state?.displayType,
+      columnSelects: responseCopy?.data?.data?.fe_req?.additional_selects,
+      displayOverrides: responseCopy?.data?.data?.fe_req?.display_overrides,
+      filters: responseCopy?.data?.data?.fe_req?.session_filter_locks,
+      tableFilters: responseRef?.getCombinedFilters?.(),
+      orders: responseCopy?.data?.data?.fe_req?.orders,
+      dataConfig: {
+        tableConfig: _cloneDeep(responseRef?.tableConfig),
+        pivotTableConfig: _cloneDeep(responseRef?.pivotTableConfig),
+      },
+      networkColumnConfig: _cloneDeep(responseRef?.state?.networkColumnConfig),
+      chartControls: _cloneDeep(responseRef?.state?.chartControls),
+      columnVisibility,
+    }
+  }
+
+  // One click, no dialog: saves the answer for the viewer only. The bookmark fills, and a note by it says so (with
+  // a way to the saved queries), so the host doesn't have to.
+  saveQueryForMe = () => {
+    if (this.state.saveStatus === 'saving' || this.state.saveStatus === 'removing') {
+      return Promise.resolve()
+    }
+
+    clearTimeout(this.saveStatusTimeout)
+    this.setState({ activeMenu: undefined, saveStatus: 'saving', saveError: undefined })
+    const save = this.props.saveQuery || saveQueryForMe
+    const query = this.getSharePayload()
+    return Promise.resolve()
+      .then(() => save({ query, authentication: this.props.authentication }))
+      .then((share) => {
+        if (this._isMounted === false) return
+        // The saved queries bookmark in this conversation's input shows where it went. Where there isn't one
+        // (e.g. on a dashboard), the note says it saved instead.
+        this.setState({ saveStatus: 'saved', savedQueryId: share?.id, savedForQueryId: query.queryId }, () => {
+          if (!signalQuerySaved(this.saveButtonRef)) {
+            this.setState({ activeMenu: 'save-status' })
+            this.closeSaveStatusSoon()
+          }
+        })
+        this.props.onQuerySaved?.(share)
+      })
+      .catch((error) => {
+        if (this._isMounted === false) return
+        this.setState({ activeMenu: 'save-status', saveStatus: 'error', saveError: error })
+        this.props.onErrorCallback(error)
+      })
+  }
+
+  // The filled bookmark: leaves the saved query, so it's gone from the viewer's saved queries
+  unsaveQuery = () => {
+    const { savedQueryId } = this.state
+    if (!savedQueryId) {
+      return Promise.resolve()
+    }
+
+    this.closeSaveStatus()
+    this.setState({ saveStatus: 'removing' })
+    const unsave = this.props.unsaveQuery || deleteShare
+    return Promise.resolve()
+      .then(() => unsave(savedQueryId, this.props.authentication))
+      .then(() => {
+        if (this._isMounted === false) return
+        this.setState({ saveStatus: undefined, savedQueryId: undefined })
+      })
+      .catch((error) => {
+        if (this._isMounted === false) return
+        this.setState({ saveStatus: 'saved' })
+        this.props.onErrorCallback(error)
+      })
+  }
+
+  // Whether the answer as it is now is saved. A filter, an added column and so on run it again as a new query, which
+  // hasn't been saved, so the bookmark is empty again and saves the new one (the old one stays saved).
+  isAnswerSaved = () => {
+    const { saveStatus, savedForQueryId } = this.state
+    const isSaved = saveStatus === 'saved' || saveStatus === 'removing'
+    return isSaved && savedForQueryId === this.getResponseQueryId()
+  }
+
+  onSaveBtnClick = () => (this.isAnswerSaved() ? this.unsaveQuery() : this.saveQueryForMe())
+
+  renderSaveBtn = () => {
+    const { saveStatus, savedQueryId } = this.state
+    const isSaved = this.isAnswerSaved()
+    let tooltip = 'Save query'
+    if (isSaved) {
+      tooltip = savedQueryId ? 'Saved. Click to remove it from your saved queries' : 'Saved'
+    }
+
+    return (
+      <Popover
+        key={`save-query-button-${this.COMPONENT_KEY}`}
+        isOpen={this.state.activeMenu === 'save-status'}
+        padding={8}
+        onClickOutside={this.closeSaveStatus}
+        content={this.renderSaveStatus}
+        parentElement={this.props.popoverParentElement}
+        boundaryElement={this.props.popoverParentElement}
+        positions={this.props.popoverPositions ?? ['bottom', 'top', 'left', 'right']}
+        align={this.props.popoverAlign}
+      >
+        <Button
+          innerRef={(r) => (this.saveButtonRef = r)}
+          onClick={this.onSaveBtnClick}
+          className={`${this.getMenuItemClass()} react-autoql-save-query-btn${isSaved ? ' saved' : ''}`}
+          tooltip={tooltip}
+          tooltipID={this.props.tooltipID ?? this.TOOLTIP_ID}
+          ariaLabel={isSaved ? 'Remove from saved' : 'Save query'}
+          disabled={saveStatus === 'saving' || saveStatus === 'removing'}
+          size='small'
+        >
+          <Icon type={isSaved ? 'bookmark-filled' : 'bookmark-outline'} />
+        </Button>
+      </Popover>
+    )
+  }
+
+  closeSaveStatusSoon = () => {
+    clearTimeout(this.saveStatusTimeout)
+    this.saveStatusTimeout = setTimeout(() => this.closeSaveStatus(), 4000)
+  }
+
+  closeSaveStatus = () => {
+    clearTimeout(this.saveStatusTimeout)
+    if (this.state.activeMenu === 'save-status') {
+      this.setState({ activeMenu: undefined })
+    }
+  }
+
+  renderSaveStatus = () => {
+    const { saveStatus, saveError } = this.state
+    if (saveStatus !== 'saved' && saveStatus !== 'error') {
+      return null
+    }
+
+    return (
+      <div
+        className={`react-autoql-save-status react-autoql-save-status-${saveStatus}`}
+        data-test='react-autoql-save-status'
+        role='status'
+        onMouseEnter={() => clearTimeout(this.saveStatusTimeout)}
+        onMouseLeave={() => saveStatus === 'saved' && this.closeSaveStatusSoon()}
+      >
+        {saveStatus === 'saved' && (
+          <>
+            <Icon type='check' className='react-autoql-save-status-icon' />
+            <span className='react-autoql-save-status-text'>Saved to your queries</span>
+            {!!this.props.onViewSavedQueries && (
+              <button
+                className='react-autoql-save-status-link'
+                data-test='react-autoql-save-status-view'
+                onClick={() => {
+                  this.closeSaveStatus()
+                  this.props.onViewSavedQueries()
+                }}
+              >
+                View
+              </button>
+            )}
+          </>
+        )}
+        {saveStatus === 'error' && (
+          <>
+            <Icon type='warning-triangle' className='react-autoql-save-status-icon' />
+            <span className='react-autoql-save-status-text'>
+              {saveError?.message || 'The query couldn’t be saved.'}
+            </span>
+            <button
+              className='react-autoql-save-status-link'
+              data-test='react-autoql-save-status-retry'
+              onClick={this.saveQueryForMe}
+            >
+              Try again
+            </button>
+          </>
+        )}
+      </div>
+    )
+  }
+
+  // What a share stores: the query and how it's shown, not its rows. Shares are live, so the recipient's view
+  // runs the query again with their own access.
+  getSharePayload = () => {
+    const { queryResponse, ...payload } = this.getResponsePayload()
+    return payload
+  }
+
+  // What a custom option's callback is handed, whether it was clicked on the toolbar or in the menu
+  onCustomOptionClick = (option) => {
+    const responseRef = this.props.responseRef
+    this.setState({ activeMenu: undefined })
     // A second argument, which callbacks written before it ignore: a way to capture the
     // answer as it's shown now (QueryOutput.captureForReport), for "Add to Report…".
     const extra = {
       captureForReport: (options) => responseRef?.captureForReport?.(options) ?? { ok: false, reason: 'unsupported' },
     }
-    option.callback?.(
-      {
-        query: responseRef?.queryResponse?.data?.data?.text,
-        queryId: this.getResponseQueryId(),
-        queryResponse: responseCopy,
-        aggConfig: _cloneDeep(responseRef?.state?.aggConfig),
-        displayType: responseRef?.state?.displayType,
-        columnSelects: responseCopy?.data?.data?.fe_req?.additional_selects,
-        displayOverrides: responseCopy?.data?.data?.fe_req?.display_overrides,
-        filters: responseCopy?.data?.data?.fe_req?.session_filter_locks,
-        tableFilters: responseRef?.getCombinedFilters?.(),
-        orders: responseCopy?.data?.data?.fe_req?.orders,
-        dataConfig: {
-          tableConfig: _cloneDeep(responseRef?.tableConfig),
-          pivotTableConfig: _cloneDeep(responseRef?.pivotTableConfig),
-        },
-        networkColumnConfig: _cloneDeep(responseRef?.state?.networkColumnConfig),
-        chartControls: _cloneDeep(responseRef?.state?.chartControls),
-        columnVisibility,
-      },
-      extra,
-    )
+    option.callback?.(this.getResponsePayload(), extra)
   }
 
   getMenuItemClass = (className) => {
@@ -583,6 +790,17 @@ export class OptionsToolbar extends React.Component {
             >
               <Icon style={{ verticalAlign: 'middle', marginRight: '7px' }} type='notification' />
               Create a Data Alert...
+            </li>
+          )}
+          {shouldShowButton.showShareButton && (
+            <li
+              data-test='react-autoql-share-query-option'
+              onClick={() => {
+                this.setState({ activeMenu: 'share', sharePayload: this.getSharePayload() })
+              }}
+            >
+              <Icon style={{ verticalAlign: 'middle', marginRight: '7px' }} type='share' />
+              Share...
             </li>
           )}
           {shouldShowButton.showCustomOptions &&
@@ -786,7 +1004,12 @@ export class OptionsToolbar extends React.Component {
   }
 
   handleSummaryFocusPromptChange = (e) => {
-    this.setState({ summaryFocusPrompt: e.target.value, summaryFocusError: null, quoteResult: null, billingGateState: null })
+    this.setState({
+      summaryFocusPrompt: e.target.value,
+      summaryFocusError: null,
+      quoteResult: null,
+      billingGateState: null,
+    })
   }
 
   handleSummaryGetQuote = async () => {
@@ -1041,6 +1264,7 @@ export class OptionsToolbar extends React.Component {
           {!isMarkdownOnly && shouldShowButton.showReportProblemButton && this.renderReportProblemBtn()}
           {shouldShowButton.showCopyMarkdownButton && this.renderCopyMarkdownBtn()}
           {!isMarkdownOnly && shouldShowButton.showCustomToolbarOptions && this.renderCustomToolbarBtns()}
+          {!isMarkdownOnly && shouldShowButton.showShareButton && this.renderSaveBtn()}
           {shouldShowButton.showDeleteButton && (
             <Button
               onClick={this.deleteMessage}
@@ -1181,6 +1405,15 @@ export class OptionsToolbar extends React.Component {
         // show on a markdown-only message.
         showCustomOptions: canShowCustomOptions && customOptions.some((option) => !isToolbarOption(option)),
         showCustomToolbarOptions: !isMarkdownOnly && canShowCustomOptions && customOptions.some(isToolbarOption),
+        // A share stores the query, not the rows on screen, so a truncated preview doesn't matter here.
+        showShareButton:
+          !isMarkdownOnly &&
+          isDataResponse &&
+          !!autoQLConfig.enableQuerySharing &&
+          !!response?.data?.data?.text &&
+          // The API saves a share by the executed query's id.
+          !!this.getResponseQueryId() &&
+          !this.isDrilldownResponse(props),
         showRefreshDataButton:
           (!isMarkdownOnly && isDataResponse && !!props.onRefreshClick) ||
           (!!props.onRefreshClick && !!props.showRefreshInEdit),
@@ -1214,6 +1447,7 @@ export class OptionsToolbar extends React.Component {
           shouldShowButton.showCreateNotificationIcon ||
           shouldShowButton.showSaveAsCSVButton ||
           shouldShowButton.showSaveAsPNGButton ||
+          shouldShowButton.showShareButton ||
           willShowRefreshInMenu ||
           willShowResetQuery ||
           shouldShowButton.showCustomOptions)
@@ -1239,6 +1473,7 @@ export class OptionsToolbar extends React.Component {
         {shouldShowButton.showReportProblemButton && this.renderReportProblemModal()}
         {shouldShowButton.showCreateNotificationIcon && this.renderDataAlertModal()}
         {shouldShowButton.showSQLButton && this.renderSQLModal()}
+        {shouldShowButton.showShareButton && this.renderShareModal()}
         {this.props.enableMagicWand && shouldShowButton.showMagicWandButton && this.renderSummaryModal()}
         {this.props.isEditing && this.props.showResetQueryOption && this.renderResetQueryConfirmModal()}
         {!this.props.tooltipID && <Tooltip tooltipId={this.TOOLTIP_ID} delayShow={800} />}
@@ -1253,12 +1488,5 @@ export default React.forwardRef(({ ...props }, ref) => {
     enabled: !!props.enableBillingGate,
   })
 
-  return (
-    <OptionsToolbar
-      {...props}
-      quotaStatus={quotaStatus}
-      billingExecutionType={billingExecutionType}
-      ref={ref}
-    />
-  )
+  return <OptionsToolbar {...props} quotaStatus={quotaStatus} billingExecutionType={billingExecutionType} ref={ref} />
 })

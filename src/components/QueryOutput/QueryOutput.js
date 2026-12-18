@@ -82,7 +82,7 @@ import {
 } from 'autoql-fe-utils'
 
 import { Icon } from '../Icon'
-import { Tooltip } from '../Tooltip'
+import { Tooltip, ChartTooltip } from '../Tooltip'
 import { ChataTable } from '../ChataTable'
 import { AddColumnBtn } from '../AddColumnBtn'
 import CustomColumnModal from '../AddColumnBtn/CustomColumnModal'
@@ -6158,7 +6158,7 @@ export class QueryOutput extends React.Component {
           <Tooltip tooltipId={this.TOOLTIP_ID} />
         )}
         {!this.props.chartTooltipID && (
-          <Tooltip tooltipId={this.CHART_TOOLTIP_ID} className='react-autoql-chart-tooltip' delayShow={0} />
+          <ChartTooltip tooltipId={this.CHART_TOOLTIP_ID} />
         )}
         {this.renderAddColumnBtn()}
         {this.renderCustomColumnModal()}

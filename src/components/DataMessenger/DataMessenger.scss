@@ -450,6 +450,26 @@
   white-space: nowrap;
 }
 
+// Every page's title in one cell (see renderHeaderTitle): the cell is as wide as the longest, and can still shrink
+// for the title's ellipsis when the header is narrow.
+.react-autoql-drawer .header-title-stack {
+  display: grid;
+  grid-template-columns: minmax(0, max-content);
+
+  .header-title,
+  .header-title-sizer {
+    grid-area: 1 / 1;
+    min-width: 0;
+  }
+
+  .header-title-sizer {
+    visibility: hidden;
+    overflow: hidden;
+    white-space: nowrap;
+    pointer-events: none;
+  }
+}
+
 // Header buttons only. The in-input filter lock has its own block above: it was
 // listed here too, and this block's badge rule (one class deeper, and later in the
 // file) overrode it, which is why the dot kept sitting on top of the funnel.

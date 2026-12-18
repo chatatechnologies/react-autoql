@@ -54,6 +54,51 @@
   }
 }
 
+// A saved answer's bookmark is filled in the accent color
+.react-autoql-toolbar-btn.react-autoql-save-query-btn.saved {
+  color: var(--react-autoql-accent-color);
+}
+
+// The note by the bookmark after a save: Saved (with View), or the error.
+.react-autoql-save-status {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  max-width: 320px;
+  padding: 0.5rem 0.75rem;
+  font-size: 0.8125rem;
+  color: var(--react-autoql-text-color-primary);
+  background: var(--react-autoql-background-color-secondary);
+
+  .react-autoql-save-status-icon {
+    flex-shrink: 0;
+  }
+
+  &.react-autoql-save-status-saved .react-autoql-save-status-icon {
+    color: var(--react-autoql-success-color, var(--react-autoql-accent-color));
+  }
+
+  &.react-autoql-save-status-error .react-autoql-save-status-icon {
+    color: var(--react-autoql-warning-color, var(--react-autoql-danger-color));
+  }
+
+  .react-autoql-save-status-text {
+    white-space: normal;
+  }
+
+  .react-autoql-save-status-link {
+    flex-shrink: 0;
+    margin-left: auto;
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    font-weight: 600;
+    color: var(--react-autoql-accent-color);
+    cursor: pointer;
+  }
+}
+
 .options-toolbar-summary-dropdown-popover {
   z-index: 10000;
 }

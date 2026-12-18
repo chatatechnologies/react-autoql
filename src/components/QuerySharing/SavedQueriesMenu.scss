@@ -1,0 +1,253 @@
+// The saved queries button, a quiet icon inside the query input (see QueryInput.scss for where it sits)
+.react-autoql-saved-queries-menu-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: none;
+  color: var(--react-autoql-text-color-placeholder);
+  font-size: 0.9375rem;
+  cursor: pointer;
+  transition: color 0.2s ease, background-color 0.2s ease;
+
+  &:hover,
+  &.active,
+  &.just-saved {
+    color: var(--react-autoql-accent-color);
+    background-color: color-mix(in srgb, var(--react-autoql-accent-color) 10%, transparent);
+  }
+
+  .react-autoql-saved-queries-menu-btn-icon {
+    display: flex;
+  }
+
+  // After a save: one gentle pulse while the bookmark is filled (see SavedQueriesMenu)
+  &.just-saved .react-autoql-saved-queries-menu-btn-icon {
+    animation: react-autoql-saved-queries-pulse 0.6s ease-out;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    &.just-saved .react-autoql-saved-queries-menu-btn-icon {
+      animation: none;
+    }
+  }
+}
+
+@keyframes react-autoql-saved-queries-pulse {
+  0% {
+    transform: scale(1);
+  }
+  45% {
+    transform: scale(1.22);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+// The first-save note pointing out the bookmark. The library Popover draws the outline.
+.react-autoql-saved-queries-coach-mark {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  max-width: 240px;
+  padding: 10px 12px;
+  font-size: 0.8125rem;
+  color: var(--react-autoql-text-color-primary);
+  background: var(--react-autoql-background-color-secondary);
+
+  .react-autoql-saved-queries-coach-mark-title {
+    font-weight: 600;
+  }
+
+  .react-autoql-saved-queries-coach-mark-text {
+    color: var(--react-autoql-text-color-placeholder);
+  }
+
+  .react-autoql-saved-queries-coach-mark-dismiss {
+    align-self: flex-end;
+    margin-top: 2px;
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    font-weight: 600;
+    color: var(--react-autoql-accent-color);
+    cursor: pointer;
+  }
+}
+
+// The menu itself. The library Popover draws the outline (border, radius, shadow), so this draws none of its own.
+.react-autoql-saved-queries-menu {
+  display: flex;
+  flex-direction: column;
+  width: min(360px, calc(100vw - 32px));
+  max-height: min(420px, 60vh);
+  font-size: 0.8125rem;
+  color: var(--react-autoql-text-color-primary);
+  background: var(--react-autoql-background-color-secondary);
+  outline: none;
+
+  .react-autoql-saved-queries-menu-header {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--react-autoql-border-color);
+  }
+
+  // Mine / Shared with me: an underlined tab strip, the counts muted beside the labels
+  .react-autoql-saved-queries-menu-tabs {
+    display: flex;
+    gap: 14px;
+  }
+
+  .react-autoql-saved-queries-menu-tab {
+    display: flex;
+    align-items: baseline;
+    gap: 5px;
+    padding: 2px 0 6px;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    background: none;
+    color: var(--react-autoql-text-color-placeholder);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+    transition: color 0.2s ease, border-color 0.2s ease;
+
+    &:hover {
+      color: var(--react-autoql-text-color-primary);
+    }
+
+    &.active {
+      color: var(--react-autoql-text-color-primary);
+      border-bottom-color: var(--react-autoql-accent-color);
+    }
+  }
+
+  .react-autoql-saved-queries-menu-tab-count {
+    font-size: 0.6875rem;
+    font-weight: 400;
+    color: var(--react-autoql-text-color-placeholder);
+  }
+
+  .react-autoql-saved-queries-menu-message {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    padding: 20px 16px;
+    text-align: center;
+    color: var(--react-autoql-text-color-placeholder);
+  }
+
+  .react-autoql-saved-queries-menu-retry {
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    color: var(--react-autoql-accent-color);
+    cursor: pointer;
+  }
+
+  .react-autoql-saved-queries-menu-list {
+    margin: 0;
+    padding: 4px 0;
+    list-style: none;
+    overflow-y: auto;
+  }
+
+  .react-autoql-saved-queries-menu-item {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding-right: 6px;
+
+    &:hover {
+      background-color: color-mix(in srgb, var(--react-autoql-text-color-primary) 5%, transparent);
+
+      .react-autoql-saved-queries-menu-remove {
+        opacity: 1;
+      }
+    }
+
+    &.removing {
+      opacity: 0.5;
+    }
+  }
+
+  .react-autoql-saved-queries-menu-run {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    padding: 6px 10px;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .react-autoql-saved-queries-menu-run.disabled {
+    cursor: not-allowed;
+    opacity: 0.55;
+  }
+
+  .react-autoql-saved-queries-menu-question,
+  .react-autoql-saved-queries-menu-settings,
+  .react-autoql-saved-queries-menu-from {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .react-autoql-saved-queries-menu-settings,
+  .react-autoql-saved-queries-menu-time,
+  .react-autoql-saved-queries-menu-from {
+    font-size: 0.75rem;
+    color: var(--react-autoql-text-color-placeholder);
+  }
+
+  // The sharer's note: up to two lines, in italics so it reads as theirs
+  .react-autoql-saved-queries-menu-note {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    font-size: 0.75rem;
+    font-style: italic;
+  }
+
+  .react-autoql-saved-queries-menu-remove {
+    flex-shrink: 0;
+    padding: 4px 6px;
+    border: 0;
+    border-radius: 4px;
+    background: none;
+    color: var(--react-autoql-text-color-placeholder);
+    font: inherit;
+    font-size: 0.75rem;
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity 0.2s ease, color 0.2s ease;
+
+    &:focus-visible,
+    &.confirming {
+      opacity: 1;
+    }
+
+    &:hover,
+    &.confirming {
+      color: var(--react-autoql-danger-color);
+    }
+  }
+}
