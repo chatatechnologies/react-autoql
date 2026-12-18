@@ -21,7 +21,7 @@ import { NotificationFeed } from '../Notifications/NotificationFeed'
 import { ChatContent } from '../ChatContent'
 import { ConfirmPopover } from '../ConfirmPopover'
 import { AgentMessenger } from '../AgentMessenger'
-import { Tooltip } from '../Tooltip'
+import { Tooltip, ChartTooltip } from '../Tooltip'
 import { FOLLOW_UPS_DOCS_URL } from '../Onboarding'
 import ErrorBoundary from '../../containers/ErrorHOC/ErrorHOC'
 import ProjectSelect from './ProjectSelect'
@@ -171,6 +171,9 @@ export class DataMessenger extends React.Component {
     // openDataMessenger('agent') deep-links to it (including on mobile, where the tab
     // rail isn't rendered).
     enableAgentTab: PropTypes.bool,
+    // A bookmark in the chat's input listing the viewer's saved queries, to ask one again with its settings. Only
+    // with autoQLConfig.enableQuerySharing.
+    enableSavedQueries: PropTypes.bool,
     agentInputPlaceholder: PropTypes.string,
     agentSuggestions: PropTypes.arrayOf(PropTypes.string),
     agentModels: PropTypes.arrayOf(PropTypes.shape({ id: PropTypes.string, label: PropTypes.string })),
@@ -283,6 +286,7 @@ export class DataMessenger extends React.Component {
     enableQuerySuggestions: false,
     enableDPRTab: false,
     enableAgentTab: false,
+    enableSavedQueries: true,
     agentInputPlaceholder: undefined,
     agentSuggestions: undefined,
     agentModels: undefined,
@@ -470,6 +474,25 @@ export class DataMessenger extends React.Component {
     console.warn(
       'openDataExplorer is deprecated and does nothing - the Data Explorer page has been removed. Its topic previews, sample queries and search are in Quick Topics.',
     )
+  }
+
+  hasSavedQueries = () =>
+    !!this.props.enableSavedQueries && !!getAutoQLConfig(this.props.autoQLConfig).enableQuerySharing
+
+  // Opens the saved queries menu in the chat's input (the "View" link after a save)
+  openSavedQueries = () => {
+    this.setState({ activePage: 'data-messenger' })
+    this.dataMessengerContentRef?.openSavedQueries?.()
+  }
+
+  // Asks a saved query in the chat with its added columns, filters and sorting, its answer shown the way it was saved
+  // and its question saying what those settings are. For a host to hand Data Messenger a saved query, e.g. from a
+  // link to a share.
+  continueSavedQuery = (share) => {
+    this.openDataMessenger('data-messenger')
+    clearTimeout(this.executeQueryTimeout)
+    // After the chat is open, so its input is there to ask it
+    this.executeQueryTimeout = setTimeout(() => this.dataMessengerContentRef?.askSavedQuery?.(share), 500)
   }
 
   openNotificationFeed = () => {
@@ -1116,33 +1139,55 @@ export class DataMessenger extends React.Component {
     )
   }
 
-  renderHeaderTitle = () => {
-    let title = ''
-
-    switch (this.state.activePage) {
-      case 'data-messenger': {
-        title = this.props.title
-        break
-      }
-      case 'explore-queries': {
-        title = lang.exploreQueries
-        break
-      }
-      case 'notifications': {
-        title = lang.notifications
-        break
-      }
-      case 'dpr': {
-        title = lang.education
-        break
-      }
-      case 'agent': {
-        title = lang.agent
-        break
-      }
+  getPageTitle = (page) => {
+    switch (page) {
+      case 'data-messenger':
+        return this.props.title
+      case 'explore-queries':
+        return lang.exploreQueries
+      case 'notifications':
+        return lang.notifications
+      case 'dpr':
+        return lang.education
+      case 'agent':
+        return lang.agent
+      default:
+        return ''
     }
+  }
 
-    return <div className='header-title'>{title}</div>
+  // The pages the header nav can switch to
+  getHeaderPages = () => {
+    const enableNotifications =
+      this.props.enableNotificationsTab && getAutoQLConfig(this.props.autoQLConfig).enableNotifications
+    return [
+      'data-messenger',
+      this.props.enableExploreQueriesTab && 'explore-queries',
+      enableNotifications && 'notifications',
+      this.props.enableAgentTab && 'agent',
+      this.props.enableDPRTab && 'dpr',
+    ].filter(Boolean)
+  }
+
+  // The tab buttons sit right after the title, so the title keeps the width of the longest one: every page's title
+  // is in the same grid cell, the others hidden. Switching tabs then doesn't move the buttons.
+  renderHeaderTitle = () => {
+    const { activePage } = this.state
+    const otherTitles = this.getHeaderPages()
+      .filter((page) => page !== activePage)
+      .map(this.getPageTitle)
+      .filter(Boolean)
+
+    return (
+      <div className='header-title-stack'>
+        <div className='header-title'>{this.getPageTitle(activePage)}</div>
+        {otherTitles.map((title) => (
+          <div key={title} className='header-title-sizer' aria-hidden={true}>
+            {title}
+          </div>
+        ))}
+      </div>
+    )
   }
 
   isOpen = () => {
@@ -1265,6 +1310,8 @@ export class DataMessenger extends React.Component {
           popoverParentElement={this.messengerDrawerRef}
           dataPageSize={this.props.dataPageSize}
           createDataAlertCallback={this.closeDataMessenger}
+          onViewSavedQueries={this.hasSavedQueries() ? this.openSavedQueries : undefined}
+          showSavedQueries={this.hasSavedQueries()}
           tooltipID={this.TOOLTIP_ID}
           chartTooltipID={this.CHART_TOOLTIP_ID}
           scope={this.props.scope}
@@ -1704,7 +1751,7 @@ export class DataMessenger extends React.Component {
     return (
       <>
         <Tooltip tooltipId={this.TOOLTIP_ID} />
-        <Tooltip className='react-autoql-chart-tooltip' tooltipId={this.CHART_TOOLTIP_ID} delayShow={0} />
+        <ChartTooltip tooltipId={this.CHART_TOOLTIP_ID} />
       </>
     )
   }

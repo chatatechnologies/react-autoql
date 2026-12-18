@@ -264,6 +264,35 @@
     }
   }
 
+  // A saved query asked again: its settings under the question, right-aligned with the bubble
+  .chat-message-saved-settings {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 4px;
+    max-width: 85%;
+    padding-top: 6px;
+    font-size: 0.75rem;
+
+    .chat-message-saved-settings-icon {
+      color: var(--react-autoql-text-color-placeholder);
+      margin-right: 2px;
+    }
+
+    .chat-message-saved-settings-chip {
+      padding: 1px 8px;
+      border: 1px solid var(--react-autoql-border-color);
+      border-radius: 999px;
+      color: var(--react-autoql-text-color-primary);
+      background: var(--react-autoql-background-color-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 100%;
+    }
+  }
+
   .chat-message-rt-container {
     // Anchors the interpretation coach mark, which floats above this line.
     position: relative;
