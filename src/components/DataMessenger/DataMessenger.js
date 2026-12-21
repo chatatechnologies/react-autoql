@@ -1787,7 +1787,7 @@ export class DataMessenger extends React.Component {
           {isBrowser && this.renderMaximizeHandle()}
           <div
             ref={(r) => (this.messengerDrawerRef = r)}
-            className={`react-autoql-drawer-content-container ${this.state.activePage}`}
+            className={`react-autoql-drawer-content-container ${this.state.activePage}${isMobile ? ' mobile' : ''}`}
             onMouseMove={this.onDrawerMouseMove}
             onMouseLeave={this.onDrawerMouseLeave}
           >

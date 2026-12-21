@@ -305,6 +305,16 @@ describe('SavedQueriesMenu', () => {
     })
   })
 
+  it('has a close button on phones, where it is a sheet across the screen', async () => {
+    const onClose = jest.fn()
+    const { wrapper } = await setup({ onClose, showCloseButton: true })
+    wrapper.find('button[data-test="react-autoql-saved-queries-menu-close"]').simulate('click')
+    expect(onClose).toHaveBeenCalledTimes(1)
+
+    const { wrapper: desktop } = await setup({ showCloseButton: false })
+    expect(desktop.find('button[data-test="react-autoql-saved-queries-menu-close"]').exists()).toBe(false)
+  })
+
   it('has no search yet, and closes on Escape', async () => {
     const onClose = jest.fn()
     const { wrapper } = await setup({ onClose })

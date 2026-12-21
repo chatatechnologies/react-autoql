@@ -1,5 +1,11 @@
 .react-autoql-drawer {
   --react-autoql-dm-header-height: 56px;
+
+  // Phones: the header is hidden (the host draws its own), so the pages under it leave no room for it
+  .react-autoql-drawer-content-container.mobile {
+    --react-autoql-dm-header-height: 0px;
+  }
+
   // A neutral wash for icon-button hover. Grey at this alpha darkens a light
   // theme and lightens a dark one, so one value covers both.
   --react-autoql-dm-header-btn-hover: rgba(128, 134, 142, 0.16);

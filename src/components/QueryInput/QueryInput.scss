@@ -457,6 +457,21 @@
   }
 }
 
+// Touch screens: the bookmark is 32px to tap (SavedQueriesMenu.scss), so the text clears a little more
+@media (hover: none) and (pointer: coarse) {
+  .react-autoql-chatbar-input-container.has-saved-queries {
+    .react-autoql-chatbar-input {
+      padding-right: 78px;
+    }
+
+    &.has-microphone {
+      .react-autoql-chatbar-input {
+        padding-right: 110px;
+      }
+    }
+  }
+}
+
 // The filter lock, at the head of the query input. It scopes the next query, so it
 // reads as part of asking a question rather than as window chrome. A disc with a
 // resting fill and a hairline, echoing the send button at the other end of the pill

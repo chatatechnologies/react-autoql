@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import PropTypes from 'prop-types'
+import { isMobile } from 'react-device-detect'
 import { authenticationDefault } from 'autoql-fe-utils'
 
 import { Icon } from '../Icon'
@@ -64,6 +65,7 @@ export function SavedQueriesMenuContent({
   onErrorCallback,
   tooltipID,
   isRunDisabled,
+  showCloseButton,
 }) {
   const [shares, setShares] = useState(undefined)
   const [loadError, setLoadError] = useState(undefined)
@@ -220,23 +222,35 @@ export function SavedQueriesMenuContent({
       onKeyDown={(e) => e.key === 'Escape' && onClose?.()}
     >
       <div className='react-autoql-saved-queries-menu-header'>
-        <div className='react-autoql-saved-queries-menu-tabs' role='tablist'>
-          {TABS.map(({ key, label }) => (
+        <div className='react-autoql-saved-queries-menu-header-row'>
+          <div className='react-autoql-saved-queries-menu-tabs' role='tablist'>
+            {TABS.map(({ key, label }) => (
+              <button
+                key={key}
+                role='tab'
+                aria-selected={tab === key}
+                className={`react-autoql-saved-queries-menu-tab${tab === key ? ' active' : ''}`}
+                data-test={`react-autoql-saved-queries-menu-tab-${key}`}
+                onClick={() => {
+                  setTab(key)
+                  setConfirmingId(undefined)
+                }}
+              >
+                {label}
+                {!!shares && <span className='react-autoql-saved-queries-menu-tab-count'>{rowsByTab[key].length}</span>}
+              </button>
+            ))}
+          </div>
+          {showCloseButton && (
             <button
-              key={key}
-              role='tab'
-              aria-selected={tab === key}
-              className={`react-autoql-saved-queries-menu-tab${tab === key ? ' active' : ''}`}
-              data-test={`react-autoql-saved-queries-menu-tab-${key}`}
-              onClick={() => {
-                setTab(key)
-                setConfirmingId(undefined)
-              }}
+              className='react-autoql-saved-queries-menu-close'
+              data-test='react-autoql-saved-queries-menu-close'
+              onClick={() => onClose?.()}
+              aria-label='Close'
             >
-              {label}
-              {!!shares && <span className='react-autoql-saved-queries-menu-tab-count'>{rowsByTab[key].length}</span>}
+              <Icon type='close' />
             </button>
-          ))}
+          )}
         </div>
       </div>
       {renderList()}
@@ -254,6 +268,8 @@ SavedQueriesMenuContent.propTypes = {
   onSelect: PropTypes.func,
   // While a query is running: the list can still be looked through, but none can be asked
   isRunDisabled: PropTypes.bool,
+  // An x to close it: on phones, where the menu is a sheet across the screen and tapping outside isn't obvious
+  showCloseButton: PropTypes.bool,
   onClose: PropTypes.func,
   onErrorCallback: PropTypes.func,
   tooltipID: PropTypes.string,
@@ -265,6 +281,7 @@ SavedQueriesMenuContent.defaultProps = {
   deleteShare: sharingApi.deleteShare,
   onSelect: undefined,
   isRunDisabled: false,
+  showCloseButton: isMobile,
   onClose: undefined,
   onErrorCallback: () => {},
   tooltipID: undefined,

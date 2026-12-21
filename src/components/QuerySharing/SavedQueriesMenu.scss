@@ -104,6 +104,36 @@
     border-bottom: 1px solid var(--react-autoql-border-color);
   }
 
+  .react-autoql-saved-queries-menu-header-row {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  // Phones only (showCloseButton): a plain x at the end of the tab strip
+  .react-autoql-saved-queries-menu-close {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: 36px;
+    height: 36px;
+    margin: -6px -6px 0 0;
+    padding: 0;
+    border: 0;
+    border-radius: 999px;
+    background: none;
+    color: var(--react-autoql-text-color-placeholder);
+    font-size: 1rem;
+    cursor: pointer;
+
+    &:hover,
+    &:active {
+      color: var(--react-autoql-text-color-primary);
+    }
+  }
+
   // Mine / Shared with me: an underlined tab strip, the counts muted beside the labels
   .react-autoql-saved-queries-menu-tabs {
     display: flex;
@@ -272,5 +302,51 @@
     &.confirming {
       color: var(--react-autoql-danger-color);
     }
+  }
+}
+
+// Touch screens: nothing is hovered, so remove is always shown, and everything is big enough to tap (44px rows)
+@media (hover: none) and (pointer: coarse) {
+  .react-autoql-saved-queries-menu-btn {
+    width: 32px;
+    height: 32px;
+  }
+
+  .react-autoql-saved-queries-menu {
+    .react-autoql-saved-queries-menu-tab {
+      padding: 8px 0 10px;
+    }
+
+    .react-autoql-saved-queries-menu-run {
+      min-height: 44px;
+      justify-content: center;
+      padding: 8px 12px;
+    }
+
+    .react-autoql-saved-queries-menu-remove {
+      opacity: 1;
+      min-width: 36px;
+      min-height: 36px;
+    }
+  }
+
+  .react-autoql-saved-queries-coach-mark .react-autoql-saved-queries-coach-mark-dismiss {
+    padding: 8px 4px;
+  }
+}
+
+// Phones: the library Popover is a full-width sheet there (.react-autoql-popover-mobile), so the menu fills it, a
+// little taller, and the first-save note spans it too
+.react-autoql-popover-mobile {
+  .react-autoql-saved-queries-menu {
+    width: 100%;
+    height: min(480px, 70vh);
+    font-size: 0.875rem;
+  }
+
+  .react-autoql-saved-queries-coach-mark {
+    max-width: none;
+    width: 100%;
+    box-sizing: border-box;
   }
 }

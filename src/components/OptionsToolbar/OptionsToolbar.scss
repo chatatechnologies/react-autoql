@@ -4,7 +4,9 @@
   flex-direction: row;
   background: inherit;
   padding: 0.3125rem 0.5rem;
-  border-radius: 25px;
+  // Half of one row's height (1.75rem button + 0.3125rem padding each side + 1px
+  // border each side): a pill on one row, and the same corners when it wraps
+  border-radius: calc(1.1875rem + 1px);
   line-height: 1.75rem;
   background: var(--react-autoql-background-color-secondary);
   border: 1px solid var(--react-autoql-border-color);
@@ -18,12 +20,13 @@
     color: var(--react-autoql-text-color-primary);
   }
 
-  // The touch toolbars sit next to each other under a response and their taller
-  // buttons outgrow a fixed 25px corner, so both go fully round on mobile. The viz
-  // toolbar matches this padding.
+  // The touch toolbars have taller buttons, so a bigger corner: half of one row
+  // (2.25rem button + 0.25rem padding each side + 1px border each side). Fixed, not
+  // 999px, which is half the whole height and so rounder on every row they wrap
+  // onto. The viz toolbar matches this padding and corner.
   &.react-autoql-toolbar-mobile {
     padding: 0.25rem 0.375rem;
-    border-radius: 999px;
+    border-radius: calc(1.375rem + 1px);
   }
 }
 
@@ -216,5 +219,18 @@
 
   &:hover .copy-sql-btn {
     opacity: 1;
+  }
+}
+
+// Phones: the save note fills the library Popover's full-width sheet; touch screens get a bigger link to tap
+.react-autoql-popover-mobile .react-autoql-save-status {
+  max-width: none;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .react-autoql-save-status .react-autoql-save-status-link {
+    padding: 8px 4px;
   }
 }
