@@ -45,3 +45,7 @@ Display types are defined in **autoql-fe-utils** (sibling repo `../autoql-fe-uti
 - **Persisted settings**: read from `initialChartControls`, save via `onChartControlsChange`; auto-corrections (e.g. hidden column) stay local so dashboards don't loop.
 - **Persisted column picks**: save column indices only (e.g. `treemapGroupColumnIndices`, `sankeyPathColumnIndices`). Don't also save column names or try to re-map picks by name — keep it simple; invalid indices just fall back to defaults.
 - **Count option**: only for list queries. On grouped data (`isAggregation(columns)`) hide it, and disable the value button with a tooltip when there's only one number column.
+
+## Any new UI (not just charts)
+
+- **Scrollbars**: anything that scrolls (popover lists, panels, menus) must theme its scrollbar, or dark mode shows the browser's white one. Use `--react-autoql-scrollbar-thumb-color` on a transparent track: `scrollbar-width: thin; scrollbar-color: var(--react-autoql-scrollbar-thumb-color) transparent;` plus the `::-webkit-scrollbar`, `-track` and `-thumb` rules (see `.react-autoql-saved-queries-menu-list` in `SavedQueriesMenu.scss`). Check every new scroll container in dark mode.

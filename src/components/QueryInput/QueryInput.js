@@ -744,7 +744,15 @@ class QueryInput extends React.Component {
 
   // A saved query asked again brings its own settings: requestParams are run with the question (added columns,
   // filters, sorting), and messageParams are handed back with it to onSubmit and onResponseCallback, for its messages.
-  submitQuery = ({ queryText, userSelection, skipQueryValidation, source, requestParams, messageParams } = {}) => {
+  submitQuery = ({
+    queryText,
+    userSelection,
+    skipQueryValidation,
+    source,
+    requestParams,
+    messageParams,
+    keepInputValue,
+  } = {}) => {
     const query = queryText || this.state.inputValue
     if (!query) {
       return
@@ -775,7 +783,9 @@ class QueryInput extends React.Component {
       newState.topicSearchSelection = null
     }
 
-    if (this.props.clearQueryOnSubmit) {
+    // Not for a saved query asked from the menu (keepInputValue): it was never in the input, and the viewer's draft
+    // stays where it is. (Animated questions are written straight into the input, so they do have to be cleared.)
+    if (this.props.clearQueryOnSubmit && !keepInputValue) {
       newState.inputValue = ''
     }
 
@@ -853,7 +863,8 @@ class QueryInput extends React.Component {
   }
 
   // A saved query picked from the menu: asked with its added columns, filters and sorting, its answer shown the way
-  // it was saved
+  // it was saved. Straight away rather than typed into the input first: the input can only show its question, not
+  // its settings, and whatever the viewer has typed there stays.
   // A query is on its way: no other can be asked until it's back
   isBusy = () => !!this.state.isQueryRunning || !!this.props.isDisabled
 
@@ -862,11 +873,13 @@ class QueryInput extends React.Component {
     if (!query || this.isBusy()) {
       return
     }
-    this.animateInputTextAndSubmit({
-      query,
+    this.submitQuery({
+      queryText: query,
+      skipQueryValidation: true,
       source: ['saved_queries'],
       requestParams,
       messageParams: { viewState, settings },
+      keepInputValue: true,
     })
   }
 

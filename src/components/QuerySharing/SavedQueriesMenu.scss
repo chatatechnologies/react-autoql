@@ -156,11 +156,27 @@
     cursor: pointer;
   }
 
+  // A thin bar in the theme's color on a clear track, so it isn't the browser's light one in dark mode
   .react-autoql-saved-queries-menu-list {
     margin: 0;
     padding: 4px 0;
     list-style: none;
     overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--react-autoql-scrollbar-thumb-color, rgba(0, 0, 0, 0.3)) transparent;
+
+    &::-webkit-scrollbar {
+      width: 8px;
+    }
+
+    &::-webkit-scrollbar-track {
+      background: transparent;
+    }
+
+    &::-webkit-scrollbar-thumb {
+      background-color: var(--react-autoql-scrollbar-thumb-color, rgba(0, 0, 0, 0.3));
+      border-radius: 4px;
+    }
   }
 
   .react-autoql-saved-queries-menu-item {

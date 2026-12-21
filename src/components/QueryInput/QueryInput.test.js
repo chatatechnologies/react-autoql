@@ -185,17 +185,21 @@ describe('saved queries menu', () => {
     expect(menu(wrapper).prop('isOpen')).toBe(true)
   })
 
-  test('asks the saved query picked, with its settings', () => {
+  // Straight away, not typed into the input first: its filters and settings can't be shown there, and whatever
+  // the viewer has typed stays
+  test('asks the saved query picked, with its settings, without typing it into the input', () => {
     const wrapper = setup({ showSavedQueries: true })
-    const animateInputTextAndSubmit = jest
-      .spyOn(wrapper.instance(), 'animateInputTextAndSubmit')
-      .mockImplementation(() => {})
-    wrapper.instance().forceUpdate()
+    const animateInputTextAndSubmit = jest.spyOn(wrapper.instance(), 'animateInputTextAndSubmit')
+    const submitQuery = jest.spyOn(wrapper.instance(), 'submitQuery').mockImplementation(() => {})
+    wrapper.setState({ inputValue: 'half-typed question' })
     menu(wrapper).prop('onSelect')({
       query: { query: 'total sales', displayType: 'column', orders: [{ name: 'sales', sort: 'DESC' }] },
     })
-    expect(animateInputTextAndSubmit).toHaveBeenCalledWith({
-      query: 'total sales',
+    expect(animateInputTextAndSubmit).not.toHaveBeenCalled()
+    expect(wrapper.state('inputValue')).toBe('half-typed question')
+    expect(submitQuery).toHaveBeenCalledWith({
+      queryText: 'total sales',
+      skipQueryValidation: true,
       source: ['saved_queries'],
       requestParams: { orders: [{ name: 'sales', sort: 'DESC' }] },
       messageParams: {
@@ -206,20 +210,41 @@ describe('saved queries menu', () => {
         },
         settings: [{ type: 'sort', label: 'Sales ↓' }],
       },
+      keepInputValue: true,
     })
+  })
+
+  test('leaves what the viewer has typed in the input', async () => {
+    runQueryOnly.mockClear().mockResolvedValueOnce({ data: { data: {} } })
+    const wrapper = setup({ showSavedQueries: true, authentication: { token: 't', apiKey: 'k', domain: 'd' } })
+    wrapper.setState({ inputValue: 'half-typed question' })
+    wrapper.instance().askSavedQuery({ query: { query: 'total sales' } })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(runQueryOnly.mock.calls[0][0].query).toBe('total sales')
+    expect(wrapper.state('inputValue')).toBe('half-typed question')
+  })
+
+  test('still clears the input after any other question (typed, or written in by a suggestion)', () => {
+    const wrapper = setup({ authentication: { token: 't', apiKey: 'k', domain: 'd' } })
+    wrapper.setState({ inputValue: 'total sales' })
+    wrapper.instance().submitQuery()
+    expect(wrapper.state('inputValue')).toBe('')
+
+    // A suggestion writes into the input element directly, not into state
+    wrapper.setState({ inputValue: 'x' })
+    wrapper.instance().submitQuery({ queryText: 'top customers' })
+    expect(wrapper.state('inputValue')).toBe('')
   })
 
   test('can’t ask a saved query while one is running', () => {
     const wrapper = setup({ showSavedQueries: true })
-    const animateInputTextAndSubmit = jest
-      .spyOn(wrapper.instance(), 'animateInputTextAndSubmit')
-      .mockImplementation(() => {})
+    const submitQuery = jest.spyOn(wrapper.instance(), 'submitQuery').mockImplementation(() => {})
     expect(menu(wrapper).prop('isRunDisabled')).toBe(false)
 
     wrapper.setState({ isQueryRunning: true })
     expect(menu(wrapper).prop('isRunDisabled')).toBe(true)
     wrapper.instance().askSavedQuery({ query: { query: 'total sales' } })
-    expect(animateInputTextAndSubmit).not.toHaveBeenCalled()
+    expect(submitQuery).not.toHaveBeenCalled()
 
     // The chat disables the input while its answer is on the way
     wrapper.setState({ isQueryRunning: false })
