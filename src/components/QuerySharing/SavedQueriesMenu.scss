@@ -83,17 +83,20 @@
 }
 
 // The menu itself. The library Popover draws the outline (border, radius, shadow), so this draws none of its own.
+// One fixed size whatever is in it, so switching tabs (or loading) never resizes it or moves it on the screen: the
+// list scrolls inside it, and an empty, loading or error message is centred in it.
 .react-autoql-saved-queries-menu {
   display: flex;
   flex-direction: column;
   width: min(360px, calc(100vw - 32px));
-  max-height: min(420px, 60vh);
+  height: min(360px, 60vh);
   font-size: 0.8125rem;
   color: var(--react-autoql-text-color-primary);
   background: var(--react-autoql-background-color-secondary);
   outline: none;
 
   .react-autoql-saved-queries-menu-header {
+    flex-shrink: 0;
     display: flex;
     flex-direction: column;
     gap: 8px;
@@ -138,9 +141,11 @@
   }
 
   .react-autoql-saved-queries-menu-message {
+    flex: 1;
     display: flex;
     flex-direction: column;
     align-items: center;
+    justify-content: center;
     gap: 6px;
     padding: 20px 16px;
     text-align: center;
@@ -161,6 +166,8 @@
     margin: 0;
     padding: 4px 0;
     list-style: none;
+    flex: 1;
+    min-height: 0;
     overflow-y: auto;
     scrollbar-width: thin;
     scrollbar-color: var(--react-autoql-scrollbar-thumb-color, rgba(0, 0, 0, 0.3)) transparent;
