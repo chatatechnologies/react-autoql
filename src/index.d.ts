@@ -169,6 +169,8 @@ export interface AutoQLConfig {
   projectId?: string
   enableProjectSelect?: boolean
   enableEditReverseTranslation?: boolean
+  // Turns on saving and sharing queries (also needs DataMessenger's enableSavedQueries for the saved queries menu)
+  enableQuerySharing?: boolean
 }
 
 export interface DataFormatting {
@@ -376,10 +378,16 @@ export interface DataMessengerProps {
   onSuccessAlert?: (message: string) => void
   onProjectSelectChange?: (projectId: string) => void
   source?: string | string[]
+  // Shows the saved queries menu in the chat's input. Only takes effect when autoQLConfig.enableQuerySharing is on.
+  enableSavedQueries?: boolean
   [key: string]: any
 }
 
-export declare class DataMessenger extends React.Component<DataMessengerProps> {}
+export declare class DataMessenger extends React.Component<DataMessengerProps> {
+  // Opens Data Messenger and asks a saved query (e.g. one from a share link), with its saved columns,
+  // filters, sorting and display type
+  continueSavedQuery(share: any): void
+}
 
 // ─── QueryOutput ─────────────────────────────────────────────────────────────
 
