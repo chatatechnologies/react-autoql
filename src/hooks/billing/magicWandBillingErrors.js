@@ -15,9 +15,9 @@ export const MAGIC_WAND_BILLING_GATE_MESSAGES = {
 // signal available, and is fragile against wording/localization changes.
 const BILLING_REQUIRED_MESSAGE = 'Billing is required for this request. A valid billing customer key is not configured.'
 
-// `fetchLLMSummary`/`fetchLLMSummaryQuote` (autoql-fe-utils) already unwrap the axios
-// error to `error.response.data` before rejecting, so `error` here is that response
-// body directly: `{ reference_id, message, data: { code, outcome } }`.
+// `fetchLLMSummaryQuote` (autoql-fe-utils) and `runAutoAnalyze` (utils/autoAnalyze)
+// both reject with the error response body itself, so `error` here is that body
+// directly: `{ reference_id, message, data: { code, outcome } }`.
 export const getMagicWandBillingErrorState = (error) => {
   const code = error?.data?.code
   const outcome = error?.data?.outcome

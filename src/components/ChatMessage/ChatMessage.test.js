@@ -1,6 +1,7 @@
 import React from 'react'
 import { shallow } from 'enzyme'
-import { fetchLLMSummary, fetchLLMSummaryQuote } from 'autoql-fe-utils'
+import { fetchLLMSummaryQuote } from 'autoql-fe-utils'
+import { analyzeDataset } from '../AgentMessenger/sessionService'
 
 import { testAuthentication } from '../../../test/testData'
 import { findByTestAttr } from '../../../test/testUtils'
@@ -9,8 +10,12 @@ import { QueryOutput } from '../QueryOutput'
 
 jest.mock('autoql-fe-utils', () => ({
   ...jest.requireActual('autoql-fe-utils'),
-  fetchLLMSummary: jest.fn(),
   fetchLLMSummaryQuote: jest.fn(),
+}))
+
+jest.mock('../AgentMessenger/sessionService', () => ({
+  ...jest.requireActual('../AgentMessenger/sessionService'),
+  analyzeDataset: jest.fn(),
 }))
 
 const sampleResponse = {
@@ -154,9 +159,11 @@ describe('billing gate (enableBillingGate)', () => {
     message: 'Unable to verify current MagicWand billing usage. Please retry.',
     data: { code: 'BILLING_USAGE_UNAVAILABLE', outcome: 'BILLING_USAGE_UNAVAILABLE' },
   }
+  // Auto Analyze goes through the session client, which rejects with the body on responseData.
+  const asSessionError = (body) => ({ message: body.message, status: 402, responseData: body })
 
   beforeEach(() => {
-    fetchLLMSummary.mockReset()
+    analyzeDataset.mockReset()
     fetchLLMSummaryQuote.mockReset()
   })
 
@@ -212,26 +219,29 @@ describe('billing gate (enableBillingGate)', () => {
 
       await instance.handleGenerateSummary()
 
-      expect(fetchLLMSummary).not.toHaveBeenCalled()
+      expect(analyzeDataset).not.toHaveBeenCalled()
       expect(instance.state.billingGateState).toBe('over_quota')
       expect(addMessageToDM).toHaveBeenCalledTimes(1)
       expect(addMessageToDM.mock.calls[0][0].content).toMatch(/at or over its monthly quota/i)
     })
 
     test('does not block when quotaStatus is unknown/loading/error', async () => {
-      fetchLLMSummary.mockResolvedValue({ data: { data: { summary: 'Great insights' } } })
+      analyzeDataset.mockResolvedValue({
+        sessionId: 's_1',
+        responseItems: [{ type: 'text', data: { text: 'Great insights' } }],
+      })
       const addMessageToDM = jest.fn()
       const wrapper = setup({ enableBillingGate: true, quotaStatus: undefined, addMessageToDM })
       const instance = wrapper.instance()
 
       await instance.handleGenerateSummary()
 
-      expect(fetchLLMSummary).toHaveBeenCalledTimes(1)
+      expect(analyzeDataset).toHaveBeenCalledTimes(1)
       expect(instance.state.billingGateState).toBeNull()
     })
 
     test('reactive: a ceiling-reached error after a fired call renders the over_quota state', async () => {
-      fetchLLMSummary.mockRejectedValue(ceilingReachedError)
+      analyzeDataset.mockRejectedValue(asSessionError(ceilingReachedError))
       const addMessageToDM = jest.fn()
       const wrapper = setup({ enableBillingGate: true, quotaStatus: 'under_quota', addMessageToDM })
       const instance = wrapper.instance()
@@ -243,7 +253,7 @@ describe('billing gate (enableBillingGate)', () => {
     })
 
     test('reactive: an unavailable error never claims over-quota and does not block future attempts', async () => {
-      fetchLLMSummary.mockRejectedValue(unavailableError)
+      analyzeDataset.mockRejectedValue(asSessionError(unavailableError))
       const addMessageToDM = jest.fn()
       const wrapper = setup({ enableBillingGate: true, quotaStatus: 'under_quota', addMessageToDM })
       const instance = wrapper.instance()
@@ -254,7 +264,7 @@ describe('billing gate (enableBillingGate)', () => {
     })
 
     test('with enableBillingGate false/omitted: no proactive block, no hook-driven gating, and a ceiling-reached response falls back to the existing generic message unchanged', async () => {
-      fetchLLMSummary.mockRejectedValue(ceilingReachedError)
+      analyzeDataset.mockRejectedValue(asSessionError(ceilingReachedError))
       const addMessageToDM = jest.fn()
       const wrapper = setup({ enableBillingGate: false, quotaStatus: 'at_or_over_quota', addMessageToDM })
       const instance = wrapper.instance()
@@ -262,7 +272,7 @@ describe('billing gate (enableBillingGate)', () => {
       await instance.handleGenerateSummary()
 
       // Not proactively blocked even though quotaStatus looks over-quota, because the gate is off.
-      expect(fetchLLMSummary).toHaveBeenCalledTimes(1)
+      expect(analyzeDataset).toHaveBeenCalledTimes(1)
       expect(instance.state.billingGateState).toBeNull()
       expect(instance.state.focusError).toBe(ceilingReachedError.message)
       expect(addMessageToDM).toHaveBeenCalledWith(

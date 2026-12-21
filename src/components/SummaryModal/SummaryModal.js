@@ -1,14 +1,7 @@
 import React from 'react'
 import { v4 as uuid } from 'uuid'
 import PropTypes from 'prop-types'
-import {
-  getAuthentication,
-  fetchLLMSummary,
-  fetchDatasetSummary,
-  authenticationDefault,
-  autoQLConfigDefault,
-  MAX_DATA_PAGE_SIZE,
-} from 'autoql-fe-utils'
+import { getAuthentication, authenticationDefault, autoQLConfigDefault } from 'autoql-fe-utils'
 
 import { Modal } from '../Modal'
 import { LoadingDots } from '../LoadingDots'
@@ -21,33 +14,11 @@ import { CustomScrollbars } from '../CustomScrollbars'
 import { ErrorBoundary } from '../../containers/ErrorHOC'
 import { MagicWandBillingGateNotice } from '../MagicWandBillingGate'
 import { getMagicWandBillingErrorState } from '../../hooks/billing'
+import { runAutoAnalyze } from '../../utils/autoAnalyze'
 
 import { authenticationType, autoQLConfigType } from '../../props/types'
 
 import './SummaryModal.scss'
-
-// The dataset summary endpoint only takes these column fields
-const DATASET_SUMMARY_COLUMN_FIELDS = [
-  'display_name',
-  'type',
-  'precision',
-  'dow_style',
-  'is_sensitive',
-  'isNumberType',
-  'isStringType',
-  'isDateType',
-  'isNumberSummable',
-]
-
-const getDatasetSummaryColumn = (column) => {
-  const summaryColumn = {}
-  DATASET_SUMMARY_COLUMN_FIELDS.forEach((field) => {
-    if (column[field] !== undefined) {
-      summaryColumn[field] = column[field]
-    }
-  })
-  return summaryColumn
-}
 
 export default class SummaryModal extends React.Component {
   constructor(props) {
@@ -167,39 +138,16 @@ export default class SummaryModal extends React.Component {
       // Get filtered data from QueryOutput's tableData (already filtered)
       const filteredRows = this.props.responseRef?.tableData || queryResponse.data.data.rows
 
-      const additionalContext = {
+      const { summary } = await runAutoAnalyze({
+        focusPrompt: promptToUse,
+        rows: filteredRows,
+        columns: queryResponse.data.data.columns,
         text: queryResponse.data.data.text,
         interpretation: queryResponse.data.data.interpretation,
-        focus_prompt: promptToUse.trim() || '',
-      }
-
-      let response
-      if (this.props.summarizeWithoutQueryID) {
-        response = await fetchDatasetSummary({
-          rows: filteredRows,
-          columns: queryResponse.data.data.columns.map(getDatasetSummaryColumn),
-          additionalContext,
-          apiKey: auth.apiKey,
-          token: auth.token,
-          domain: auth.domain,
-        })
-      } else {
-        const isOverRowLimit = filteredRows.length > MAX_DATA_PAGE_SIZE
-        response = await fetchLLMSummary({
-          data: {
-            additional_context: additionalContext,
-            rows: isOverRowLimit ? [] : filteredRows,
-            columns: isOverRowLimit ? [] : queryResponse.data.data.columns,
-            ...(isOverRowLimit && { override_row_limit: true }),
-          },
-          queryID: queryResponse.data.data.query_id,
-          apiKey: auth.apiKey,
-          token: auth.token,
-          domain: auth.domain,
-        })
-      }
-
-      const summary = response?.data?.data?.summary
+        // Rows from somewhere other than a live query (e.g. a data alert notification) have no query of their own
+        queryId: this.props.summarizeWithoutQueryID ? undefined : queryResponse.data.data.query_id,
+        authentication: this.props.authentication,
+      })
 
       if (summary) {
         this.safeSetState({
@@ -208,8 +156,8 @@ export default class SummaryModal extends React.Component {
           queryId: this.props.summarizeWithoutQueryID ? null : queryResponse.data.data.query_id,
         })
       } else {
-        const errorMessage = response?.data?.data?.message || response?.data?.message || response?.message
-        const displayMessage = errorMessage || 'Failed to generate summary. Please try again.'
+        // The agent wrote no text
+        const displayMessage = 'Failed to generate summary. Please try again.'
         this.safeSetState({ focusError: displayMessage })
         this.props.onErrorCallback?.(displayMessage)
       }

@@ -1,15 +1,18 @@
 import React from 'react'
 import { shallow } from 'enzyme'
-import { fetchLLMSummary, fetchDatasetSummary } from 'autoql-fe-utils'
+import { analyzeDataset } from '../AgentMessenger/sessionService'
 
 import { testAuthentication } from '../../../test/testData'
 import SummaryModal from './SummaryModal'
 
-jest.mock('autoql-fe-utils', () => ({
-  ...jest.requireActual('autoql-fe-utils'),
-  fetchLLMSummary: jest.fn(),
-  fetchDatasetSummary: jest.fn(),
+jest.mock('../AgentMessenger/sessionService', () => ({
+  ...jest.requireActual('../AgentMessenger/sessionService'),
+  analyzeDataset: jest.fn(),
 }))
+
+// What the session client resolves with, and how it rejects (the body on responseData).
+const answered = (text) => ({ sessionId: 's_1', responseItems: [{ type: 'text', data: { text } }] })
+const asSessionError = (body) => ({ message: body.message, status: 402, responseData: body })
 
 const sampleQueryResponse = {
   data: {
@@ -55,7 +58,7 @@ describe('billing gate (enableBillingGate)', () => {
   }
 
   beforeEach(() => {
-    fetchLLMSummary.mockReset()
+    analyzeDataset.mockReset()
   })
 
   test('proactively blocks when quotaStatus is at_or_over_quota', async () => {
@@ -64,23 +67,23 @@ describe('billing gate (enableBillingGate)', () => {
 
     await instance.handleGenerateSummary()
 
-    expect(fetchLLMSummary).not.toHaveBeenCalled()
+    expect(analyzeDataset).not.toHaveBeenCalled()
     expect(instance.state.billingGateState).toBe('over_quota')
   })
 
   test('does not block when quotaStatus is unknown/loading/error', async () => {
-    fetchLLMSummary.mockResolvedValue({ data: { data: { summary: 'Great insights' } } })
+    analyzeDataset.mockResolvedValue(answered('Great insights'))
     const wrapper = setup({ enableBillingGate: true, quotaStatus: undefined })
     const instance = wrapper.instance()
 
     await instance.handleGenerateSummary()
 
-    expect(fetchLLMSummary).toHaveBeenCalledTimes(1)
+    expect(analyzeDataset).toHaveBeenCalledTimes(1)
     expect(instance.state.billingGateState).toBeNull()
   })
 
   test('reactive: a ceiling-reached error after a fired call renders the over_quota state', async () => {
-    fetchLLMSummary.mockRejectedValue(ceilingReachedError)
+    analyzeDataset.mockRejectedValue(asSessionError(ceilingReachedError))
     const wrapper = setup({ enableBillingGate: true, quotaStatus: 'under_quota' })
     const instance = wrapper.instance()
 
@@ -91,7 +94,7 @@ describe('billing gate (enableBillingGate)', () => {
   })
 
   test('reactive: an unavailable error never claims over-quota and does not block future attempts', async () => {
-    fetchLLMSummary.mockRejectedValue(unavailableError)
+    analyzeDataset.mockRejectedValue(asSessionError(unavailableError))
     const wrapper = setup({ enableBillingGate: true, quotaStatus: 'under_quota' })
     const instance = wrapper.instance()
 
@@ -101,14 +104,14 @@ describe('billing gate (enableBillingGate)', () => {
   })
 
   test('with enableBillingGate false/omitted: no proactive block, and a ceiling-reached response falls back to the existing generic message unchanged', async () => {
-    fetchLLMSummary.mockRejectedValue(ceilingReachedError)
+    analyzeDataset.mockRejectedValue(asSessionError(ceilingReachedError))
     const wrapper = setup({ enableBillingGate: false, quotaStatus: 'at_or_over_quota' })
     const instance = wrapper.instance()
 
     await instance.handleGenerateSummary()
 
     // Not proactively blocked even though quotaStatus looks over-quota, because the gate is off.
-    expect(fetchLLMSummary).toHaveBeenCalledTimes(1)
+    expect(analyzeDataset).toHaveBeenCalledTimes(1)
     expect(instance.state.billingGateState).toBeNull()
     expect(instance.state.focusError).toBe(ceilingReachedError.message)
   })
@@ -148,39 +151,43 @@ describe('summarizeWithoutQueryID', () => {
   }
 
   beforeEach(() => {
-    fetchLLMSummary.mockReset()
-    fetchDatasetSummary.mockReset()
+    analyzeDataset.mockReset()
   })
 
-  test('requests the summary for the dataset rather than the query id, sending only the column fields it takes', async () => {
-    fetchDatasetSummary.mockResolvedValue({ data: { data: { summary: 'Dataset insights' } } })
+  test('sends the dataset without a query id, with only the column fields the API reads', async () => {
+    analyzeDataset.mockResolvedValue(answered('Dataset insights'))
     const wrapper = setup({ summarizeWithoutQueryID: true, queryResponse: datasetQueryResponse })
     const instance = wrapper.instance()
 
     await instance.handleGenerateSummary('trends')
 
-    expect(fetchLLMSummary).not.toHaveBeenCalled()
-    expect(fetchDatasetSummary).toHaveBeenCalledWith(
-      expect.objectContaining({
+    expect(analyzeDataset).toHaveBeenCalledTimes(1)
+    const [request] = analyzeDataset.mock.calls[0]
+    expect(request.question).toBe('trends')
+    expect(request.datasets).toStrictEqual([
+      {
         rows: datasetQueryResponse.data.data.rows,
+        // is_sensitive passes through where the column has it, and isn't made up where it doesn't
         columns: [
-          { display_name: 'Region', type: 'STRING', isStringType: true },
-          { display_name: 'Sales', type: 'DOLLAR_AMT', isNumberType: true, is_sensitive: true },
+          { display_name: 'Region', type: 'STRING' },
+          { display_name: 'Sales', type: 'DOLLAR_AMT', is_sensitive: true },
         ],
-        additionalContext: {
-          text: 'sales by region',
-          interpretation: 'sales by region interpretation',
-          focus_prompt: 'trends',
-        },
-      }),
-    )
-    expect(fetchDatasetSummary.mock.calls[0][0]).not.toHaveProperty('queryID')
+        additional_context: { text: 'sales by region', interpretation: 'sales by region interpretation' },
+      },
+    ])
     expect(instance.state.summary).toBe('Dataset insights')
     expect(instance.state.queryId).toBeNull()
   })
 
+  test('sends the query id when the rows are from a live query', async () => {
+    analyzeDataset.mockResolvedValue(answered('ok'))
+    await setup({ queryResponse: datasetQueryResponse }).instance().handleGenerateSummary()
+
+    expect(analyzeDataset.mock.calls[0][0].datasets[0].additional_context.query_id).toBe('q_stored')
+  })
+
   test('sends the filtered rows from the table', async () => {
-    fetchDatasetSummary.mockResolvedValue({ data: { data: { summary: 'ok' } } })
+    analyzeDataset.mockResolvedValue(answered('ok'))
     const filteredRows = [['East', 100]]
     const wrapper = setup({
       summarizeWithoutQueryID: true,
@@ -190,7 +197,7 @@ describe('summarizeWithoutQueryID', () => {
 
     await wrapper.instance().handleGenerateSummary()
 
-    expect(fetchDatasetSummary.mock.calls[0][0].rows).toBe(filteredRows)
+    expect(analyzeDataset.mock.calls[0][0].datasets[0].rows).toBe(filteredRows)
   })
 
   test('hides the feedback footer, which reports against a query id', () => {
@@ -204,10 +211,12 @@ describe('summarizeWithoutQueryID', () => {
   })
 
   test('a billing error is still shown as the billing gate', async () => {
-    fetchDatasetSummary.mockRejectedValue({
-      message: 'MagicWand monthly usage quota has been reached.',
-      data: { code: 'BILLING_USAGE_CEILING_REACHED', outcome: 'BLOCK_CEILING_EXCEEDED' },
-    })
+    analyzeDataset.mockRejectedValue(
+      asSessionError({
+        message: 'MagicWand monthly usage quota has been reached.',
+        data: { code: 'BILLING_USAGE_CEILING_REACHED', outcome: 'BLOCK_CEILING_EXCEEDED' },
+      }),
+    )
     const wrapper = setup({
       summarizeWithoutQueryID: true,
       queryResponse: datasetQueryResponse,

@@ -10,13 +10,13 @@ import {
   dataFormattingDefault,
   getAuthentication,
   isDrilldown,
-  fetchLLMSummary,
   fetchLLMSummaryQuote,
   isChartType,
   MAX_DATA_PAGE_SIZE,
 } from 'autoql-fe-utils'
 import { shouldShowSummaryButton, getSummaryButtonDisabledState } from '../../utils/summaryButtonUtils'
 import { useMagicWandBillingGate, getMagicWandBillingErrorState, MAGIC_WAND_BILLING_GATE_MESSAGES } from '../../hooks/billing'
+import { runAutoAnalyze } from '../../utils/autoAnalyze'
 import { isDatalessResponse } from '../../js/responseUtils'
 import { arePropsEqualByIdentity } from '../../js/propsEqual'
 
@@ -755,25 +755,15 @@ export class ChatMessage extends React.Component {
       const currentColumns =
         this.responseRef?.queryResponse?.data?.data?.columns || this.props.response.data.data.columns
 
-      const isOverRowLimit = filteredRows.length > MAX_DATA_PAGE_SIZE
-      const response = await fetchLLMSummary({
-        data: {
-          additional_context: {
-            text: this.props.response.data.data.text,
-            interpretation: this.props.response.data.data.interpretation,
-            focus_prompt: this.state.focusPrompt.trim() || '',
-          },
-          rows: isOverRowLimit ? [] : filteredRows,
-          columns: isOverRowLimit ? [] : currentColumns,
-          ...(isOverRowLimit && { override_row_limit: true }),
-        },
-        queryID: this.props.response.data.data.query_id,
-        apiKey: auth.apiKey,
-        token: auth.token,
-        domain: auth.domain,
+      const { summary } = await runAutoAnalyze({
+        focusPrompt: this.state.focusPrompt,
+        rows: filteredRows,
+        columns: currentColumns,
+        text: this.props.response.data.data.text,
+        interpretation: this.props.response.data.data.interpretation,
+        queryId: this.props.response.data.data.query_id,
+        authentication: this.props.authentication,
       })
-
-      const summary = response?.data?.data?.summary
 
       if (summary) {
         const focusPromptUsed = this.state.focusPrompt.trim() || undefined
@@ -804,13 +794,9 @@ export class ChatMessage extends React.Component {
           },
         })
       } else {
-        // No summary returned - check for error message in response
-        const errorMessage = response?.data?.data?.message || response?.data?.message || response?.message
-        const displayMessage = errorMessage || 'Failed to generate summary. Please try again.'
-
-        // Add error message as a new message bubble
+        // The agent wrote no text
         this.props.addMessageToDM?.({
-          content: displayMessage,
+          content: 'Failed to generate summary. Please try again.',
           type: 'text',
           isResponse: true,
         })
@@ -976,25 +962,15 @@ export class ChatMessage extends React.Component {
     this.props.setGeneratingSummary?.(true)
 
     try {
-      const isOverRowLimit = responseData.rows.length > MAX_DATA_PAGE_SIZE
-      const response = await fetchLLMSummary({
-        data: {
-          additional_context: {
-            text: responseData.text,
-            interpretation: responseData.interpretation,
-            focus_prompt: focusPrompt.trim() || '',
-          },
-          rows: isOverRowLimit ? [] : responseData.rows,
-          columns: isOverRowLimit ? [] : responseData.columns,
-          ...(isOverRowLimit && { override_row_limit: true }),
-        },
-        queryID: responseData.query_id,
-        apiKey: auth.apiKey,
-        token: auth.token,
-        domain: auth.domain,
+      const { summary: focusedSummary } = await runAutoAnalyze({
+        focusPrompt,
+        rows: responseData.rows,
+        columns: responseData.columns,
+        text: responseData.text,
+        interpretation: responseData.interpretation,
+        queryId: responseData.query_id,
+        authentication: this.props.authentication,
       })
-
-      const focusedSummary = response?.data?.data?.summary
 
       if (focusedSummary) {
         // Create a new message with focused summary
@@ -1010,9 +986,8 @@ export class ChatMessage extends React.Component {
           focusError: null,
         })
       } else {
-        // No summary returned - check for error message in response
-        const errorMessage = response?.data?.data?.message || response?.data?.message || response?.message
-        const displayMessage = errorMessage || 'Failed to focus summary. Please try again.'
+        // The agent wrote no text
+        const displayMessage = 'Failed to focus summary. Please try again.'
 
         this.setState({ focusError: displayMessage })
         this.props.onErrorCallback?.(displayMessage)
