@@ -17,7 +17,7 @@ import { Modal } from '../../Modal'
 import { Button } from '../../Button'
 import { Checkbox } from '../../Checkbox'
 import { Spinner } from '../../Spinner'
-import { Tooltip } from '../../Tooltip'
+import { Tooltip, ChartTooltip } from '../../Tooltip'
 import { DataAlerts } from '../DataAlerts'
 import { DataAlertModal } from '../DataAlertModal'
 import { ConfirmPopover } from '../../ConfirmPopover'
@@ -964,9 +964,7 @@ class NotificationFeed extends React.Component {
           data-test='notification-list'
         >
           {!this.props.tooltipID && <Tooltip tooltipId={this.TOOLTIP_ID} delayShow={500} />}
-          {!this.props.chartTooltipID && (
-            <Tooltip tooltipId={this.CHART_TOOLTIP_ID} className='react-autoql-chart-tooltip' delayShow={0} />
-          )}
+          {!this.props.chartTooltipID && <ChartTooltip tooltipId={this.CHART_TOOLTIP_ID} />}
           {this.state.notificationList?.length ? (
             <>
               {this.renderTopOptions()}

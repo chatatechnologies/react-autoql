@@ -52,6 +52,15 @@ export function Tooltip(props = {}) {
   return ReactDOM.createPortal(tooltip, document.body)
 }
 
+// The tooltip charts point their data-tooltip-id at. Chart tooltip HTML is one <div> per line, laid out
+// across lines in the source; without the chart class the plain Tooltip's `white-space: pre-line` turns
+// every newline between those tags into a blank line (see Tooltip.scss). Use this for any chartTooltipID.
+export function ChartTooltip({ className, ...props } = {}) {
+  return (
+    <Tooltip delayShow={0} {...props} className={`react-autoql-chart-tooltip${className ? ` ${className}` : ''}`} />
+  )
+}
+
 export const triggerGlobalTooltipClose = () => {
   try {
     if (typeof window !== 'undefined') {

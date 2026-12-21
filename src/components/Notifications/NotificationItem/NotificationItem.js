@@ -21,7 +21,7 @@ import {
 import { Icon } from '../../Icon'
 import { Button } from '../../Button'
 import { Popover } from '../../Popover'
-import { Tooltip } from '../../Tooltip'
+import { Tooltip, ChartTooltip } from '../../Tooltip'
 import { Menu, MenuItem } from '../../Menu'
 import { LoadingDots } from '../../LoadingDots'
 import { ConfirmPopover } from '../../ConfirmPopover'
@@ -634,9 +634,7 @@ export default class NotificationItem extends React.Component {
           ${this.props.notification?.project?.id === 'composite' ? 'composite-project' : ''}`}
         >
           {!this.props.tooltipID && <Tooltip tooltipId={this.TOOLTIP_ID} delayShow={500} />}
-          {!this.props.chartTooltipID && (
-            <Tooltip tooltipId={this.CHART_TOOLTIP_ID} className='react-autoql-chart-tooltip' delayShow={0} />
-          )}
+          {!this.props.chartTooltipID && <ChartTooltip tooltipId={this.CHART_TOOLTIP_ID} />}
           {this.renderNotificationHeader()}
           {this.renderNotificationContent()}
           {this.renderAlertColorStrip()}

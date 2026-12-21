@@ -1,1 +1,1 @@
-export { Tooltip, triggerGlobalTooltipClose } from './Tooltip'
+export { Tooltip, ChartTooltip, triggerGlobalTooltipClose } from './Tooltip'

@@ -1,7 +1,9 @@
 import React from 'react'
 import { mount } from 'enzyme'
 import { Tooltip as ReactTooltip } from 'react-tooltip'
-import { Tooltip } from './Tooltip'
+import fs from 'fs'
+import path from 'path'
+import { Tooltip, ChartTooltip } from './Tooltip'
 
 // A stacking context that would trap an inline-rendered tooltip beneath body-level portals
 const Host = ({ children }) => <div style={{ position: 'relative', zIndex: 1 }}>{children}</div>
@@ -108,5 +110,37 @@ describe('Tooltip content observer', () => {
     const wrapper = mount(<Tooltip tooltipId='custom-render-test-id' render={render} />)
     expect(wrapper.find(ReactTooltip).prop('render')).toBe(render)
     wrapper.unmount()
+  })
+})
+
+// Chart tooltip HTML is one <div> per line with newlines between the tags. Under the plain tooltip's
+// `white-space: pre-line` each of those newlines renders as a blank line, which is why chart tooltips
+// need the chart class (Tooltip.scss). ChartTooltip always carries it.
+describe('ChartTooltip', () => {
+  it('carries the chart tooltip class and shows without delay', () => {
+    const wrapper = mount(<ChartTooltip tooltipId='chart-test-id' className='extra' />)
+    const tooltip = wrapper.find(ReactTooltip)
+    expect(tooltip.prop('className').split(' ')).toEqual(
+      expect.arrayContaining(['react-autoql-tooltip', 'react-autoql-chart-tooltip', 'extra']),
+    )
+    expect(tooltip.prop('delayShow')).toBe(0)
+    wrapper.unmount()
+  })
+
+  it('is what every chart tooltip in the library renders with', () => {
+    const srcDir = path.join(__dirname, '..', '..')
+    const offenders = []
+    const walk = (dir) =>
+      fs.readdirSync(dir, { withFileTypes: true }).forEach((entry) => {
+        const file = path.join(dir, entry.name)
+        if (entry.isDirectory()) return walk(file)
+        if (!/\.jsx?$/.test(entry.name) || /\.test\.jsx?$/.test(entry.name)) return
+        const source = fs.readFileSync(file, 'utf8')
+        // A plain <Tooltip> given a chart tooltip id
+        const matches = source.match(/<Tooltip\b[^>]*tooltipId=\{[^}]*chart[^}]*\}/gi) || []
+        matches.forEach((m) => offenders.push(`${path.relative(srcDir, file)}: ${m}`))
+      })
+    walk(srcDir)
+    expect(offenders).toEqual([])
   })
 })
