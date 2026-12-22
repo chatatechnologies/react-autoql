@@ -589,13 +589,13 @@ const AnalysisProperties = ({ block, view, targets = [], onBlockChange, onAnalyz
       {view?.targetGone ? <Note tone='warning'>{STRINGS.analysis.targetGone}</Note> : null}
       {!targets.length ? <Note>{P.noResults}</Note> : null}
       <Field label={P.focus} htmlFor={focusId}>
-        {/* Wraps and grows as it's typed in, so all of it can be read; one line of text, as it's sent. */}
+        {/* Wraps and grows as it's typed in, so all of it can be read. A detailed objective can run to
+            several paragraphs. */}
         <AutoGrowTextarea
           id={focusId}
           className={`${RB}-input`}
           value={block.focus || ''}
           placeholder={P.focusPlaceholder}
-          singleLine
           data-test='report-builder-analysis-focus'
           onChange={(focus) => onBlockChange(block.id, { focus })}
         />

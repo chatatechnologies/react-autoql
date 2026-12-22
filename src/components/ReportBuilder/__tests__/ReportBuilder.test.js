@@ -1,16 +1,22 @@
 import React from 'react'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { fetchLLMSummary, runQuery } from 'autoql-fe-utils'
+import { runQuery } from 'autoql-fe-utils'
+import { analyzeDataset } from '../../AgentMessenger/sessionService'
 import { ReportBuilder } from '..'
 import { createEmptyReport } from '../model/reportSchema'
 import { updateBlock } from '../model/reportOperations'
 import { printFrame } from '../print/printFrame'
 import { fetchBranding, saveBranding } from '../run/brandingApi'
+import { DEFAULT_ANALYZE_QUESTION } from '../../../utils/autoAnalyze'
 
 jest.mock('autoql-fe-utils', () => ({
   ...jest.requireActual('autoql-fe-utils'),
   runQuery: jest.fn(),
-  fetchLLMSummary: jest.fn(),
+}))
+
+jest.mock('../../AgentMessenger/sessionService', () => ({
+  ...jest.requireActual('../../AgentMessenger/sessionService'),
+  analyzeDataset: jest.fn(),
 }))
 
 // Charts are covered in components.test.js; here QueryOutput is a stub so no chart is drawn in jsdom.
@@ -108,7 +114,7 @@ const selectBlock = (label, index = 0) => fireEvent.mouseDown(screen.getAllByRol
 
 beforeEach(() => {
   runQuery.mockReset()
-  fetchLLMSummary.mockReset()
+  analyzeDataset.mockReset()
   printFrame.mockClear()
 })
 
@@ -1810,7 +1816,8 @@ describe('analysis blocks (enableAnalysis)', () => {
     ...extra,
   })
   const reportOf = (...blocks) => createEmptyReport({ title: 'Q3', blocks })
-  const summary = (text) => Promise.resolve({ data: { data: { summary: text } } })
+  const sessionAnswer = (text) => ({ sessionId: 's_1', responseItems: [{ type: 'text', data: { text } }] })
+  const summary = (text) => Promise.resolve(sessionAnswer(text))
   const analysisIn = (report) => report.blocks.find((block) => block.type === 'analysis')
 
   it('offers an Analysis block only with enableAnalysis, and says it costs a credit', () => {
@@ -1853,7 +1860,7 @@ describe('analysis blocks (enableAnalysis)', () => {
   })
 
   it('writes about the chosen result, from the rows the block shows', async () => {
-    fetchLLMSummary.mockReturnValue(summary('**Leader** leads.\n\n- one\n- two'))
+    analyzeDataset.mockReturnValue(summary('**Leader** leads.\n\n- one\n- two'))
     const { lastReport } = setup(reportOf(resultBlock(), analysisBlock()), { enableAnalysis: true })
 
     selectBlock('Analysis')
@@ -1862,14 +1869,14 @@ describe('analysis blocks (enableAnalysis)', () => {
     expect(within(panel()).getByTestId('report-builder-analyze').textContent).toBe('Analyzing…')
 
     await waitFor(() => expect(analysisIn(lastReport())?.text).toBe('**Leader** leads.\n\n- one\n- two'))
-    expect(fetchLLMSummary).toHaveBeenCalledTimes(1)
-    const [request] = fetchLLMSummary.mock.calls[0]
-    expect(request.queryID).toBe('q_1')
-    expect(request.data.rows).toHaveLength(25)
-    expect(request.data.columns).toHaveLength(2)
-    expect(request.data.additional_context).toMatchObject({
+    expect(analyzeDataset).toHaveBeenCalledTimes(1)
+    const [request] = analyzeDataset.mock.calls[0]
+    expect(request.question).toBe(DEFAULT_ANALYZE_QUESTION)
+    expect(request.datasets[0].rows).toHaveLength(25)
+    expect(request.datasets[0].columns).toHaveLength(2)
+    expect(request.datasets[0].additional_context).toMatchObject({
       text: 'aum by account, first 25 of 30 rows',
-      focus_prompt: '',
+      query_id: 'q_1',
     })
     expect(analysisIn(lastReport())).toMatchObject({
       targetAsOf: CAPTURED_AT,
@@ -1883,7 +1890,7 @@ describe('analysis blocks (enableAnalysis)', () => {
   })
 
   it('asks again with the focus given, and replaces the wording', async () => {
-    fetchLLMSummary.mockReturnValue(summary('Growth was uneven.'))
+    analyzeDataset.mockReturnValue(summary('Growth was uneven.'))
     const { lastReport } = setup(reportOf(resultBlock(), analysisBlock({ text: 'Old words.' })), {
       enableAnalysis: true,
     })
@@ -1893,26 +1900,31 @@ describe('analysis blocks (enableAnalysis)', () => {
     fireEvent.click(within(panel()).getByTestId('report-builder-analyze'))
 
     await waitFor(() => expect(analysisIn(lastReport()).text).toBe('Growth was uneven.'))
-    expect(fetchLLMSummary.mock.calls[0][0].data.additional_context.focus_prompt).toBe('growth')
+    expect(analyzeDataset.mock.calls[0][0].question).toBe('growth')
     expect(analysisIn(lastReport()).focusUsed).toBe('growth')
-    expect(screen.getByText('✦ Auto Analyze · from “aum by account” · focus: growth')).toBeTruthy()
+    expect(screen.getByText('✦ Auto Analyze · from “aum by account” · objective: growth')).toBeTruthy()
   })
 
-  it('wraps a long focus in a box that grows, keeping it one line of text', () => {
+  it('takes a detailed analysis objective of several paragraphs, in a box that grows', () => {
     const { lastReport } = setup(reportOf(resultBlock(), analysisBlock()), { enableAnalysis: true })
     selectBlock('Analysis')
-    const focus = within(panel()).getByTestId('report-builder-analysis-focus')
-    expect(focus.tagName).toBe('TEXTAREA')
+    const objective = within(panel()).getByTestId('report-builder-analysis-focus')
+    expect(objective.tagName).toBe('TEXTAREA')
+    expect(objective.getAttribute('placeholder')).toBe(DEFAULT_ANALYZE_QUESTION)
 
-    // A pasted line break becomes a space, and Enter adds none.
-    fireEvent.change(focus, { target: { value: 'Focus on any larger\nthan expected moves' } })
-    expect(analysisIn(lastReport()).focus).toBe('Focus on any larger than expected moves')
-    expect(fireEvent.keyDown(focus, { key: 'Enter' })).toBe(false)
+    // Line breaks are kept, and Enter adds one.
+    const detailed = 'Compare each region against last quarter.\n\nThen flag any account whose growth is unusual.'
+    fireEvent.change(objective, { target: { value: detailed } })
+    expect(analysisIn(lastReport()).focus).toBe(detailed)
+    expect(fireEvent.keyDown(objective, { key: 'Enter' })).toBe(true)
   })
 
   it('says why Auto Analyze didn’t write, and changes nothing', async () => {
-    fetchLLMSummary.mockReturnValue(
-      Promise.reject({ data: { code: 'BILLING_USAGE_CEILING_REACHED', outcome: 'BLOCK_CEILING_EXCEEDED' } }),
+    analyzeDataset.mockReturnValue(
+      Promise.reject({
+        message: 'Usage ceiling reached',
+        responseData: { data: { code: 'BILLING_USAGE_CEILING_REACHED', outcome: 'BLOCK_CEILING_EXCEEDED' } },
+      }),
     )
     const { spy } = setup(reportOf(resultBlock(), analysisBlock()), { enableAnalysis: true })
     selectBlock('Analysis')
@@ -1924,7 +1936,7 @@ describe('analysis blocks (enableAnalysis)', () => {
   })
 
   it('adds an analysis after a result from its toolbar, and writes it', async () => {
-    fetchLLMSummary.mockReturnValue(summary('A-30 is largest.'))
+    analyzeDataset.mockReturnValue(summary('A-30 is largest.'))
     const tail = { id: 'z', type: 'heading', text: 'After', level: 2, width: 'full' }
     const { lastReport } = setup(reportOf(resultBlock(), tail), { enableAnalysis: true })
 
@@ -1934,7 +1946,7 @@ describe('analysis blocks (enableAnalysis)', () => {
     expect(lastReport().blocks.map((block) => block.type)).toStrictEqual(['data', 'analysis', 'heading'])
     expect(analysisIn(lastReport()).target).toBe('d')
     await waitFor(() => expect(analysisIn(lastReport()).text).toBe('A-30 is largest.'))
-    expect(fetchLLMSummary).toHaveBeenCalledTimes(1)
+    expect(analyzeDataset).toHaveBeenCalledTimes(1)
   })
 
   it('can’t analyze a result kept without a query id', () => {
@@ -1977,13 +1989,13 @@ describe('analysis blocks (enableAnalysis)', () => {
 
   it('drops the wording for an analysis deleted while it was being written', async () => {
     let answer
-    fetchLLMSummary.mockReturnValue(new Promise((resolve) => (answer = resolve)))
+    analyzeDataset.mockReturnValue(new Promise((resolve) => (answer = resolve)))
     const { lastReport } = setup(reportOf(resultBlock(), analysisBlock()), { enableAnalysis: true })
     selectBlock('Analysis')
     fireEvent.click(within(panel()).getByTestId('report-builder-analyze'))
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
 
-    await act(async () => answer({ data: { data: { summary: 'Too late.' } } }))
+    await act(async () => answer(sessionAnswer('Too late.')))
     expect(lastReport().blocks.map((block) => block.id)).toStrictEqual(['d'])
   })
 
@@ -2020,7 +2032,7 @@ describe('analysis blocks (enableAnalysis)', () => {
     expect(screen.getByText(/can’t write about this result/)).toBeTruthy()
 
     fireEvent.click(within(panel()).getByTestId('report-builder-analyze'))
-    expect(fetchLLMSummary).not.toHaveBeenCalled()
+    expect(analyzeDataset).not.toHaveBeenCalled()
   })
 
   it('keeps what was written about a result that no longer qualifies, but won’t write it again', () => {
@@ -2040,7 +2052,7 @@ describe('analysis blocks (enableAnalysis)', () => {
   })
 
   it('keeps Auto Analyze’s wording with real line breaks', async () => {
-    fetchLLMSummary.mockReturnValue(summary('First.\\nSecond.'))
+    analyzeDataset.mockReturnValue(summary('First.\\nSecond.'))
     const { lastReport } = setup(reportOf(resultBlock(), analysisBlock()), { enableAnalysis: true })
     selectBlock('Analysis')
     fireEvent.click(within(panel()).getByTestId('report-builder-analyze'))
@@ -2086,7 +2098,7 @@ describe('analysis blocks (enableAnalysis)', () => {
 
     it('goes back to the page while Auto Analyze rewrites it', async () => {
       let answer
-      fetchLLMSummary.mockReturnValue(new Promise((resolve) => (answer = resolve)))
+      analyzeDataset.mockReturnValue(new Promise((resolve) => (answer = resolve)))
       setup(written(), { enableAnalysis: true })
       selectBlock('Analysis')
       expect(wording()).not.toBeNull()
@@ -2094,7 +2106,9 @@ describe('analysis blocks (enableAnalysis)', () => {
       fireEvent.click(within(panel()).getByTestId('report-builder-analyze'))
       expect(wording()).toBeNull()
 
-      await act(async () => answer({ data: { data: { summary: 'New **words**.' } } }))
+      await act(async () =>
+        answer({ sessionId: 's_1', responseItems: [{ type: 'text', data: { text: 'New **words**.' } }] }),
+      )
       expect(wording().textContent).toBe('New words.')
       expect(wording().querySelector('strong').textContent).toBe('words')
     })

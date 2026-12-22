@@ -947,6 +947,67 @@ describe('deleting a message removes its query from the session context', () => 
   })
 })
 
+describe('Auto Analyze status lines', () => {
+  const getStatus = (wrapper) => wrapper.find('[data-test="chat-content-thinking-text"]')
+
+  test('shows the latest status line beside the dots while Auto Analyze runs', () => {
+    const wrapper = setup()
+    const instance = wrapper.instance()
+
+    instance.setGeneratingSummary(true)
+    wrapper.update()
+    expect(wrapper.find('.chat-content-thinking-indicator').exists()).toBe(true)
+    expect(getStatus(wrapper).exists()).toBe(false)
+
+    instance.setSummaryStatus({ text: 'Reading the dataset…', phase: 'planning' })
+    wrapper.update()
+    expect(getStatus(wrapper).text()).toBe('Reading the dataset…')
+
+    instance.setSummaryStatus({ text: 'Writing the summary…', phase: 'answering' })
+    wrapper.update()
+    expect(getStatus(wrapper).text()).toBe('Writing the summary…')
+  })
+
+  test("overlapping runs keep their own loading state and status lines", () => {
+    const wrapper = setup()
+    const instance = wrapper.instance()
+
+    instance.setGeneratingSummary(true, 'first')
+    instance.setGeneratingSummary(true, 'second')
+    instance.setSummaryStatus({ text: 'Second run line' }, 'second')
+
+    // The first run ending leaves the second one's dots and line alone.
+    instance.setGeneratingSummary(false, 'first')
+    wrapper.update()
+    expect(instance.state.isGeneratingSummary).toBe(true)
+    expect(getStatus(wrapper).text()).toBe('Second run line')
+
+    // A line from the run that ended isn't shown.
+    instance.setSummaryStatus({ text: 'First run late line' }, 'first')
+    wrapper.update()
+    expect(getStatus(wrapper).text()).toBe('Second run line')
+
+    instance.setGeneratingSummary(false, 'second')
+    wrapper.update()
+    expect(instance.state.isGeneratingSummary).toBe(false)
+    expect(getStatus(wrapper).exists()).toBe(false)
+  })
+
+  test('clears the line when the run ends, and ignores lines after it', () => {
+    const wrapper = setup()
+    const instance = wrapper.instance()
+
+    instance.setGeneratingSummary(true)
+    instance.setSummaryStatus({ text: 'Reading the dataset…' })
+    instance.setGeneratingSummary(false)
+    instance.setSummaryStatus({ text: 'Late line' })
+    instance.setGeneratingSummary(true)
+    wrapper.update()
+
+    expect(getStatus(wrapper).exists()).toBe(false)
+  })
+})
+
 // A saved query asked again: its question's message says what its settings are, and its answer starts out shown
 // the way it was saved
 describe('saved query settings', () => {

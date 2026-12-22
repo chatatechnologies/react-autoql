@@ -309,6 +309,22 @@ export const createSession = ({ userInquiry, authentication, signal, onStatus, d
     debug,
   })
 
+export const ANALYZE_DATASET_ENDPOINT = `${SESSIONS_ENDPOINT}/analyze-dataset`
+
+// Starts a session whose first message is `question`, asked about the given datasets
+// (each { columns, rows, additional_context? }) instead of data the agent fetches
+// itself. Same response as createSession, so its session_id can be resumed.
+export const analyzeDataset = ({ question, datasets, authentication, signal, onStatus, debug }) =>
+  streamSession({
+    method: 'analyzeDataset',
+    path: ANALYZE_DATASET_ENDPOINT,
+    body: { question, datasets },
+    authentication,
+    signal,
+    onStatus,
+    debug,
+  })
+
 // A resume sent while the previous run is still being cancelled (eg. right after Stop)
 // gets 423 (session busy) until the backend lets go of the session, usually within a
 // second or two. It's retried quietly for up to this long before the 423 is shown.

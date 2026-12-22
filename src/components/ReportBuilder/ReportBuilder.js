@@ -48,6 +48,7 @@ import {
   toAnalysisMarkdown,
 } from './model/analysis'
 import { runAnalysis } from './run/analysis'
+import { getAnalysisObjectiveUsed } from '../../utils/autoAnalyze'
 import { executeReport, formatPrintedDate, getRunLabel, planReportRun, summarizeRun } from './run/reportRun'
 import { captureQuestion } from './run/captureRun'
 import { getPageGeometry } from './layout/pageGeometry'
@@ -1333,7 +1334,7 @@ export class ReportBuilderWithoutTheme extends React.Component {
           writtenAt: new Date().toISOString(),
           targetAsOf: input.asOf,
           targetTitle: input.title,
-          focusUsed: focus,
+          focusUsed: getAnalysisObjectiveUsed(focus) || '',
           rowsAnalyzed: input.rows.length,
         }),
       )

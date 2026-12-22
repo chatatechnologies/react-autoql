@@ -1,14 +1,7 @@
 import React from 'react'
 import { v4 as uuid } from 'uuid'
 import PropTypes from 'prop-types'
-import {
-  getAuthentication,
-  fetchLLMSummary,
-  fetchDatasetSummary,
-  authenticationDefault,
-  autoQLConfigDefault,
-  MAX_DATA_PAGE_SIZE,
-} from 'autoql-fe-utils'
+import { getAuthentication, authenticationDefault, autoQLConfigDefault, dataFormattingDefault } from 'autoql-fe-utils'
 
 import { Modal } from '../Modal'
 import { LoadingDots } from '../LoadingDots'
@@ -21,33 +14,11 @@ import { CustomScrollbars } from '../CustomScrollbars'
 import { ErrorBoundary } from '../../containers/ErrorHOC'
 import { MagicWandBillingGateNotice } from '../MagicWandBillingGate'
 import { getMagicWandBillingErrorState } from '../../hooks/billing'
+import { runAutoAnalyze, getAnalysisObjectiveUsed, getAnalysisMarkdown } from '../../utils/autoAnalyze'
 
-import { authenticationType, autoQLConfigType } from '../../props/types'
+import { authenticationType, autoQLConfigType, dataFormattingType } from '../../props/types'
 
 import './SummaryModal.scss'
-
-// The dataset summary endpoint only takes these column fields
-const DATASET_SUMMARY_COLUMN_FIELDS = [
-  'display_name',
-  'type',
-  'precision',
-  'dow_style',
-  'is_sensitive',
-  'isNumberType',
-  'isStringType',
-  'isDateType',
-  'isNumberSummable',
-]
-
-const getDatasetSummaryColumn = (column) => {
-  const summaryColumn = {}
-  DATASET_SUMMARY_COLUMN_FIELDS.forEach((field) => {
-    if (column[field] !== undefined) {
-      summaryColumn[field] = column[field]
-    }
-  })
-  return summaryColumn
-}
 
 export default class SummaryModal extends React.Component {
   constructor(props) {
@@ -58,17 +29,22 @@ export default class SummaryModal extends React.Component {
 
     this.state = {
       summary: null,
+      // The analysis's text and tables, as the agent sent them (what's shown)
+      summaryItems: null,
       isGenerating: false,
       focusPromptUsed: '',
       focusError: null,
       billingGateState: null,
       queryId: null,
+      // The latest status line the agent streamed while this analysis runs.
+      statusText: null,
     }
   }
 
   static propTypes = {
     authentication: authenticationType,
     autoQLConfig: autoQLConfigType,
+    dataFormatting: dataFormattingType,
     isOpen: PropTypes.bool,
     onClose: PropTypes.func,
     responseRef: PropTypes.object, // QueryOutput ref
@@ -89,6 +65,7 @@ export default class SummaryModal extends React.Component {
   static defaultProps = {
     authentication: authenticationDefault,
     autoQLConfig: autoQLConfigDefault,
+    dataFormatting: dataFormattingDefault,
     isOpen: false,
     onClose: () => {},
     responseRef: null,
@@ -114,10 +91,12 @@ export default class SummaryModal extends React.Component {
       const focusPrompt = this.props.initialFocusPrompt || ''
       this.setState({
         summary: null,
+        summaryItems: null,
         isGenerating: false,
         focusPromptUsed: focusPrompt,
         focusError: null,
         billingGateState: null,
+        statusText: null,
         queryId: this.props.summarizeWithoutQueryID ? null : this.props.queryResponse?.data?.data?.query_id || null,
       })
 
@@ -127,12 +106,24 @@ export default class SummaryModal extends React.Component {
       this.generateSummaryTimeout = setTimeout(() => {
         this.handleGenerateSummary(focusPrompt)
       }, 100)
+    } else if (!this.props.isOpen && prevProps.isOpen) {
+      // Closed: an analysis that hasn't been sent yet isn't, and one under way is stopped
+      // and its answer ignored, so it can't land in the modal the next time it opens.
+      this.cancelAnalysis()
+      this.setState({ isGenerating: false, statusText: null })
     }
   }
 
   componentWillUnmount = () => {
     this._isMounted = false
+    this.cancelAnalysis()
+  }
+
+  cancelAnalysis = () => {
     clearTimeout(this.generateSummaryTimeout)
+    this.analyzeRunId = (this.analyzeRunId || 0) + 1
+    this.analyzeController?.abort()
+    this.analyzeController = null
   }
 
   safeSetState = (state) => {
@@ -161,59 +152,67 @@ export default class SummaryModal extends React.Component {
       return
     }
 
-    this.setState({ isGenerating: true, focusError: null, billingGateState: null, focusPromptUsed: promptToUse })
+    this.setState({
+      isGenerating: true,
+      focusError: null,
+      billingGateState: null,
+      focusPromptUsed: promptToUse,
+      statusText: null,
+    })
+
+    // Only the latest run's status lines and answer are shown: an earlier one (e.g. from
+    // before the modal was closed and reopened) is stopped and anything it sends dropped.
+    this.analyzeController?.abort()
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
+    this.analyzeController = controller
+    const runId = (this.analyzeRunId = (this.analyzeRunId || 0) + 1)
+    const isCurrentRun = () => runId === this.analyzeRunId
+    const onStatus = (status) => {
+      const text = typeof status?.text === 'string' ? status.text.trim() : ''
+      if (isCurrentRun() && text) {
+        this.safeSetState({ statusText: text })
+      }
+    }
 
     try {
       // Get filtered data from QueryOutput's tableData (already filtered)
       const filteredRows = this.props.responseRef?.tableData || queryResponse.data.data.rows
 
-      const additionalContext = {
+      const { items } = await runAutoAnalyze({
+        focusPrompt: promptToUse,
+        rows: filteredRows,
+        columns: queryResponse.data.data.columns,
         text: queryResponse.data.data.text,
         interpretation: queryResponse.data.data.interpretation,
-        focus_prompt: promptToUse.trim() || '',
+        // Rows from somewhere other than a live query (e.g. a data alert notification) have no query of their own
+        queryId: this.props.summarizeWithoutQueryID ? undefined : queryResponse.data.data.query_id,
+        authentication: this.props.authentication,
+        signal: controller?.signal,
+        onStatus,
+      })
+
+      if (!isCurrentRun()) {
+        return
       }
 
-      let response
-      if (this.props.summarizeWithoutQueryID) {
-        response = await fetchDatasetSummary({
-          rows: filteredRows,
-          columns: queryResponse.data.data.columns.map(getDatasetSummaryColumn),
-          additionalContext,
-          apiKey: auth.apiKey,
-          token: auth.token,
-          domain: auth.domain,
-        })
-      } else {
-        const isOverRowLimit = filteredRows.length > MAX_DATA_PAGE_SIZE
-        response = await fetchLLMSummary({
-          data: {
-            additional_context: additionalContext,
-            rows: isOverRowLimit ? [] : filteredRows,
-            columns: isOverRowLimit ? [] : queryResponse.data.data.columns,
-            ...(isOverRowLimit && { override_row_limit: true }),
-          },
-          queryID: queryResponse.data.data.query_id,
-          apiKey: auth.apiKey,
-          token: auth.token,
-          domain: auth.domain,
-        })
-      }
-
-      const summary = response?.data?.data?.summary
-
-      if (summary) {
+      if (items.length) {
         this.safeSetState({
-          summary,
-          focusPromptUsed: promptToUse.trim() || '',
+          summary: getAnalysisMarkdown(items),
+          summaryItems: items,
+          focusPromptUsed: getAnalysisObjectiveUsed(promptToUse) || '',
           queryId: this.props.summarizeWithoutQueryID ? null : queryResponse.data.data.query_id,
         })
       } else {
-        const errorMessage = response?.data?.data?.message || response?.data?.message || response?.message
-        const displayMessage = errorMessage || 'Failed to generate summary. Please try again.'
+        // The agent wrote no text
+        const displayMessage = 'Failed to generate summary. Please try again.'
         this.safeSetState({ focusError: displayMessage })
         this.props.onErrorCallback?.(displayMessage)
       }
     } catch (error) {
+      if (!isCurrentRun() || error?.isCancelled) {
+        return
+      }
+
       const gateState = this.props.enableBillingGate ? getMagicWandBillingErrorState(error) : null
       if (gateState) {
         this.safeSetState({ billingGateState: gateState })
@@ -228,7 +227,11 @@ export default class SummaryModal extends React.Component {
         this.props.onErrorCallback?.(errorMessage)
       }
     } finally {
-      this.safeSetState({ isGenerating: false })
+      // A newer run owns the loading state now.
+      if (isCurrentRun()) {
+        this.analyzeController = null
+        this.safeSetState({ isGenerating: false, statusText: null })
+      }
     }
   }
 
@@ -268,14 +271,23 @@ export default class SummaryModal extends React.Component {
       return (
         <div className='summary-modal-loading'>
           <LoadingDots />
-          <p>Analyzing data...</p>
+          {/* The agent's status lines ("Fetching data…") as they come, as the data agent shows them.
+              Keyed so each new line fades in. */}
+          <p
+            key={this.state.statusText || 'default'}
+            className='summary-modal-loading-text'
+            aria-live='polite'
+            data-test='summary-modal-loading-text'
+          >
+            {this.state.statusText || 'Analyzing data...'}
+          </p>
         </div>
       )
     }
 
     if (this.state.summary) {
       // Get the focus prompt that was used (stored before clearing)
-      const focusPromptUsed = this.state.focusPromptUsed || ''
+      const focusPromptUsed = getAnalysisObjectiveUsed(this.state.focusPromptUsed) || ''
 
       return (
         <CustomScrollbars className='summary-modal-scroll-container' suppressScrollX>
@@ -295,6 +307,8 @@ export default class SummaryModal extends React.Component {
             <div ref={this.markdownContentRef}>
               <SummaryContent
                 content={this.state.summary}
+                items={this.state.summaryItems}
+                dataFormatting={this.props.dataFormatting}
                 focusPromptUsed={focusPromptUsed}
                 className='summary-modal-summary-content'
                 titleClassName='summary-modal-title'

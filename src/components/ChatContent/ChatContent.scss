@@ -227,6 +227,30 @@
   }
 }
 
+.chat-content-thinking-text {
+  min-width: 0;
+  color: var(--react-autoql-text-color-secondary);
+  font-size: 0.8125rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  animation: chat-content-thinking-text-in 0.3s ease;
+
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
+}
+
+@keyframes chat-content-thinking-text-in {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
 @keyframes chat-content-thinking-dot {
   0%,
   60%,
