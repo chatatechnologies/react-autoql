@@ -9,7 +9,7 @@ jest.mock('react-grid-layout', () => {
 
 jest.mock('../DashboardTile', () => ({ DashboardTile: () => null }))
 jest.mock('../DrilldownModal', () => ({ __esModule: true, default: () => null }))
-jest.mock('../../Tooltip', () => ({ Tooltip: () => null, triggerGlobalTooltipClose: () => {} }))
+jest.mock('../../Tooltip', () => ({ Tooltip: () => null, ChartTooltip: () => null, triggerGlobalTooltipClose: () => {} }))
 jest.mock('../../DashboardToolbar', () => ({ DashboardToolbar: () => null }))
 jest.mock('../../../containers/ErrorHOC', () => ({ ErrorBoundary: ({ children }) => <>{children}</> }))
 

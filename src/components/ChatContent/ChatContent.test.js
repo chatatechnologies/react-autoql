@@ -982,3 +982,80 @@ describe('Auto Analyze status lines', () => {
     expect(getStatus(wrapper).exists()).toBe(false)
   })
 })
+
+// A saved query asked again: its question's message says what its settings are, and its answer starts out shown
+// the way it was saved
+describe('saved query settings', () => {
+  const settings = [{ type: 'column', label: '+ Provider wallet' }]
+  const viewState = { displayType: 'column' }
+
+  test('the question’s message carries the saved settings', () => {
+    const wrapper = setup()
+    wrapper.instance().onInputSubmit('total sales', 'msg-1', { settings, viewState })
+    const message = wrapper.state('messages').find((m) => m.id === 'msg-1' || m.queryMessageID === 'msg-1')
+    expect(message.isResponse).toBe(false)
+    expect(message.savedQuerySettings).toEqual(settings)
+    expect(wrapper.find(ChatMessage).last().prop('savedQuerySettings')).toEqual(settings)
+  })
+
+  test('a plain question has none', () => {
+    const wrapper = setup()
+    wrapper.instance().onInputSubmit('total sales', 'msg-1')
+    expect(wrapper.find(ChatMessage).last().prop('savedQuerySettings')).toBeUndefined()
+  })
+
+  test('the answer starts with the saved view', () => {
+    const wrapper = setup()
+    const response = { data: { data: { display_type: 'data', rows: [[1]], columns: [{ name: 'a' }] } } }
+    wrapper.instance().onResponse(response, 'total sales', 'msg-1', { settings, viewState })
+    const answer = wrapper.state('messages').find((m) => m.isResponse && m.response === response)
+    expect(answer.viewState).toEqual(viewState)
+  })
+
+  test('animateInputTextAndSubmit hands the settings to the input', () => {
+    const wrapper = setup()
+    const animateInputTextAndSubmit = jest.fn()
+    wrapper.instance().queryInputRef = { _isMounted: true, animateInputTextAndSubmit }
+    const params = { query: 'q', requestParams: { orders: [] }, messageParams: { settings } }
+    wrapper.instance().animateInputTextAndSubmit(params)
+    expect(animateInputTextAndSubmit).toHaveBeenCalledWith(params)
+  })
+})
+
+describe('saved queries menu', () => {
+  test('the input shows it with showSavedQueries', () => {
+    expect(setup().find(QueryInput).prop('showSavedQueries')).toBeFalsy()
+    expect(setup({ showSavedQueries: true }).find(QueryInput).prop('showSavedQueries')).toBe(true)
+  })
+
+  test('openSavedQueries opens it in the input', () => {
+    const wrapper = setup({ showSavedQueries: true })
+    const openSavedQueries = jest.fn()
+    wrapper.instance().queryInputRef = { _isMounted: true, openSavedQueries }
+    wrapper.instance().openSavedQueries()
+    expect(openSavedQueries).toHaveBeenCalledTimes(1)
+  })
+
+  test('with sessions, openSavedQueries opens it in the session on screen', () => {
+    const wrapper = setup({ enableSessions: true, showSavedQueries: true })
+    const openSavedQueries = jest.fn()
+    jest.spyOn(wrapper.instance(), 'getActiveSessionRef').mockReturnValue({ openSavedQueries })
+    wrapper.instance().openSavedQueries()
+    expect(openSavedQueries).toHaveBeenCalledTimes(1)
+  })
+
+  test('askSavedQuery asks it in the input, or in the session on screen', () => {
+    const share = { query: { query: 'q' } }
+    const wrapper = setup({ showSavedQueries: true })
+    const askSavedQuery = jest.fn()
+    wrapper.instance().queryInputRef = { _isMounted: true, askSavedQuery }
+    wrapper.instance().askSavedQuery(share)
+    expect(askSavedQuery).toHaveBeenCalledWith(share)
+
+    const host = setup({ enableSessions: true })
+    const sessionAsk = jest.fn()
+    jest.spyOn(host.instance(), 'getActiveSessionRef').mockReturnValue({ askSavedQuery: sessionAsk })
+    host.instance().askSavedQuery(share)
+    expect(sessionAsk).toHaveBeenCalledWith(share)
+  })
+})

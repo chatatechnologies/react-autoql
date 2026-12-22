@@ -15,7 +15,7 @@ import {
   getAutoQLConfig,
 } from 'autoql-fe-utils'
 
-import { Tooltip } from '../Tooltip'
+import { Tooltip, ChartTooltip } from '../Tooltip'
 import DrilldownModal from './DrilldownModal'
 import { DashboardToolbar } from '../DashboardToolbar'
 import { DashboardTile } from './DashboardTile'
@@ -1690,7 +1690,7 @@ class DashboardWithoutTheme extends React.Component {
             onQuotaExceeded={this.props.onQuotaExceeded}
           />
           <Tooltip tooltipId={this.TOOLTIP_ID} />
-          <Tooltip tooltipId={this.CHART_TOOLTIP_ID} className='react-autoql-chart-tooltip' delayShow={0} />
+          <ChartTooltip tooltipId={this.CHART_TOOLTIP_ID} />
         </>
       </ErrorBoundary>
     )

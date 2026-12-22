@@ -41,7 +41,7 @@ const sampleResponse = {
       ],
       display_type: 'data',
       interpretation:
-        'Amount (Sum), lower of Classification of \'revenue\', and, Date greater than or equal \'2020-05-01T00:00:00.000Z\', and, Date below \'2020-05-31T23:59:59.000Z\'',
+        "Amount (Sum), lower of Classification of 'revenue', and, Date greater than or equal '2020-05-01T00:00:00.000Z', and, Date below '2020-05-31T23:59:59.000Z'",
       query_id: 'q_uwOMur9eTtSxyKh_GSI1bQ',
       rows: [
         [148644.9600000001, 1],
@@ -319,9 +319,7 @@ describe('billing gate (enableBillingGate)', () => {
       expect(analyzeDataset).toHaveBeenCalledTimes(1)
       expect(instance.state.billingGateState).toBeNull()
       expect(instance.state.focusError).toBe(ceilingReachedError.message)
-      expect(addMessageToDM).toHaveBeenCalledWith(
-        expect.objectContaining({ content: ceilingReachedError.message }),
-      )
+      expect(addMessageToDM).toHaveBeenCalledWith(expect.objectContaining({ content: ceilingReachedError.message }))
     })
   })
 
@@ -520,5 +518,47 @@ describe('scrolling a message into view', () => {
 
   test('aligns the toolbars, not the message box, with the top of a tall message', () => {
     expect(runScroll({ containerHeight: 400, messageTop: 300, messageHeight: 900, toolbarTop: 270 })).toBe(260)
+  })
+})
+
+// A saved query asked again: its question says what its settings are, under the bubble
+describe('saved query settings', () => {
+  const settings = [
+    { type: 'column', label: '+ Provider wallet' },
+    { type: 'filter', label: 'Brown Family' },
+    { type: 'sort', label: 'Sales ↓' },
+  ]
+
+  test('shows under the question, as chips', () => {
+    const wrapper = setup({
+      isResponse: false,
+      response: undefined,
+      content: 'total sales',
+      savedQuerySettings: settings,
+    })
+    const container = findByTestAttr(wrapper, 'chat-message-saved-settings')
+    expect(container.exists()).toBe(true)
+    expect(container.find('.chat-message-saved-settings-chip').map((chip) => chip.text())).toEqual([
+      '+ Provider wallet',
+      'Brown Family',
+      'Sales ↓',
+    ])
+    expect(container.find('.chat-message-saved-settings-chip').first().hasClass('column')).toBe(true)
+  })
+
+  test('isn’t there for a plain question, or on an answer', () => {
+    expect(
+      findByTestAttr(
+        setup({ isResponse: false, response: undefined, content: 'q' }),
+        'chat-message-saved-settings',
+      ).exists(),
+    ).toBe(false)
+    expect(findByTestAttr(setup({ savedQuerySettings: settings }), 'chat-message-saved-settings').exists()).toBe(false)
+  })
+
+  test('the answer starts with the saved table configs', () => {
+    const tableConfigs = { tableConfig: { numberColumnIndex: 1 } }
+    const wrapper = setup({ viewState: { tableConfigs } })
+    expect(wrapper.find(QueryOutput).prop('initialTableConfigs')).toEqual(tableConfigs)
   })
 })

@@ -1108,6 +1108,30 @@ export default class ChatContent extends React.Component {
     }
   }
 
+  // Asks a saved query with its settings (QueryInput.askSavedQuery), unless a query is already running
+  askSavedQuery = (share) => {
+    if (this.isSessionHost()) {
+      this.getActiveSessionRef()?.askSavedQuery(share)
+      return
+    }
+
+    if (this.queryInputRef?._isMounted) {
+      this.queryInputRef?.askSavedQuery?.(share)
+    }
+  }
+
+  // Opens the input's saved queries menu (the "View" link after a save)
+  openSavedQueries = () => {
+    if (this.isSessionHost()) {
+      this.getActiveSessionRef()?.openSavedQueries()
+      return
+    }
+
+    if (this.queryInputRef?._isMounted) {
+      this.queryInputRef?.openSavedQueries?.()
+    }
+  }
+
   onNoneOfTheseClick = (queryMessageID) => {
     this.addRequestMessage('None of these', queryMessageID)
     this.setState({ isQueryRunning: true })
@@ -1370,12 +1394,14 @@ export default class ChatContent extends React.Component {
     })
   }
 
-  addRequestMessage = (text, queryMessageID) => {
+  // savedQuerySettings: a saved query asked again says what its settings are (its added columns, filters and sorting)
+  addRequestMessage = (text, queryMessageID, savedQuerySettings) => {
     this.addMessage(
       this.createMessage({
         content: text,
         isResponse: false,
         queryMessageID,
+        savedQuerySettings: savedQuerySettings?.length ? savedQuerySettings : undefined,
       }),
     )
   }
@@ -1435,16 +1461,17 @@ export default class ChatContent extends React.Component {
       })
   }
 
-  onInputSubmit = (query, id) => {
+  // messageParams: from a saved query asked again (see QueryInput.submitQuery)
+  onInputSubmit = (query, id, messageParams) => {
     this.requestSessionTitle(query)
-    this.addRequestMessage(query, id)
+    this.addRequestMessage(query, id, messageParams?.settings)
     this.setState({ isInputDisabled: true })
     this.responseDelayTimeout = setTimeout(() => {
       this.setState({ isQueryRunning: true })
     }, 600)
   }
 
-  onResponse = (response, query, queryMessageID) => {
+  onResponse = (response, query, queryMessageID, messageParams) => {
     if (this._isMounted) {
       this.setState({ isQueryRunning: false, isInputDisabled: false })
 
@@ -1479,7 +1506,8 @@ export default class ChatContent extends React.Component {
           queryMessageID,
         })
       } else {
-        this.addResponseMessage({ response, query, queryMessageID })
+        // A saved query's answer starts out shown the way it was saved
+        this.addResponseMessage({ response, query, queryMessageID, viewState: messageParams?.viewState })
       }
 
       clearTimeout(this.responseDelayTimeout)
@@ -1988,6 +2016,7 @@ export default class ChatContent extends React.Component {
                       deleteMessageCallback={this.deleteMessage}
                       enableMessageDelete={this.props.enableMessageDelete !== false && canDelete}
                       createDataAlertCallback={this.props.createDataAlertCallback}
+                      onViewSavedQueries={this.props.onViewSavedQueries}
                       scrollContainerRef={this.messengerScrollComponent}
                       isResizing={this.props.isResizing}
                       enableDynamicCharting={this.props.enableDynamicCharting}
@@ -1997,6 +2026,7 @@ export default class ChatContent extends React.Component {
                         this.ownsFilterLock() ? this.onRTValueLabelClick : this.props.onRTValueLabelClick
                       }
                       appliedFilters={message.appliedFilters}
+                      savedQuerySettings={message.savedQuerySettings}
                       disableMaxHeight={this.props.disableMaxMessageHeight}
                       queryRequestData={message.queryRequestData}
                       // Held on the message so they survive the remount that truncating
@@ -2087,6 +2117,7 @@ export default class ChatContent extends React.Component {
               authentication={this.props.authentication}
               autoQLConfig={this.props.autoQLConfig}
               onSubmit={this.onInputSubmit}
+              showSavedQueries={!!this.props.showSavedQueries}
               onResponseCallback={this.onResponse}
               addResponseMessage={this.addResponseMessage}
               isDisabled={this.state.isInputDisabled}

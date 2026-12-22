@@ -15,7 +15,11 @@ import {
   MAX_DATA_PAGE_SIZE,
 } from 'autoql-fe-utils'
 import { shouldShowSummaryButton, getSummaryButtonDisabledState } from '../../utils/summaryButtonUtils'
-import { useMagicWandBillingGate, getMagicWandBillingErrorState, MAGIC_WAND_BILLING_GATE_MESSAGES } from '../../hooks/billing'
+import {
+  useMagicWandBillingGate,
+  getMagicWandBillingErrorState,
+  MAGIC_WAND_BILLING_GATE_MESSAGES,
+} from '../../hooks/billing'
 import { runAutoAnalyze, getAnalysisObjectiveUsed } from '../../utils/autoAnalyze'
 import { isDatalessResponse } from '../../js/responseUtils'
 import { arePropsEqualByIdentity } from '../../js/propsEqual'
@@ -111,6 +115,8 @@ export class ChatMessage extends React.Component {
       billingGateState: null,
       quoteResult: null, // { wandable, cost } when quote is fetched
       isFetchingQuote: false,
+      // Seeded from the view state, so a remount (or a saved query's answer) starts with its table configs
+      dataConfig: props.viewState?.tableConfigs,
     }
 
     // Minimum height for the message container
@@ -330,9 +336,7 @@ export class ChatMessage extends React.Component {
       return false
     }
 
-    return (
-      !arePropsEqualByIdentity(this.props, nextProps, MESSAGE_IDENTITY_PROPS) || !deepEqual(this.state, nextState)
-    )
+    return !arePropsEqualByIdentity(this.props, nextProps, MESSAGE_IDENTITY_PROPS) || !deepEqual(this.state, nextState)
   }
 
   getSnapshotBeforeUpdate = (nextProps, nextState) => {
@@ -1383,6 +1387,7 @@ export class ChatMessage extends React.Component {
             deleteMessageCallback={this.onDeleteMessage}
             tooltipID={this.props.tooltipID}
             createDataAlertCallback={this.props.isIntroMessage ? undefined : this.props.createDataAlertCallback}
+            onViewSavedQueries={this.props.onViewSavedQueries}
             customOptions={showCustomOptions ? this.props.customToolbarOptions : []}
             popoverAlign='end'
             onExpandClick={this.toggleQueryOutputModal}
@@ -1424,6 +1429,29 @@ export class ChatMessage extends React.Component {
     if (this.props.onMessageResize) {
       this.props.onMessageResize(this.props.id)
     }
+  }
+
+  // A saved query asked again: what its settings are (added columns, filters, sorting), under the question
+  renderSavedQuerySettings = () => {
+    if (this.props.isResponse || !this.props.savedQuerySettings?.length) {
+      return null
+    }
+
+    return (
+      <div className='chat-message-saved-settings' data-test='chat-message-saved-settings'>
+        <Icon
+          type='bookmark-outline'
+          className='chat-message-saved-settings-icon'
+          tooltip='Asked with its saved settings'
+          tooltipID={this.props.tooltipID}
+        />
+        {this.props.savedQuerySettings.map((setting, i) => (
+          <span key={`${setting.type}-${i}`} className={`chat-message-saved-settings-chip ${setting.type}`}>
+            {setting.label}
+          </span>
+        ))}
+      </div>
+    )
   }
 
   render = () => {
@@ -1468,6 +1496,7 @@ export class ChatMessage extends React.Component {
               {this.renderSummaryFooter()}
             </div>
           </div>
+          {this.renderSavedQuerySettings()}
           {!!this.responseRef && (
             <div className='chat-message-rt-container'>
               <ReverseTranslation
@@ -1500,12 +1529,5 @@ export default React.forwardRef(({ ...props }, ref) => {
     enabled: !!props.enableBillingGate,
   })
 
-  return (
-    <ChatMessage
-      {...props}
-      quotaStatus={quotaStatus}
-      billingExecutionType={billingExecutionType}
-      ref={ref}
-    />
-  )
+  return <ChatMessage {...props} quotaStatus={quotaStatus} billingExecutionType={billingExecutionType} ref={ref} />
 })
