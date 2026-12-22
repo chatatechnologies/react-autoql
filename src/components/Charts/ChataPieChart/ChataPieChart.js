@@ -21,6 +21,8 @@ import StringAxisSelector from '../Axes/StringAxisSelector'
 import { chartDefaultProps, chartPropTypes, createDateDrilldownFilter } from '../chartPropHelpers'
 import 'd3-transition'
 
+export const PIE_SLICE_OPACITY = 0.92
+
 /**
  * Pull the label text out of a legend cell's datum.
  *
@@ -334,7 +336,7 @@ export default class ChataPieChart extends React.Component {
       .attr('class', 'slice')
       .attr('d', arc().innerRadius(self.innerRadius).outerRadius(self.outerRadius))
       .attr('fill', (d) => d?.data?.value?.legendLabel?.color)
-      .style('fill-opacity', 0.85) // Slightly transparent
+      .style('fill-opacity', PIE_SLICE_OPACITY) // Slightly transparent
       .attr('data-tooltip-id', this.props.chartTooltipID)
       .attr('data-tooltip-html', function (d) {
         return getTooltipContent({
@@ -358,7 +360,7 @@ export default class ChataPieChart extends React.Component {
         select(this).style('fill-opacity', 1) // Fully opaque on hover
       })
       .on('mouseout', function (d) {
-        select(this).style('fill-opacity', 0.85) // Back to slightly transparent
+        select(this).style('fill-opacity', PIE_SLICE_OPACITY) // Back to slightly transparent
       })
       .on('click', function (e, d) {
         self.onSliceClick(d, e)

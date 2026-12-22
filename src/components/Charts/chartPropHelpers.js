@@ -139,7 +139,7 @@ export const createStackTooltipContentCache = () => {
 export const DENSE_CATEGORY_THRESHOLD = 300
 
 /** Opacity stops (low to high) for the 3-stop bar/column fill gradient. */
-export const BAR_GRADIENT_OPACITY_STOPS = [0.45, 0.55, 0.65]
+export const BAR_GRADIENT_OPACITY_STOPS = [0.6, 0.7, 0.8]
 
 /**
  * Builds the three <stop> opacity values for a bar/column gradient in the given direction.
