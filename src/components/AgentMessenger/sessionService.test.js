@@ -6,6 +6,7 @@ import {
   MOCK_RESUME_SESSION_RESPONSE as resumeSessionResponse,
 } from './mockSessionResponses'
 import {
+  analyzeDataset,
   createSession,
   resumeSession,
   fetchModels,
@@ -152,6 +153,48 @@ describe('sessionService', () => {
       const error = await createSession({ userInquiry: 'hi', authentication }).catch((e) => e)
       expect(error.message).toBe(UNAUTHENTICATED_ERROR)
       expect(error.isConversational).toBeFalsy()
+    })
+  })
+
+  describe('analyzeDataset', () => {
+    const datasets = [
+      {
+        columns: [{ display_name: 'Day of Week', type: 'DATE_STRING', precision: 'DOW', dow_style: 'NUM_1_MON' }],
+        rows: [[1], [2]],
+        additional_context: { text: 'sales by weekday', query_id: 'q_1' },
+      },
+    ]
+
+    it('posts { question, datasets } to the analyze-dataset endpoint, streamed, with auth', async () => {
+      post.mockResolvedValueOnce(CREATE_RESPONSE)
+
+      await analyzeDataset({ question: 'Which weekday was best?', datasets, authentication })
+
+      const [url, body, init] = post.mock.calls[0]
+      expect(url).toBe('https://example.com/autoql/api/v1/sessions/analyze-dataset?key=test-key&stream=true')
+      expect(body).toEqual({ question: 'Which weekday was best?', datasets })
+      expect(init.method).toBe('POST')
+      expect(init.headers.Authorization).toBe('Bearer test-token')
+    })
+
+    it('returns the session id and response items, like a created session', async () => {
+      post.mockResolvedValueOnce(CREATE_RESPONSE)
+
+      const result = await analyzeDataset({ question: 'q', datasets, authentication })
+
+      expect(result.sessionId).toBe('efe31e82-4e81-4b07-8d58-06fbc6557296')
+      expect(result.responseItems).toEqual(createSessionResponse.response_items)
+    })
+
+    it('rejects with the error body on responseData', async () => {
+      const body = { message: 'quota', data: { code: 'BILLING_USAGE_CEILING_REACHED' } }
+      post.mockRejectedValueOnce({ response: { status: 402, data: body } })
+
+      await expect(analyzeDataset({ question: 'q', datasets, authentication })).rejects.toMatchObject({
+        status: 402,
+        message: 'quota',
+        responseData: body,
+      })
     })
   })
 

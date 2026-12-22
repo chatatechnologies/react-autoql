@@ -169,6 +169,8 @@ export interface AutoQLConfig {
   projectId?: string
   enableProjectSelect?: boolean
   enableEditReverseTranslation?: boolean
+  // Turns on saving and sharing queries (also needs DataMessenger's enableSavedQueries for the saved queries menu)
+  enableQuerySharing?: boolean
 }
 
 export interface DataFormatting {
@@ -424,10 +426,16 @@ export interface DataMessengerProps {
   onSuccessAlert?: (message: string) => void
   onProjectSelectChange?: (projectId: string) => void
   source?: string | string[]
+  // Shows the saved queries menu in the chat's input. Only takes effect when autoQLConfig.enableQuerySharing is on.
+  enableSavedQueries?: boolean
   [key: string]: any
 }
 
-export declare class DataMessenger extends React.Component<DataMessengerProps> {}
+export declare class DataMessenger extends React.Component<DataMessengerProps> {
+  // Opens Data Messenger and asks a saved query (e.g. one from a share link), with its saved columns,
+  // filters, sorting and display type
+  continueSavedQuery(share: any): void
+}
 
 // ─── QueryOutput ─────────────────────────────────────────────────────────────
 
@@ -1569,6 +1577,11 @@ export declare const ScheduleBuilder: React.ComponentType<any>
 export declare const ConditionBuilder: React.ComponentType<any>
 export declare const NotificationIcon: React.ComponentType<any>
 export declare const NotificationFeed: React.ComponentType<any>
+export declare const NotificationCenter: React.ComponentType<any>
+export declare const MyAlerts: React.ComponentType<any>
+export declare const BrowseAlerts: React.ComponentType<any>
+export declare const AlertsTable: React.ComponentType<any>
+export declare function clearBrowseAlertsCache(): void
 export declare const NotificationItem: React.ComponentType<any>
 export declare const JoinColumnSelectionTable: React.ComponentType<any>
 export declare const SelectableTable: React.ComponentType<any>
@@ -1582,3 +1595,5 @@ export declare const SpeechToTextButton: React.ComponentType<any>
 export declare const ExploreQueries: React.ComponentType<any>
 export declare const VizToolbar: React.ComponentType<any>
 export declare const OptionsToolbar: React.ComponentType<any>
+export declare const ShareQueryModal: React.ComponentType<any>
+export declare const EmailChipInput: React.ComponentType<any>

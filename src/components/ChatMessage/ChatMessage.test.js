@@ -1,6 +1,7 @@
 import React from 'react'
 import { shallow } from 'enzyme'
-import { fetchLLMSummary, fetchLLMSummaryQuote } from 'autoql-fe-utils'
+import { fetchLLMSummaryQuote } from 'autoql-fe-utils'
+import { analyzeDataset } from '../AgentMessenger/sessionService'
 
 import { testAuthentication } from '../../../test/testData'
 import { findByTestAttr } from '../../../test/testUtils'
@@ -9,8 +10,12 @@ import { QueryOutput } from '../QueryOutput'
 
 jest.mock('autoql-fe-utils', () => ({
   ...jest.requireActual('autoql-fe-utils'),
-  fetchLLMSummary: jest.fn(),
   fetchLLMSummaryQuote: jest.fn(),
+}))
+
+jest.mock('../AgentMessenger/sessionService', () => ({
+  ...jest.requireActual('../AgentMessenger/sessionService'),
+  analyzeDataset: jest.fn(),
 }))
 
 const sampleResponse = {
@@ -36,7 +41,7 @@ const sampleResponse = {
       ],
       display_type: 'data',
       interpretation:
-        'Amount (Sum), lower of Classification of \'revenue\', and, Date greater than or equal \'2020-05-01T00:00:00.000Z\', and, Date below \'2020-05-31T23:59:59.000Z\'',
+        "Amount (Sum), lower of Classification of 'revenue', and, Date greater than or equal '2020-05-01T00:00:00.000Z', and, Date below '2020-05-31T23:59:59.000Z'",
       query_id: 'q_uwOMur9eTtSxyKh_GSI1bQ',
       rows: [
         [148644.9600000001, 1],
@@ -154,9 +159,11 @@ describe('billing gate (enableBillingGate)', () => {
     message: 'Unable to verify current MagicWand billing usage. Please retry.',
     data: { code: 'BILLING_USAGE_UNAVAILABLE', outcome: 'BILLING_USAGE_UNAVAILABLE' },
   }
+  // Auto Analyze goes through the session client, which rejects with the body on responseData.
+  const asSessionError = (body) => ({ message: body.message, status: 402, responseData: body })
 
   beforeEach(() => {
-    fetchLLMSummary.mockReset()
+    analyzeDataset.mockReset()
     fetchLLMSummaryQuote.mockReset()
   })
 
@@ -205,6 +212,120 @@ describe('billing gate (enableBillingGate)', () => {
   })
 
   describe('handleGenerateSummary ("Auto Analyze")', () => {
+    test.each([
+      ['the default question', 'Analyze this data and summarize the key insights.', undefined],
+      ['a typed objective', ' Find anomalies ', 'Find anomalies'],
+    ])('shows the objective above the summary only for %s', async (_, objective, expected) => {
+      analyzeDataset.mockResolvedValue({
+        sessionId: 's_1',
+        responseItems: [{ type: 'text', data: { text: 'Great insights' } }],
+      })
+      const addMessageToDM = jest.fn()
+      const wrapper = setup({ addMessageToDM })
+      wrapper.setState({ focusPrompt: objective })
+
+      await wrapper.instance().handleGenerateSummary()
+
+      expect(addMessageToDM).toHaveBeenCalledWith(expect.objectContaining({ focusPromptUsed: expected }))
+    })
+
+    test('keeps the tables the agent sends, shown as tables and written into the content', async () => {
+      const table = { columns: [{ display_name: 'Region', type: 'STRING' }], rows: [['West'], ['East']] }
+      analyzeDataset.mockResolvedValue({
+        sessionId: 's_1',
+        responseItems: [
+          { id: 't1', type: 'text', data: { text: 'By region:' } },
+          { id: 't2', type: 'table', data: table },
+        ],
+      })
+      const addMessageToDM = jest.fn()
+      const wrapper = setup({ addMessageToDM })
+
+      await wrapper.instance().handleGenerateSummary()
+
+      const message = addMessageToDM.mock.calls[0][0]
+      expect(message.type).toBe('markdown')
+      expect(message.summaryItems.map((item) => item.type)).toStrictEqual(['text', 'table'])
+      expect(message.summaryItems[1].data).toStrictEqual(table)
+      expect(message.content).toBe('By region:\n\n| Region |\n| --- |\n| West |\n| East |')
+    })
+
+    test('shows an analysis that is only a table', async () => {
+      analyzeDataset.mockResolvedValue({
+        sessionId: 's_1',
+        responseItems: [{ id: 't', type: 'table', data: { columns: [{ display_name: 'Region' }], rows: [['West']] } }],
+      })
+      const addMessageToDM = jest.fn()
+      const wrapper = setup({ addMessageToDM })
+
+      await wrapper.instance().handleGenerateSummary()
+
+      expect(addMessageToDM.mock.calls[0][0].type).toBe('markdown')
+      expect(addMessageToDM.mock.calls[0][0].summaryItems).toHaveLength(1)
+    })
+
+    test('gives the run an id of its own for its loading state and status lines', async () => {
+      analyzeDataset.mockImplementation(async ({ onStatus }) => {
+        onStatus({ text: 'Reading the dataset…' })
+        return { sessionId: 's_1', responseItems: [{ type: 'text', data: { text: 'Great insights' } }] }
+      })
+      const setGeneratingSummary = jest.fn()
+      const setSummaryStatus = jest.fn()
+      const wrapper = setup({ setGeneratingSummary, setSummaryStatus, addMessageToDM: jest.fn() })
+
+      await wrapper.instance().handleGenerateSummary()
+
+      const runId = setGeneratingSummary.mock.calls[0][1]
+      expect(typeof runId).toBe('string')
+      expect(setGeneratingSummary.mock.calls).toStrictEqual([
+        [true, runId],
+        [false, runId],
+      ])
+      expect(setSummaryStatus).toHaveBeenCalledWith({ text: 'Reading the dataset…' }, runId)
+    })
+
+    test("Enter in the popover doesn't start a run while the button is disabled", () => {
+      const wrapper = setup({ enableMagicWand: true, isResponse: true, isChataThinking: true })
+      const instance = wrapper.instance()
+      const run = jest.spyOn(instance, 'handleGenerateSummary').mockImplementation(() => {})
+      const closePopover = jest.fn()
+
+      const footer = shallow(<div>{instance.renderSummaryFooter()}</div>)
+      const button = footer.find('[splitButton]').first()
+      const popover = button.prop('splitButton').popoverContent({ closePopover })
+      popover.props.onKeyDown({ key: 'Enter', shiftKey: false, preventDefault: () => {} })
+
+      expect(run).not.toHaveBeenCalled()
+      expect(closePopover).not.toHaveBeenCalled()
+    })
+
+    test('streams each status line to setSummaryStatus', async () => {
+      analyzeDataset.mockImplementation(async ({ onStatus }) => {
+        onStatus({ text: 'Reading the dataset…', phase: 'planning' })
+        return { sessionId: 's_1', responseItems: [{ type: 'text', data: { text: 'Great insights' } }] }
+      })
+      const setSummaryStatus = jest.fn()
+      const wrapper = setup({ setSummaryStatus, addMessageToDM: jest.fn() })
+
+      await wrapper.instance().handleGenerateSummary()
+
+      expect(setSummaryStatus).toHaveBeenCalledWith({ text: 'Reading the dataset…', phase: 'planning' }, expect.any(String))
+    })
+
+    test('streams status lines while focusing a summary too', async () => {
+      analyzeDataset.mockImplementation(async ({ onStatus }) => {
+        onStatus({ text: 'Focusing on the West region…', phase: 'answering' })
+        return { sessionId: 's_1', responseItems: [{ type: 'text', data: { text: 'Focused' } }] }
+      })
+      const setSummaryStatus = jest.fn()
+      const wrapper = setup({ setSummaryStatus, addMessageToDM: jest.fn() })
+      wrapper.setState({ focusPrompt: 'West region' })
+
+      await wrapper.instance().handleFocusSummary()
+
+      expect(setSummaryStatus).toHaveBeenCalledWith({ text: 'Focusing on the West region…', phase: 'answering' }, expect.any(String))
+    })
+
     test('proactively blocks and notifies via addMessageToDM when quotaStatus is at_or_over_quota', async () => {
       const addMessageToDM = jest.fn()
       const wrapper = setup({ enableBillingGate: true, quotaStatus: 'at_or_over_quota', addMessageToDM })
@@ -212,26 +333,29 @@ describe('billing gate (enableBillingGate)', () => {
 
       await instance.handleGenerateSummary()
 
-      expect(fetchLLMSummary).not.toHaveBeenCalled()
+      expect(analyzeDataset).not.toHaveBeenCalled()
       expect(instance.state.billingGateState).toBe('over_quota')
       expect(addMessageToDM).toHaveBeenCalledTimes(1)
       expect(addMessageToDM.mock.calls[0][0].content).toMatch(/at or over its monthly quota/i)
     })
 
     test('does not block when quotaStatus is unknown/loading/error', async () => {
-      fetchLLMSummary.mockResolvedValue({ data: { data: { summary: 'Great insights' } } })
+      analyzeDataset.mockResolvedValue({
+        sessionId: 's_1',
+        responseItems: [{ type: 'text', data: { text: 'Great insights' } }],
+      })
       const addMessageToDM = jest.fn()
       const wrapper = setup({ enableBillingGate: true, quotaStatus: undefined, addMessageToDM })
       const instance = wrapper.instance()
 
       await instance.handleGenerateSummary()
 
-      expect(fetchLLMSummary).toHaveBeenCalledTimes(1)
+      expect(analyzeDataset).toHaveBeenCalledTimes(1)
       expect(instance.state.billingGateState).toBeNull()
     })
 
     test('reactive: a ceiling-reached error after a fired call renders the over_quota state', async () => {
-      fetchLLMSummary.mockRejectedValue(ceilingReachedError)
+      analyzeDataset.mockRejectedValue(asSessionError(ceilingReachedError))
       const addMessageToDM = jest.fn()
       const wrapper = setup({ enableBillingGate: true, quotaStatus: 'under_quota', addMessageToDM })
       const instance = wrapper.instance()
@@ -243,7 +367,7 @@ describe('billing gate (enableBillingGate)', () => {
     })
 
     test('reactive: an unavailable error never claims over-quota and does not block future attempts', async () => {
-      fetchLLMSummary.mockRejectedValue(unavailableError)
+      analyzeDataset.mockRejectedValue(asSessionError(unavailableError))
       const addMessageToDM = jest.fn()
       const wrapper = setup({ enableBillingGate: true, quotaStatus: 'under_quota', addMessageToDM })
       const instance = wrapper.instance()
@@ -254,7 +378,7 @@ describe('billing gate (enableBillingGate)', () => {
     })
 
     test('with enableBillingGate false/omitted: no proactive block, no hook-driven gating, and a ceiling-reached response falls back to the existing generic message unchanged', async () => {
-      fetchLLMSummary.mockRejectedValue(ceilingReachedError)
+      analyzeDataset.mockRejectedValue(asSessionError(ceilingReachedError))
       const addMessageToDM = jest.fn()
       const wrapper = setup({ enableBillingGate: false, quotaStatus: 'at_or_over_quota', addMessageToDM })
       const instance = wrapper.instance()
@@ -262,12 +386,10 @@ describe('billing gate (enableBillingGate)', () => {
       await instance.handleGenerateSummary()
 
       // Not proactively blocked even though quotaStatus looks over-quota, because the gate is off.
-      expect(fetchLLMSummary).toHaveBeenCalledTimes(1)
+      expect(analyzeDataset).toHaveBeenCalledTimes(1)
       expect(instance.state.billingGateState).toBeNull()
       expect(instance.state.focusError).toBe(ceilingReachedError.message)
-      expect(addMessageToDM).toHaveBeenCalledWith(
-        expect.objectContaining({ content: ceilingReachedError.message }),
-      )
+      expect(addMessageToDM).toHaveBeenCalledWith(expect.objectContaining({ content: ceilingReachedError.message }))
     })
   })
 
@@ -466,5 +588,47 @@ describe('scrolling a message into view', () => {
 
   test('aligns the toolbars, not the message box, with the top of a tall message', () => {
     expect(runScroll({ containerHeight: 400, messageTop: 300, messageHeight: 900, toolbarTop: 270 })).toBe(260)
+  })
+})
+
+// A saved query asked again: its question says what its settings are, under the bubble
+describe('saved query settings', () => {
+  const settings = [
+    { type: 'column', label: '+ Provider wallet' },
+    { type: 'filter', label: 'Brown Family' },
+    { type: 'sort', label: 'Sales ↓' },
+  ]
+
+  test('shows under the question, as chips', () => {
+    const wrapper = setup({
+      isResponse: false,
+      response: undefined,
+      content: 'total sales',
+      savedQuerySettings: settings,
+    })
+    const container = findByTestAttr(wrapper, 'chat-message-saved-settings')
+    expect(container.exists()).toBe(true)
+    expect(container.find('.chat-message-saved-settings-chip').map((chip) => chip.text())).toEqual([
+      '+ Provider wallet',
+      'Brown Family',
+      'Sales ↓',
+    ])
+    expect(container.find('.chat-message-saved-settings-chip').first().hasClass('column')).toBe(true)
+  })
+
+  test('isn’t there for a plain question, or on an answer', () => {
+    expect(
+      findByTestAttr(
+        setup({ isResponse: false, response: undefined, content: 'q' }),
+        'chat-message-saved-settings',
+      ).exists(),
+    ).toBe(false)
+    expect(findByTestAttr(setup({ savedQuerySettings: settings }), 'chat-message-saved-settings').exists()).toBe(false)
+  })
+
+  test('the answer starts with the saved table configs', () => {
+    const tableConfigs = { tableConfig: { numberColumnIndex: 1 } }
+    const wrapper = setup({ viewState: { tableConfigs } })
+    expect(wrapper.find(QueryOutput).prop('initialTableConfigs')).toEqual(tableConfigs)
   })
 })

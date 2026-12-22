@@ -17,6 +17,8 @@ import { AiOutlineStar } from '@react-icons/all-files/ai/AiOutlineStar'
 import { BiLineChart } from '@react-icons/all-files/bi/BiLineChart'
 import { BiSearchAlt } from '@react-icons/all-files/bi/BiSearchAlt'
 import { BiBookmark } from '@react-icons/all-files/bi/BiBookmark'
+import { BsBookmark } from '@react-icons/all-files/bs/BsBookmark'
+import { BsBookmarkFill } from '@react-icons/all-files/bs/BsBookmarkFill'
 import { BiBook } from '@react-icons/all-files/bi/BiBook'
 import { BiNote } from '@react-icons/all-files/bi/BiNote'
 import { BiAbacus } from '@react-icons/all-files/bi/BiAbacus'
@@ -41,6 +43,8 @@ import { FiDatabase } from '@react-icons/all-files/fi/FiDatabase'
 import { FiDownload } from '@react-icons/all-files/fi/FiDownload'
 import { FiEye } from '@react-icons/all-files/fi/FiEye'
 import { FiLayers } from '@react-icons/all-files/fi/FiLayers'
+import { FiLink } from '@react-icons/all-files/fi/FiLink'
+import { FiShare2 } from '@react-icons/all-files/fi/FiShare2'
 import { FiMoreHorizontal } from '@react-icons/all-files/fi/FiMoreHorizontal'
 import { FiMoreVertical } from '@react-icons/all-files/fi/FiMoreVertical'
 import { FiPauseCircle } from '@react-icons/all-files/fi/FiPauseCircle'
@@ -190,6 +194,15 @@ export default class Icon extends React.Component {
         icon = <BiBookmark />
         break
       }
+      // A matching pair for a saved / not saved toggle
+      case 'bookmark-outline': {
+        icon = <BsBookmark />
+        break
+      }
+      case 'bookmark-filled': {
+        icon = <BsBookmarkFill />
+        break
+      }
       case 'star': {
         icon = <AiOutlineStar />
         break
@@ -256,6 +269,14 @@ export default class Icon extends React.Component {
       }
       case 'close': {
         icon = <MdClose />
+        break
+      }
+      case 'link': {
+        icon = <FiLink />
+        break
+      }
+      case 'share': {
+        icon = <FiShare2 />
         break
       }
       case 'layers': {

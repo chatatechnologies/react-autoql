@@ -1,7 +1,7 @@
 .focus-prompt-popover-content {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   min-width: 320px;
   max-width: 400px;
   padding: 12px;
@@ -28,10 +28,61 @@
 }
 
 .focus-prompt-popover-input-wrapper {
+  display: flex;
   width: 100%;
+}
 
-  .react-autoql-input-and-label-container {
-    width: 100%;
+// The analysis objective: grows with what's typed (see FocusPromptPopoverContent) up to
+// max-height, then scrolls. Styled in full here, so no input styles elsewhere reach it.
+.focus-prompt-popover-textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 38px;
+  max-height: 240px;
+  margin: 0;
+  padding: 9px 10px;
+  border: 1px solid var(--react-autoql-border-color);
+  border-radius: 4px;
+  outline: none;
+  resize: none;
+  overflow-y: hidden;
+  font-family: inherit;
+  font-size: 0.875rem;
+  line-height: 1.4;
+  color: var(--react-autoql-text-color-primary);
+  background: var(--react-autoql-background-color-secondary);
+  transition: border-color 0.3s ease;
+  // A themed scrollbar once it's tall enough to scroll, or dark mode shows the browser's white one.
+  scrollbar-width: thin;
+  scrollbar-color: var(--react-autoql-scrollbar-thumb-color, rgba(0, 0, 0, 0.3)) transparent;
+
+  &::-webkit-scrollbar {
+    width: 8px;
+  }
+
+  &::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  &::-webkit-scrollbar-thumb {
+    background-color: var(--react-autoql-scrollbar-thumb-color, rgba(0, 0, 0, 0.3));
+    border-radius: 4px;
+  }
+
+  &::placeholder {
+    color: var(--react-autoql-text-color-placeholder, var(--react-autoql-text-color-secondary));
+  }
+
+  &:hover,
+  &:focus {
+    border-color: var(--react-autoql-accent-color);
+  }
+
+  &:disabled {
+    background: var(--react-autoql-hover-color);
+    border-color: var(--react-autoql-border-color);
+    cursor: default;
   }
 }
 

@@ -191,31 +191,42 @@ describe('runAnalysis', () => {
   const target = dataBlock(captureOf({ rows: rowsOf(30), countRows: 88 }))
   const input = getAnalysisInput({ target, targetView: viewOf(target) })
 
+  // What the session client resolves with: the agent's response items.
+  const answered = (...texts) =>
+    Promise.resolve({ sessionId: 's_1', responseItems: texts.map((text) => ({ type: 'text', data: { text } })) })
+
   it('asks the way an answer’s own Auto Analyze does', async () => {
-    const fetchSummary = jest.fn(() => Promise.resolve({ data: { data: { summary: '**A-30** leads.' } } }))
-    const result = await runAnalysis({ input, focus: ' growth ', authentication: AUTH, fetchSummary })
+    const analyze = jest.fn(() => answered('**A-30** leads.'))
+    const result = await runAnalysis({ input, focus: ' growth ', authentication: AUTH, analyze })
 
     expect(result).toStrictEqual({ ok: true, text: '**A-30** leads.' })
-    expect(fetchSummary).toHaveBeenCalledTimes(1)
-    const [request] = fetchSummary.mock.calls[0]
-    expect(request).toMatchObject({ queryID: 'q_1', apiKey: 'k', token: 't', domain: 'https://example.test' })
-    expect(request.data.additional_context).toStrictEqual({
+    expect(analyze).toHaveBeenCalledTimes(1)
+    const [request] = analyze.mock.calls[0]
+    expect(request.authentication).toBe(AUTH)
+    expect(request.question).toBe('growth')
+    expect(request.datasets).toHaveLength(1)
+    expect(request.datasets[0].additional_context).toStrictEqual({
       text: 'aum by account, first 25 of 88 rows',
       interpretation: 'total assets under management by account',
-      focus_prompt: 'growth',
+      query_id: 'q_1',
     })
-    expect(request.data.rows).toHaveLength(25)
-    expect(request.data.columns).toHaveLength(2)
+    expect(request.datasets[0].rows).toHaveLength(25)
+    expect(request.datasets[0].columns).toHaveLength(2)
   })
 
   it('says why over quota, as the answer’s Auto Analyze does', async () => {
-    const fetchSummary = () =>
+    // The session client's rejection: the response body rides on responseData.
+    const analyze = () =>
       Promise.reject({
-        reference_id: '1.1.402',
         message: 'Usage ceiling reached',
-        data: { code: 'BILLING_USAGE_CEILING_REACHED', outcome: 'BLOCK_CEILING_EXCEEDED' },
+        status: 402,
+        responseData: {
+          reference_id: '1.1.402',
+          message: 'Usage ceiling reached',
+          data: { code: 'BILLING_USAGE_CEILING_REACHED', outcome: 'BLOCK_CEILING_EXCEEDED' },
+        },
       })
-    const result = await runAnalysis({ input, authentication: AUTH, fetchSummary })
+    const result = await runAnalysis({ input, authentication: AUTH, analyze })
     expect(result.ok).toBe(false)
     expect(result.billing).toBe('over_quota')
     expect(result.message).toMatch(/at or over its monthly quota/)
@@ -225,12 +236,13 @@ describe('runAnalysis', () => {
     const result = await runAnalysis({
       input,
       authentication: AUTH,
-      fetchSummary: () => Promise.reject({ message: 'Timed out.' }),
+      analyze: () => Promise.reject({ message: 'Timed out.' }),
     })
     expect(result).toStrictEqual({ ok: false, message: 'Auto Analyze couldn’t write this. Timed out.' })
-    expect(
-      await runAnalysis({ input, authentication: AUTH, fetchSummary: () => Promise.resolve({ data: { data: {} } }) }),
-    ).toStrictEqual({ ok: false, message: 'Auto Analyze couldn’t write this.' })
+    expect(await runAnalysis({ input, authentication: AUTH, analyze: () => answered() })).toStrictEqual({
+      ok: false,
+      message: 'Auto Analyze couldn’t write this.',
+    })
   })
 })
 
@@ -259,7 +271,7 @@ describe('an analysis on paper', () => {
     // Raw HTML isn't let through.
     expect(text.querySelector('b')).toBeNull()
     expect(container.querySelector('.react-autoql-report-builder-analysis-meta').textContent).toBe(
-      '✦ Auto Analyze · from “aum by account” · focus: growth',
+      '✦ Auto Analyze · from “aum by account” · objective: growth',
     )
   })
 

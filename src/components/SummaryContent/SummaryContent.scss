@@ -19,6 +19,9 @@
     color: var(--react-autoql-accent-color);
     font-size: 0.875rem;
     font-weight: 500;
+    // A detailed objective keeps its paragraphs.
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
 
   .summary-content-markdown {
@@ -43,4 +46,25 @@
       font-weight: 600;
     }
   }
+}
+
+// A table in the analysis, drawn by the data agent's TableItem. Its styles read the data
+// agent's tokens, which are only set inside the data agent, so they're set here from the
+// same theme properties.
+.summary-content-table {
+  --am-accent: var(--react-autoql-accent-color);
+  --am-b1: var(--react-autoql-background-color-primary);
+  --am-b2: var(--react-autoql-background-color-secondary);
+  --am-b3: var(--react-autoql-background-color-tertiary, var(--react-autoql-border-color));
+  --am-border: var(--react-autoql-border-color);
+  --am-hover: var(--react-autoql-hover-color, var(--react-autoql-background-color-tertiary));
+  --am-t1: var(--react-autoql-text-color-primary);
+  --am-t2: var(--react-autoql-text-color-secondary, var(--react-autoql-text-color-placeholder));
+  --am-shadow: var(--react-autoql-box-shadow-color, rgba(0, 0, 0, 0.25));
+  --am-radius-card: 8px;
+  --am-radius-menu: 4px;
+  --am-transition: 0.2s ease;
+
+  min-width: 0;
+  margin: 12px 0;
 }

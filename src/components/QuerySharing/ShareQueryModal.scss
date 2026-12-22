@@ -1,0 +1,122 @@
+.react-autoql-share-query-modal {
+  .react-autoql-share-form {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  .react-autoql-share-field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .react-autoql-share-label {
+    font-size: 0.85em;
+    font-weight: 600;
+    color: var(--react-autoql-text-color-placeholder);
+  }
+
+  .react-autoql-share-hint {
+    font-size: 0.85em;
+    color: var(--react-autoql-text-color-placeholder);
+  }
+
+  .react-autoql-share-error {
+    font-size: 0.85em;
+    color: var(--react-autoql-danger-color);
+  }
+
+  .react-autoql-share-preview {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px 12px;
+    border-radius: 6px;
+    border: 1px solid var(--react-autoql-border-color);
+    background: var(--react-autoql-background-color-secondary);
+  }
+
+  .react-autoql-share-query-text {
+    font-weight: 500;
+    color: var(--react-autoql-text-color-primary);
+  }
+
+  .react-autoql-share-filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .react-autoql-share-filter {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 0.85em;
+    padding: 2px 8px;
+    border-radius: 4px;
+    border: 1px solid var(--react-autoql-border-color);
+    color: var(--react-autoql-text-color-primary);
+  }
+
+  .react-autoql-share-live-notice {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    font-size: 0.85em;
+    color: var(--react-autoql-text-color-placeholder);
+
+    .react-autoql-icon {
+      flex: none;
+      margin-top: 2px;
+    }
+  }
+}
+
+.react-autoql-email-chip-input {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 0;
+  min-height: 38px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  border: 1px solid var(--react-autoql-border-color);
+  background: var(--react-autoql-background-color-primary);
+  cursor: text;
+  transition: border-color 0.2s ease;
+
+  &:focus-within {
+    border-color: var(--react-autoql-accent-color);
+  }
+
+  &.disabled {
+    opacity: 0.6;
+    pointer-events: none;
+  }
+
+  .react-autoql-email-chip {
+    padding: 3px 10px;
+
+    &.react-autoql-email-chip-error {
+      border-color: var(--react-autoql-danger-color);
+      color: var(--react-autoql-danger-color);
+
+      .react-autoql-chip-background {
+        background: var(--react-autoql-danger-color);
+        opacity: 0.1;
+      }
+    }
+  }
+
+  .react-autoql-email-chip-input-field {
+    flex: 1;
+    min-width: 140px;
+    border: 0;
+    outline: none;
+    background: transparent;
+    color: var(--react-autoql-text-color-primary);
+    font: inherit;
+    padding: 4px 2px;
+  }
+}

@@ -1,5 +1,7 @@
 // The builder's copy, carried over from the prototype. Kept in one place so it reads as one voice.
 
+import { DEFAULT_ANALYZE_QUESTION } from '../../utils/autoAnalyze'
+
 // "1 answer was", "2 answers were".
 const answersWere = (n) => (n === 1 ? '1 answer was' : `${n} answers were`)
 
@@ -318,7 +320,7 @@ export const STRINGS = {
     writing: 'Auto Analyze is writing…',
     source: 'Auto Analyze',
     from: (title) => `from “${title}”`,
-    focus: (focus) => `focus: ${focus}`,
+    focus: (focus) => `objective: ${focus}`,
     // In the editor only.
     targetGone: 'The result this was written about has been removed from the report.',
     targetChanged: 'Its result has changed since this was written. Analyze again to update the wording.',
@@ -437,8 +439,8 @@ export const STRINGS = {
     removedResult: 'A result that was removed',
     thisResult: 'This result',
     noResults: 'Add a Data block with a result to the report first.',
-    focus: 'Focus (optional)',
-    focusPlaceholder: 'e.g., “Anomaly detection”',
+    focus: 'Analysis objective (optional)',
+    focusPlaceholder: DEFAULT_ANALYZE_QUESTION,
     analyze: 'Analyze',
     analyzeAgain: 'Analyze again',
     analyzing: 'Analyzing…',

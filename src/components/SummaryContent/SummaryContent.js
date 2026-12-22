@@ -3,13 +3,21 @@ import PropTypes from 'prop-types'
 import ReactMarkdown from 'react-markdown'
 import remarkBreaks from 'remark-breaks'
 
+import { dataFormattingDefault } from 'autoql-fe-utils'
+
 import { Icon } from '../Icon'
+import { TableItem } from '../AgentMessenger/renderers'
+import { dataFormattingType } from '../../props/types'
 
 import './SummaryContent.scss'
 
 export default class SummaryContent extends React.Component {
   static propTypes = {
-    content: PropTypes.string.isRequired,
+    content: PropTypes.string,
+    // The analysis as the agent sent it: text and tables in order (autoAnalyze getAnalysisItems).
+    // Shown instead of content when given; content is the text alone.
+    items: PropTypes.arrayOf(PropTypes.shape({ id: PropTypes.string, type: PropTypes.string, data: PropTypes.object })),
+    dataFormatting: dataFormattingType,
     focusPromptUsed: PropTypes.string,
     className: PropTypes.string,
     titleClassName: PropTypes.string,
@@ -19,6 +27,9 @@ export default class SummaryContent extends React.Component {
   }
 
   static defaultProps = {
+    content: '',
+    items: undefined,
+    dataFormatting: dataFormattingDefault,
     focusPromptUsed: undefined,
     className: '',
     titleClassName: '',
@@ -57,9 +68,32 @@ export default class SummaryContent extends React.Component {
     )
   }
 
+  // Text and tables in the order the agent wrote them. Tables are drawn by the data agent's own
+  // table (TableItem), so they look and export the same as they do there.
+  renderItems = (items) => {
+    const { markdownClassName, dataFormatting } = this.props
+
+    return items.map((item, index) => {
+      const key = item.id ?? index
+      if (item.type === 'table') {
+        return (
+          <div key={key} className='summary-content-table' data-test='summary-content-table'>
+            <TableItem data={item.data} dataFormatting={dataFormatting} maxHeight={320} isRevealed />
+          </div>
+        )
+      }
+      return (
+        <div key={key} className={`summary-content-markdown ${markdownClassName}`}>
+          {this.renderMarkdown(item.data?.text)}
+        </div>
+      )
+    })
+  }
+
   render = () => {
     const {
       content,
+      items,
       focusPromptUsed,
       className,
       titleClassName,
@@ -78,12 +112,14 @@ export default class SummaryContent extends React.Component {
         )}
         {focusPromptUsed && (
           <div className={`summary-content-focus-prompt ${focusPromptClassName}`}>
-            Focused on: {focusPromptUsed}
+            Analysis objective: {focusPromptUsed}
           </div>
         )}
-        <div className={`summary-content-markdown ${markdownClassName}`}>
-          {this.renderMarkdown(content)}
-        </div>
+        {items?.length ? (
+          this.renderItems(items)
+        ) : (
+          <div className={`summary-content-markdown ${markdownClassName}`}>{this.renderMarkdown(content)}</div>
+        )}
       </div>
     )
   }

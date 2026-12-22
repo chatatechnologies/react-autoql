@@ -930,3 +930,76 @@ describe('dragging the handle: pointer capture and host styles', () => {
     wrapper.unmount()
   })
 })
+
+describe('saved queries', () => {
+  const setupSaved = (props = {}) => shallow(<DataMessenger {...defaultProps} {...props} />)
+  const SHARING = { autoQLConfig: { enableQuerySharing: true } }
+  const chat = (wrapper) => wrapper.dive().find(ChatContent).first()
+
+  test('the chat’s input has the saved queries menu with query sharing, unless enableSavedQueries is false', () => {
+    expect(chat(setupSaved()).prop('showSavedQueries')).toBe(false)
+    expect(chat(setupSaved(SHARING)).prop('showSavedQueries')).toBe(true)
+    expect(chat(setupSaved({ ...SHARING, enableSavedQueries: false })).prop('showSavedQueries')).toBe(false)
+  })
+
+  test('is a menu in the input, not a page of its own', () => {
+    expect(findByTestAttr(setupSaved(SHARING).dive(), 'data-messenger-saved-tab').exists()).toBe(false)
+  })
+
+  test('the toolbar’s View link opens the menu, on the chat', () => {
+    const wrapper = setupSaved(SHARING)
+    const instance = wrapper.instance()
+    const openSavedQueries = jest.fn()
+    instance.dataMessengerContentRef = { openSavedQueries }
+    instance.setState({ activePage: 'notifications' })
+
+    chat(wrapper).prop('onViewSavedQueries')()
+    expect(instance.state.activePage).toBe('data-messenger')
+    expect(openSavedQueries).toHaveBeenCalledTimes(1)
+    expect(chat(setupSaved()).prop('onViewSavedQueries')).toBeUndefined()
+  })
+})
+
+describe('header title width', () => {
+  // The tab buttons sit right after the title, so a title that changed width on a tab switch would move them
+  test('reserves room for every tab’s title, so switching tabs doesn’t move the tab buttons', () => {
+    const wrapper = shallow(<DataMessenger {...defaultProps} enableAgentTab enableDPRTab />)
+    const sizers = () =>
+      wrapper
+        .dive()
+        .find('.header-title-sizer')
+        .map((node) => node.text())
+
+    expect(wrapper.dive().find('.header-title').text()).toBe('Data Messenger')
+    expect(sizers()).toEqual(expect.arrayContaining(['Data Agent', 'Education']))
+    expect(sizers()).not.toContain('Data Messenger')
+
+    wrapper.instance().setState({ activePage: 'agent' })
+    expect(wrapper.dive().find('.header-title').text()).toBe('Data Agent')
+    expect(sizers()).toEqual(expect.arrayContaining(['Data Messenger', 'Education']))
+    expect(wrapper.dive().find('.header-title-sizer').first().prop('aria-hidden')).toBe(true)
+  })
+})
+
+describe('continueSavedQuery', () => {
+  test('is how a host hands Data Messenger a saved query: it opens the chat and asks it there', () => {
+    jest.useFakeTimers()
+    try {
+      const wrapper = shallow(<DataMessenger {...defaultProps} />)
+      const instance = wrapper.instance()
+      const askSavedQuery = jest.fn()
+      instance.dataMessengerContentRef = { askSavedQuery }
+      instance.dmRef = { state: { open: true }, setState: jest.fn() }
+      instance.setState({ activePage: 'notifications' })
+
+      const share = { query: { query: 'q', filters: [{ key: 'k', value: 'v' }] } }
+      instance.continueSavedQuery(share)
+      expect(instance.state.activePage).toBe('data-messenger')
+      jest.runAllTimers()
+      // The input asks it, with its settings, unless a query is already running
+      expect(askSavedQuery).toHaveBeenCalledWith(share)
+    } finally {
+      jest.useRealTimers()
+    }
+  })
+})

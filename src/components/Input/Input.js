@@ -331,6 +331,7 @@ export default class Input extends React.Component {
                 onFocus={this.onFocus}
                 onBlur={this.onBlur}
                 style={this.props.inputStyle}
+                disabled={disabled}
               />
             ) : (
               <div className={`react-autoql-input-and-icon ${this.props.datePicker ? 'with-date-picker' : ''}`}>

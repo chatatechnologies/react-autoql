@@ -45,12 +45,32 @@ import { fetchSubjectListCached } from '../../js/subjectListService'
 import { lang } from '../../js/Localization'
 import { getSampleQueryColumns } from '../../js/sampleQueryColumns'
 import { authenticationType, autoQLConfigType, dataFormattingType } from '../../props/types'
+import SavedQueriesMenu from '../QuerySharing/SavedQueriesMenu'
+import { getSavedQueryRun } from '../QuerySharing/savedQueryRun'
 
 import './QueryInput.scss'
 
 // Rows fetched for a Quick Topic's preview, which example values are picked from.
 // The same as the Data Explorer's preview.
 const TOPIC_DATA_PREVIEW_ROWS = 20
+
+// The input's filter locks with a saved query's, each lock once
+const mergeFilterLocks = (locks, savedLocks) => {
+  if (!savedLocks?.length) {
+    return locks
+  }
+  const merged = [...(locks || [])]
+  savedLocks.forEach((lock) => {
+    const isAlreadyLocked = merged.some(
+      (existing) =>
+        existing?.key === lock?.key && existing?.value === lock?.value && existing?.filter_type === lock?.filter_type,
+    )
+    if (!isAlreadyLocked) {
+      merged.push(lock)
+    }
+  })
+  return merged
+}
 
 class QueryInput extends React.Component {
   constructor(props) {
@@ -71,6 +91,7 @@ class QueryInput extends React.Component {
 
     this.state = {
       inputValue: '',
+      isSavedQueriesOpen: false,
       lastQuery: '',
       queryHistoryIndex: -1,
       wasInputClicked: false,
@@ -100,6 +121,8 @@ class QueryInput extends React.Component {
     autoQLConfig: autoQLConfigType,
     dataFormatting: dataFormattingType,
     enableVoiceRecord: PropTypes.bool,
+    // A bookmark in the input that lists the viewer's saved queries; picking one asks it with its settings
+    showSavedQueries: PropTypes.bool,
     isDisabled: PropTypes.bool,
     // Returns a promise the query is held behind, e.g. until a deleted message is
     // out of the session context, so the query's history is built without it.
@@ -147,6 +170,7 @@ class QueryInput extends React.Component {
     autoQLConfig: autoQLConfigDefault,
     dataFormatting: dataFormattingDefault,
     enableVoiceRecord: false,
+    showSavedQueries: false,
     isDisabled: false,
     autoCompletePlacement: 'above',
     quickTopicsPlacement: 'above',
@@ -571,7 +595,16 @@ class QueryInput extends React.Component {
     }
   }
 
-  animateInputTextAndSubmit = ({ query, userSelection, source, skipQueryValidation, scope }) => {
+  // requestParams and messageParams: see submitQuery
+  animateInputTextAndSubmit = ({
+    query,
+    userSelection,
+    source,
+    skipQueryValidation,
+    scope,
+    requestParams,
+    messageParams,
+  }) => {
     animateInputText({
       text: query,
       inputRef: this.inputRef,
@@ -582,6 +615,8 @@ class QueryInput extends React.Component {
           skipQueryValidation: skipQueryValidation ?? true,
           source,
           scope,
+          requestParams,
+          messageParams,
         })
       },
     })
@@ -686,8 +721,8 @@ class QueryInput extends React.Component {
       })
   }
 
-  onResponse = (response, query, id) => {
-    this.props.onResponseCallback(response, query, id)
+  onResponse = (response, query, id, messageParams) => {
+    this.props.onResponseCallback(response, query, id, messageParams)
 
     const newState = {
       isQueryRunning: false,
@@ -707,7 +742,17 @@ class QueryInput extends React.Component {
     this.axiosSourceDataPreview?.cancel(REQUEST_CANCELLED_ERROR)
   }
 
-  submitQuery = ({ queryText, userSelection, skipQueryValidation, source } = {}) => {
+  // A saved query asked again brings its own settings: requestParams are run with the question (added columns,
+  // filters, sorting), and messageParams are handed back with it to onSubmit and onResponseCallback, for its messages.
+  submitQuery = ({
+    queryText,
+    userSelection,
+    skipQueryValidation,
+    source,
+    requestParams,
+    messageParams,
+    keepInputValue,
+  } = {}) => {
     const query = queryText || this.state.inputValue
     if (!query) {
       return
@@ -738,7 +783,9 @@ class QueryInput extends React.Component {
       newState.topicSearchSelection = null
     }
 
-    if (this.props.clearQueryOnSubmit) {
+    // Not for a saved query asked from the menu (keepInputValue): it was never in the input, and the viewer's draft
+    // stays where it is. (Animated questions are written straight into the input, so they do have to be cleared.)
+    if (this.props.clearQueryOnSubmit && !keepInputValue) {
       newState.inputValue = ''
     }
 
@@ -749,6 +796,7 @@ class QueryInput extends React.Component {
     this.axiosSource = axios.CancelToken?.source()
 
     const requestData = {
+      ...requestParams,
       query,
       userSelection,
       ...getAuthentication(this.props.authentication),
@@ -756,7 +804,7 @@ class QueryInput extends React.Component {
       source: mergeSources(this.props.source, source ?? 'user'),
       scope: this.props.scope,
       AutoAEId: this.props.AutoAEId,
-      filters: this.props.queryFilters,
+      filters: mergeFilterLocks(this.props.queryFilters, requestParams?.filters),
       pageSize: this.props.dataPageSize,
       cancelToken: this.axiosSource.token,
       sessionId: this.props.querySessionId,
@@ -772,7 +820,7 @@ class QueryInput extends React.Component {
     if (query.trim()) {
       const id = uuid()
 
-      this.props.onSubmit(query, id)
+      this.props.onSubmit(query, id, messageParams)
 
       this.addQueryToHistory(query)
 
@@ -782,28 +830,57 @@ class QueryInput extends React.Component {
         Promise.resolve()
           .then(() => this.props.waitBeforeQuery?.())
           .then(() => runQueryOnly(requestData))
-          .then((response) => this.onResponse(response, query, id))
+          .then((response) => this.onResponse(response, query, id, messageParams))
           .catch((error) => {
             const finalError = error || {
               error: GENERAL_QUERY_ERROR,
             }
-            this.onResponse(finalError, query, id)
+            this.onResponse(finalError, query, id, messageParams)
           })
       } else {
         Promise.resolve()
           .then(() => this.props.waitBeforeQuery?.())
           .then(() => runQuery(requestData))
-          .then((response) => this.onResponse(response, query, id))
+          .then((response) => this.onResponse(response, query, id, messageParams))
           .catch((error) => {
             // If there is no error it did not make it past options
             // and this is usually due to an authentication error
             const finalError = error || {
               error: GENERAL_QUERY_ERROR,
             }
-            this.onResponse(finalError, query, id)
+            this.onResponse(finalError, query, id, messageParams)
           })
       }
     }
+  }
+
+  openSavedQueries = () => {
+    this.setState({ isSavedQueriesOpen: true })
+  }
+
+  closeSavedQueries = () => {
+    this.setState({ isSavedQueriesOpen: false })
+  }
+
+  // A saved query picked from the menu: asked with its added columns, filters and sorting, its answer shown the way
+  // it was saved. Straight away rather than typed into the input first: the input can only show its question, not
+  // its settings, and whatever the viewer has typed there stays.
+  // A query is on its way: no other can be asked until it's back
+  isBusy = () => !!this.state.isQueryRunning || !!this.props.isDisabled
+
+  askSavedQuery = (share) => {
+    const { query, requestParams, viewState, settings } = getSavedQueryRun(share)
+    if (!query || this.isBusy()) {
+      return
+    }
+    this.submitQuery({
+      queryText: query,
+      skipQueryValidation: true,
+      source: ['saved_queries'],
+      requestParams,
+      messageParams: { viewState, settings },
+      keepInputValue: true,
+    })
   }
 
   onTranscriptStart = () => {
@@ -1321,7 +1398,7 @@ class QueryInput extends React.Component {
               <div
                 className={`react-autoql-chatbar-input-container${showCollapsedIcon ? ' has-collapsed-icon' : ''}${
                   this.props.leftContent ? ' has-left-content' : ''
-                }${hasMicrophone ? ' has-microphone' : ''}`}
+                }${hasMicrophone ? ' has-microphone' : ''}${this.props.showSavedQueries ? ' has-saved-queries' : ''}`}
               >
                 {getAutoQLConfig(this.props.autoQLConfig).enableAutocomplete ? (
                   <Autosuggest
@@ -1362,6 +1439,20 @@ class QueryInput extends React.Component {
                   >
                     <Icon type='lightning' />
                   </button>
+                )}
+                {this.props.showSavedQueries && (
+                  <div className='input-saved-queries-button'>
+                    <SavedQueriesMenu
+                      isOpen={this.state.isSavedQueriesOpen}
+                      onOpen={this.openSavedQueries}
+                      onClose={this.closeSavedQueries}
+                      onSelect={this.askSavedQuery}
+                      isRunDisabled={this.isBusy()}
+                      authentication={this.props.authentication}
+                      onErrorCallback={this.props.onErrorCallback}
+                      tooltipID={this.props.tooltipID ?? this.TOOLTIP_ID}
+                    />
+                  </div>
                 )}
                 {/* Microphone button inside input */}
                 {hasMicrophone && (

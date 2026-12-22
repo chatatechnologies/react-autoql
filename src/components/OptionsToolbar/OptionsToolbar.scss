@@ -4,7 +4,9 @@
   flex-direction: row;
   background: inherit;
   padding: 0.3125rem 0.5rem;
-  border-radius: 25px;
+  // Half of one row's height (1.75rem button + 0.3125rem padding each side + 1px
+  // border each side): a pill on one row, and the same corners when it wraps
+  border-radius: calc(1.1875rem + 1px);
   line-height: 1.75rem;
   background: var(--react-autoql-background-color-secondary);
   border: 1px solid var(--react-autoql-border-color);
@@ -18,12 +20,13 @@
     color: var(--react-autoql-text-color-primary);
   }
 
-  // The touch toolbars sit next to each other under a response and their taller
-  // buttons outgrow a fixed 25px corner, so both go fully round on mobile. The viz
-  // toolbar matches this padding.
+  // The touch toolbars have taller buttons, so a bigger corner: half of one row
+  // (2.25rem button + 0.25rem padding each side + 1px border each side). Fixed, not
+  // 999px, which is half the whole height and so rounder on every row they wrap
+  // onto. The viz toolbar matches this padding and corner.
   &.react-autoql-toolbar-mobile {
     padding: 0.25rem 0.375rem;
-    border-radius: 999px;
+    border-radius: calc(1.375rem + 1px);
   }
 }
 
@@ -54,17 +57,58 @@
   }
 }
 
+// A saved answer's bookmark is filled in the accent color
+.react-autoql-toolbar-btn.react-autoql-save-query-btn.saved {
+  color: var(--react-autoql-accent-color);
+}
+
+// The note by the bookmark after a save: Saved (with View), or the error.
+.react-autoql-save-status {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  max-width: 320px;
+  padding: 0.5rem 0.75rem;
+  font-size: 0.8125rem;
+  color: var(--react-autoql-text-color-primary);
+  background: var(--react-autoql-background-color-secondary);
+
+  .react-autoql-save-status-icon {
+    flex-shrink: 0;
+  }
+
+  &.react-autoql-save-status-saved .react-autoql-save-status-icon {
+    color: var(--react-autoql-success-color, var(--react-autoql-accent-color));
+  }
+
+  &.react-autoql-save-status-error .react-autoql-save-status-icon {
+    color: var(--react-autoql-warning-color, var(--react-autoql-danger-color));
+  }
+
+  .react-autoql-save-status-text {
+    white-space: normal;
+  }
+
+  .react-autoql-save-status-link {
+    flex-shrink: 0;
+    margin-left: auto;
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    font-weight: 600;
+    color: var(--react-autoql-accent-color);
+    cursor: pointer;
+  }
+}
+
 .options-toolbar-summary-dropdown-popover {
   z-index: 10000;
 }
 
 .options-toolbar-summary-dropdown-content {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  min-width: 320px;
-  max-width: 400px;
-  padding: 12px;
+  // Only places the beta badge: the analysis objective content inside has the padding and
+  // width, as it does in Data Messenger, so it isn't padded twice.
   position: relative;
 }
 
@@ -171,5 +215,18 @@
 
   &:hover .copy-sql-btn {
     opacity: 1;
+  }
+}
+
+// Phones: the save note fills the library Popover's full-width sheet; touch screens get a bigger link to tap
+.react-autoql-popover-mobile .react-autoql-save-status {
+  max-width: none;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .react-autoql-save-status .react-autoql-save-status-link {
+    padding: 8px 4px;
   }
 }

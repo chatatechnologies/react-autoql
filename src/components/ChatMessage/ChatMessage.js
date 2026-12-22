@@ -1,5 +1,6 @@
 import React from 'react'
 import PropTypes from 'prop-types'
+import { v4 as uuid } from 'uuid'
 import { isMobile } from 'react-device-detect'
 import {
   deepEqual,
@@ -10,13 +11,17 @@ import {
   dataFormattingDefault,
   getAuthentication,
   isDrilldown,
-  fetchLLMSummary,
   fetchLLMSummaryQuote,
   isChartType,
   MAX_DATA_PAGE_SIZE,
 } from 'autoql-fe-utils'
 import { shouldShowSummaryButton, getSummaryButtonDisabledState } from '../../utils/summaryButtonUtils'
-import { useMagicWandBillingGate, getMagicWandBillingErrorState, MAGIC_WAND_BILLING_GATE_MESSAGES } from '../../hooks/billing'
+import {
+  useMagicWandBillingGate,
+  getMagicWandBillingErrorState,
+  MAGIC_WAND_BILLING_GATE_MESSAGES,
+} from '../../hooks/billing'
+import { runAutoAnalyze, getAnalysisObjectiveUsed, getAnalysisMarkdown } from '../../utils/autoAnalyze'
 import { isDatalessResponse } from '../../js/responseUtils'
 import { arePropsEqualByIdentity } from '../../js/propsEqual'
 
@@ -79,6 +84,7 @@ export class ChatMessage extends React.Component {
     // Set in constructor so content renders before animation to know message bubble size
     const isSummaryMessage = (this.props.type === 'markdown' || this.props.type === 'md') && this.props.content
     const originalSummary = isSummaryMessage ? this.props.content : null
+    const originalSummaryItems = isSummaryMessage ? this.props.summaryItems : undefined
     const summaryResponseData = isSummaryMessage ? this.props.summaryResponseData || null : null
 
     // Check if this message has already been animated
@@ -105,12 +111,15 @@ export class ChatMessage extends React.Component {
       isGeneratingSummary: false,
       focusPrompt: '',
       originalSummary,
+      originalSummaryItems,
       isFocusingSummary: false,
       summaryResponseData, // Store response data for focusing summaries
       focusError: null, // Error message for focus summary
       billingGateState: null,
       quoteResult: null, // { wandable, cost } when quote is fetched
       isFetchingQuote: false,
+      // Seeded from the view state, so a remount (or a saved query's answer) starts with its table configs
+      dataConfig: props.viewState?.tableConfigs,
     }
 
     // Minimum height for the message container
@@ -174,6 +183,9 @@ export class ChatMessage extends React.Component {
     onMessageResize: PropTypes.func,
     drilldownFilters: PropTypes.arrayOf(PropTypes.shape({})),
     setGeneratingSummary: PropTypes.func,
+    setSummaryStatus: PropTypes.func,
+    // An Auto Analyze message's text and tables, as the agent sent them (autoAnalyze getAnalysisItems)
+    summaryItems: PropTypes.array,
     enableMagicWand: PropTypes.bool,
     showMagicWandQuoteButton: PropTypes.bool,
     enableBillingGate: PropTypes.bool,
@@ -329,9 +341,7 @@ export class ChatMessage extends React.Component {
       return false
     }
 
-    return (
-      !arePropsEqualByIdentity(this.props, nextProps, MESSAGE_IDENTITY_PROPS) || !deepEqual(this.state, nextState)
-    )
+    return !arePropsEqualByIdentity(this.props, nextProps, MESSAGE_IDENTITY_PROPS) || !deepEqual(this.state, nextState)
   }
 
   getSnapshotBeforeUpdate = (nextProps, nextState) => {
@@ -368,6 +378,7 @@ export class ChatMessage extends React.Component {
       if (!this.state.originalSummary || prevProps.content !== this.props.content) {
         this.setState({
           originalSummary: this.props.content,
+          originalSummaryItems: this.props.summaryItems,
           summaryResponseData: this.props.summaryResponseData || this.state.summaryResponseData,
         })
       }
@@ -743,8 +754,10 @@ export class ChatMessage extends React.Component {
 
     // Set loading state for this specific message
     this.setState({ isGeneratingSummary: true, focusError: null, billingGateState: null })
-    // Also set loading state in parent ChatContent to show loading dots at bottom
-    this.props.setGeneratingSummary?.(true)
+    // Also set loading state in parent ChatContent to show loading dots at bottom. The run's id
+    // keeps its loading state and status lines its own when another message's run overlaps it.
+    const runId = uuid()
+    this.props.setGeneratingSummary?.(true, runId)
 
     try {
       // Get filtered data from QueryOutput's tableData (already filtered)
@@ -755,31 +768,25 @@ export class ChatMessage extends React.Component {
       const currentColumns =
         this.responseRef?.queryResponse?.data?.data?.columns || this.props.response.data.data.columns
 
-      const isOverRowLimit = filteredRows.length > MAX_DATA_PAGE_SIZE
-      const response = await fetchLLMSummary({
-        data: {
-          additional_context: {
-            text: this.props.response.data.data.text,
-            interpretation: this.props.response.data.data.interpretation,
-            focus_prompt: this.state.focusPrompt.trim() || '',
-          },
-          rows: isOverRowLimit ? [] : filteredRows,
-          columns: isOverRowLimit ? [] : currentColumns,
-          ...(isOverRowLimit && { override_row_limit: true }),
-        },
-        queryID: this.props.response.data.data.query_id,
-        apiKey: auth.apiKey,
-        token: auth.token,
-        domain: auth.domain,
+      const { items } = await runAutoAnalyze({
+        focusPrompt: this.state.focusPrompt,
+        rows: filteredRows,
+        columns: currentColumns,
+        text: this.props.response.data.data.text,
+        interpretation: this.props.response.data.data.interpretation,
+        queryId: this.props.response.data.data.query_id,
+        authentication: this.props.authentication,
+        onStatus: (status) => this.props.setSummaryStatus?.(status, runId),
       })
 
-      const summary = response?.data?.data?.summary
-
-      if (summary) {
-        const focusPromptUsed = this.state.focusPrompt.trim() || undefined
+      if (items.length) {
+        const focusPromptUsed = getAnalysisObjectiveUsed(this.state.focusPrompt)
+        // The whole analysis as Markdown (tables included), kept as the message's content.
+        const summary = getAnalysisMarkdown(items)
         // Store original summary and response data in state for this component
         this.setState({
           originalSummary: summary,
+          originalSummaryItems: items,
           focusPrompt: '', // Clear the focus prompt input
           summaryResponseData: {
             rows: filteredRows,
@@ -792,6 +799,8 @@ export class ChatMessage extends React.Component {
         // Add summary as a new message bubble, including response data for focusing
         this.props.addMessageToDM?.({
           content: summary,
+          // The text and tables as the agent sent them, which is what's shown
+          summaryItems: items,
           type: 'markdown',
           isResponse: true,
           focusPromptUsed: focusPromptUsed,
@@ -804,13 +813,9 @@ export class ChatMessage extends React.Component {
           },
         })
       } else {
-        // No summary returned - check for error message in response
-        const errorMessage = response?.data?.data?.message || response?.data?.message || response?.message
-        const displayMessage = errorMessage || 'Failed to generate summary. Please try again.'
-
-        // Add error message as a new message bubble
+        // The agent wrote no text
         this.props.addMessageToDM?.({
-          content: displayMessage,
+          content: 'Failed to generate summary. Please try again.',
           type: 'text',
           isResponse: true,
         })
@@ -846,8 +851,8 @@ export class ChatMessage extends React.Component {
     } finally {
       // Clear loading state for this specific message
       this.setState({ isGeneratingSummary: false })
-      // Clear loading state in parent
-      this.props.setGeneratingSummary?.(false)
+      // Clear this run's loading state in parent
+      this.props.setGeneratingSummary?.(false, runId)
     }
   }
 
@@ -973,36 +978,29 @@ export class ChatMessage extends React.Component {
 
     // Set loading state and clear any previous errors
     this.setState({ isFocusingSummary: true, focusError: null, billingGateState: null })
-    this.props.setGeneratingSummary?.(true)
+    const runId = uuid()
+    this.props.setGeneratingSummary?.(true, runId)
 
     try {
-      const isOverRowLimit = responseData.rows.length > MAX_DATA_PAGE_SIZE
-      const response = await fetchLLMSummary({
-        data: {
-          additional_context: {
-            text: responseData.text,
-            interpretation: responseData.interpretation,
-            focus_prompt: focusPrompt.trim() || '',
-          },
-          rows: isOverRowLimit ? [] : responseData.rows,
-          columns: isOverRowLimit ? [] : responseData.columns,
-          ...(isOverRowLimit && { override_row_limit: true }),
-        },
-        queryID: responseData.query_id,
-        apiKey: auth.apiKey,
-        token: auth.token,
-        domain: auth.domain,
+      const { items: focusedItems } = await runAutoAnalyze({
+        focusPrompt,
+        rows: responseData.rows,
+        columns: responseData.columns,
+        text: responseData.text,
+        interpretation: responseData.interpretation,
+        queryId: responseData.query_id,
+        authentication: this.props.authentication,
+        onStatus: (status) => this.props.setSummaryStatus?.(status, runId),
       })
 
-      const focusedSummary = response?.data?.data?.summary
-
-      if (focusedSummary) {
+      if (focusedItems.length) {
         // Create a new message with focused summary
         this.props.addMessageToDM?.({
-          content: focusedSummary,
+          content: getAnalysisMarkdown(focusedItems),
+          summaryItems: focusedItems,
           type: 'markdown',
           isResponse: true,
-          focusPromptUsed: focusPrompt.trim() || undefined, // Store the focus prompt that was used
+          focusPromptUsed: getAnalysisObjectiveUsed(focusPrompt), // The objective asked, unless it was the default
         })
         // Clear the focus prompt
         this.setState({
@@ -1010,9 +1008,8 @@ export class ChatMessage extends React.Component {
           focusError: null,
         })
       } else {
-        // No summary returned - check for error message in response
-        const errorMessage = response?.data?.data?.message || response?.data?.message || response?.message
-        const displayMessage = errorMessage || 'Failed to focus summary. Please try again.'
+        // The agent wrote no text
+        const displayMessage = 'Failed to focus summary. Please try again.'
 
         this.setState({ focusError: displayMessage })
         this.props.onErrorCallback?.(displayMessage)
@@ -1037,7 +1034,7 @@ export class ChatMessage extends React.Component {
     } finally {
       // Clear loading state
       this.setState({ isFocusingSummary: false })
-      this.props.setGeneratingSummary?.(false)
+      this.props.setGeneratingSummary?.(false, runId)
     }
   }
 
@@ -1046,6 +1043,7 @@ export class ChatMessage extends React.Component {
       // Update message with original summary
       this.props.addMessageToDM?.({
         content: this.state.originalSummary,
+        summaryItems: this.state.originalSummaryItems,
         type: 'markdown',
         isResponse: true,
       })
@@ -1183,6 +1181,11 @@ export class ChatMessage extends React.Component {
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' && !e.shiftKey) {
                       e.preventDefault()
+                      // Enter does what the Auto Analyze button does, so not while it's disabled
+                      // (e.g. while another answer is being analyzed).
+                      if (isDisabled) {
+                        return
+                      }
                       this.handleGenerateSummary()
                       closePopover()
                     } else {
@@ -1225,6 +1228,8 @@ export class ChatMessage extends React.Component {
             <div ref={this.markdownContentRef}>
               <SummaryContent
                 content={this.props.content}
+                items={this.props.summaryItems}
+                dataFormatting={this.props.dataFormatting}
                 focusPromptUsed={this.props.focusPromptUsed}
                 className='chat-message-summary-content'
                 titleClassName='chat-message-summary-title'
@@ -1405,6 +1410,7 @@ export class ChatMessage extends React.Component {
             deleteMessageCallback={this.onDeleteMessage}
             tooltipID={this.props.tooltipID}
             createDataAlertCallback={this.props.isIntroMessage ? undefined : this.props.createDataAlertCallback}
+            onViewSavedQueries={this.props.onViewSavedQueries}
             customOptions={showCustomOptions ? this.props.customToolbarOptions : []}
             popoverAlign='end'
             onExpandClick={this.toggleQueryOutputModal}
@@ -1446,6 +1452,29 @@ export class ChatMessage extends React.Component {
     if (this.props.onMessageResize) {
       this.props.onMessageResize(this.props.id)
     }
+  }
+
+  // A saved query asked again: what its settings are (added columns, filters, sorting), under the question
+  renderSavedQuerySettings = () => {
+    if (this.props.isResponse || !this.props.savedQuerySettings?.length) {
+      return null
+    }
+
+    return (
+      <div className='chat-message-saved-settings' data-test='chat-message-saved-settings'>
+        <Icon
+          type='bookmark-outline'
+          className='chat-message-saved-settings-icon'
+          tooltip='Asked with its saved settings'
+          tooltipID={this.props.tooltipID}
+        />
+        {this.props.savedQuerySettings.map((setting, i) => (
+          <span key={`${setting.type}-${i}`} className={`chat-message-saved-settings-chip ${setting.type}`}>
+            {setting.label}
+          </span>
+        ))}
+      </div>
+    )
   }
 
   render = () => {
@@ -1490,6 +1519,7 @@ export class ChatMessage extends React.Component {
               {this.renderSummaryFooter()}
             </div>
           </div>
+          {this.renderSavedQuerySettings()}
           {!!this.responseRef && (
             <div className='chat-message-rt-container'>
               <ReverseTranslation
@@ -1522,12 +1552,5 @@ export default React.forwardRef(({ ...props }, ref) => {
     enabled: !!props.enableBillingGate,
   })
 
-  return (
-    <ChatMessage
-      {...props}
-      quotaStatus={quotaStatus}
-      billingExecutionType={billingExecutionType}
-      ref={ref}
-    />
-  )
+  return <ChatMessage {...props} quotaStatus={quotaStatus} billingExecutionType={billingExecutionType} ref={ref} />
 })

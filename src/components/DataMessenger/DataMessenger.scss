@@ -1,5 +1,11 @@
 .react-autoql-drawer {
   --react-autoql-dm-header-height: 56px;
+
+  // Phones: the header is hidden (the host draws its own), so the pages under it leave no room for it
+  .react-autoql-drawer-content-container.mobile {
+    --react-autoql-dm-header-height: 0px;
+  }
+
   // A neutral wash for icon-button hover. Grey at this alpha darkens a light
   // theme and lightens a dark one, so one value covers both.
   --react-autoql-dm-header-btn-hover: rgba(128, 134, 142, 0.16);
@@ -448,6 +454,26 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+// Every page's title in one cell (see renderHeaderTitle): the cell is as wide as the longest, and can still shrink
+// for the title's ellipsis when the header is narrow.
+.react-autoql-drawer .header-title-stack {
+  display: grid;
+  grid-template-columns: minmax(0, max-content);
+
+  .header-title,
+  .header-title-sizer {
+    grid-area: 1 / 1;
+    min-width: 0;
+  }
+
+  .header-title-sizer {
+    visibility: hidden;
+    overflow: hidden;
+    white-space: nowrap;
+    pointer-events: none;
+  }
 }
 
 // Header buttons only. The in-input filter lock has its own block above: it was
