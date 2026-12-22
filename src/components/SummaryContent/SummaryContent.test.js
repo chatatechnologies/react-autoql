@@ -26,6 +26,7 @@ describe('SummaryContent', () => {
     test('renders focusPrompt section when focusPromptUsed is provided', () => {
       const wrapper = setup({ focusPromptUsed: 'Filter by region' })
       expect(wrapper.find('.summary-content-focus-prompt').exists()).toBe(true)
+      expect(wrapper.find('.summary-content-focus-prompt').text()).toBe('Analysis objective: Filter by region')
     })
 
     test('does not render focusPrompt section when focusPromptUsed is not provided', () => {

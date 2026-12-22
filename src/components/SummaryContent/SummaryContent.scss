@@ -19,6 +19,9 @@
     color: var(--react-autoql-accent-color);
     font-size: 0.875rem;
     font-weight: 500;
+    // A detailed objective keeps its paragraphs.
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
 
   .summary-content-markdown {

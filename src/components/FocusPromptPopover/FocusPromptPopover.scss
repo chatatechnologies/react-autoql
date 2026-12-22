@@ -1,7 +1,7 @@
 .focus-prompt-popover-content {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   min-width: 320px;
   max-width: 400px;
   padding: 12px;
@@ -32,6 +32,24 @@
 
   .react-autoql-input-and-label-container {
     width: 100%;
+    // The input lines up with the text above it rather than sitting in its own inset.
+    padding: 0;
+  }
+
+  .react-autoql-input-container {
+    width: 100%;
+  }
+
+  // The analysis objective: grows with what's typed (see FocusPromptPopoverContent), then scrolls.
+  textarea.react-autoql-input {
+    box-sizing: border-box;
+    min-height: 38px;
+    max-height: 240px;
+    padding: 8px 10px;
+    resize: none;
+    overflow-y: auto;
+    line-height: 1.4;
+    font-family: inherit;
   }
 }
 

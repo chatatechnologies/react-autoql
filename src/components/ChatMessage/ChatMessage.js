@@ -16,7 +16,7 @@ import {
 } from 'autoql-fe-utils'
 import { shouldShowSummaryButton, getSummaryButtonDisabledState } from '../../utils/summaryButtonUtils'
 import { useMagicWandBillingGate, getMagicWandBillingErrorState, MAGIC_WAND_BILLING_GATE_MESSAGES } from '../../hooks/billing'
-import { runAutoAnalyze } from '../../utils/autoAnalyze'
+import { runAutoAnalyze, getAnalysisObjectiveUsed } from '../../utils/autoAnalyze'
 import { isDatalessResponse } from '../../js/responseUtils'
 import { arePropsEqualByIdentity } from '../../js/propsEqual'
 
@@ -768,7 +768,7 @@ export class ChatMessage extends React.Component {
       })
 
       if (summary) {
-        const focusPromptUsed = this.state.focusPrompt.trim() || undefined
+        const focusPromptUsed = getAnalysisObjectiveUsed(this.state.focusPrompt)
         // Store original summary and response data in state for this component
         this.setState({
           originalSummary: summary,
@@ -981,7 +981,7 @@ export class ChatMessage extends React.Component {
           content: focusedSummary,
           type: 'markdown',
           isResponse: true,
-          focusPromptUsed: focusPrompt.trim() || undefined, // Store the focus prompt that was used
+          focusPromptUsed: getAnalysisObjectiveUsed(focusPrompt), // The objective asked, unless it was the default
         })
         // Clear the focus prompt
         this.setState({

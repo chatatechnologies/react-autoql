@@ -271,7 +271,7 @@ describe('an analysis on paper', () => {
     // Raw HTML isn't let through.
     expect(text.querySelector('b')).toBeNull()
     expect(container.querySelector('.react-autoql-report-builder-analysis-meta').textContent).toBe(
-      '✦ Auto Analyze · from “aum by account” · focus: growth',
+      '✦ Auto Analyze · from “aum by account” · objective: growth',
     )
   })
 

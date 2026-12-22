@@ -1,11 +1,12 @@
-import React from 'react'
+import React, { useEffect, useRef } from 'react'
 import PropTypes from 'prop-types'
 import { Button } from '../Button'
 import { Input } from '../Input'
 import { MagicWandBillingGateNotice } from '../MagicWandBillingGate'
+import { DEFAULT_ANALYZE_QUESTION } from '../../utils/autoAnalyze'
 
 const DEFAULT_NOT_WANDABLE_MESSAGE =
-  "This result can't be analyzed with AI for this dataset. Try a different query or focus topic."
+  "This result can't be analyzed with AI for this dataset. Try a different query or analysis objective."
 
 /** Quote API may return many fractional digits (e.g. 0.0583518); always show USD with exactly 2 decimals. */
 function formatQuoteCostUsd(value) {
@@ -35,23 +36,67 @@ export default function FocusPromptPopoverContent({
   notWandableMessage,
   showQuoteButton,
 }) {
+  const containerRef = useRef(null)
+  const hasSelectedRef = useRef(false)
+
+  // The objective can be a detailed question, several paragraphs long. The box grows with
+  // it up to its CSS max-height, then scrolls.
+  useEffect(() => {
+    const textarea = containerRef.current?.querySelector('textarea')
+    if (!textarea) {
+      return
+    }
+    textarea.style.height = 'auto'
+    if (textarea.scrollHeight) {
+      textarea.style.height = `${textarea.scrollHeight + (textarea.offsetHeight - textarea.clientHeight)}px`
+    }
+  }, [focusPrompt])
+
+  // The analysis objective is the question the analysis is asked. It opens filled with
+  // the default one (what's sent when it's left empty), focused and selected, so typing
+  // replaces it.
+  useEffect(() => {
+    if (hasSelectedRef.current) {
+      return
+    }
+
+    if (!focusPrompt) {
+      onFocusPromptChange({ target: { value: DEFAULT_ANALYZE_QUESTION } })
+      return
+    }
+
+    hasSelectedRef.current = true
+    // After the popover has placed itself, so focusing doesn't scroll anything.
+    const timeout = setTimeout(() => {
+      const input = containerRef.current?.querySelector('textarea')
+      if (input && !input.disabled) {
+        input.focus({ preventScroll: true })
+        input.select()
+      }
+    }, 0)
+    return () => clearTimeout(timeout)
+  }, [focusPrompt])
+
   return (
-    <div className={contentClassName || 'focus-prompt-popover-content'}>
+    <div ref={containerRef} className={contentClassName || 'focus-prompt-popover-content'}>
       <div className='focus-prompt-popover-header'>
-        <label className='focus-prompt-popover-label'>Focus on a specific topic (optional)</label>
+        <label className='focus-prompt-popover-label'>Analysis objective</label>
         <div className='focus-prompt-popover-description'>
-          Enter a topic to generate a summary tailored to that focus area
+          Tell Auto Analyze what kind of analysis you want. Shift+Enter adds a new line.
         </div>
       </div>
       <div className='focus-prompt-popover-input-wrapper'>
         <Input
+          area
+          rows={1}
           value={focusPrompt}
           onChange={onFocusPromptChange}
           onKeyDown={onKeyDown}
-          placeholder='e.g., "Anomaly Detection"'
-          // maxLength={100}
+          placeholder={DEFAULT_ANALYZE_QUESTION}
           disabled={inputDisabled}
           style={{ width: '100%' }}
+          inputStyle={{ width: '100%' }}
+          data-test='analysis-objective-input'
         />
       </div>
       {quoteResult &&

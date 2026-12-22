@@ -212,6 +212,23 @@ describe('billing gate (enableBillingGate)', () => {
   })
 
   describe('handleGenerateSummary ("Auto Analyze")', () => {
+    test.each([
+      ['the default question', 'Analyze this data and summarize the key insights.', undefined],
+      ['a typed objective', ' Find anomalies ', 'Find anomalies'],
+    ])('shows the objective above the summary only for %s', async (_, objective, expected) => {
+      analyzeDataset.mockResolvedValue({
+        sessionId: 's_1',
+        responseItems: [{ type: 'text', data: { text: 'Great insights' } }],
+      })
+      const addMessageToDM = jest.fn()
+      const wrapper = setup({ addMessageToDM })
+      wrapper.setState({ focusPrompt: objective })
+
+      await wrapper.instance().handleGenerateSummary()
+
+      expect(addMessageToDM).toHaveBeenCalledWith(expect.objectContaining({ focusPromptUsed: expected }))
+    })
+
     test('streams each status line to setSummaryStatus', async () => {
       analyzeDataset.mockImplementation(async ({ onStatus }) => {
         onStatus({ text: 'Reading the dataset…', phase: 'planning' })

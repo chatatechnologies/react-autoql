@@ -285,3 +285,22 @@ describe('status lines while analyzing', () => {
     expect(getLoadingText(wrapper)).toBe('New run line')
   })
 })
+
+describe('analysis objective above the summary', () => {
+  beforeEach(() => {
+    analyzeDataset.mockReset()
+    analyzeDataset.mockResolvedValue(answered('Great insights'))
+  })
+
+  test('is hidden when the default question was asked', async () => {
+    const wrapper = setup()
+    await wrapper.instance().handleGenerateSummary('Analyze this data and summarize the key insights.')
+    expect(wrapper.instance().state.focusPromptUsed).toBe('')
+  })
+
+  test('shows a typed objective', async () => {
+    const wrapper = setup()
+    await wrapper.instance().handleGenerateSummary('Find anomalies')
+    expect(wrapper.instance().state.focusPromptUsed).toBe('Find anomalies')
+  })
+})

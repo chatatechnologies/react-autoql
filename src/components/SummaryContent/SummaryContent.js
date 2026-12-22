@@ -78,7 +78,7 @@ export default class SummaryContent extends React.Component {
         )}
         {focusPromptUsed && (
           <div className={`summary-content-focus-prompt ${focusPromptClassName}`}>
-            Focused on: {focusPromptUsed}
+            Analysis objective: {focusPromptUsed}
           </div>
         )}
         <div className={`summary-content-markdown ${markdownClassName}`}>

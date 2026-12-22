@@ -2,6 +2,7 @@ import {
   buildAnalyzeDatasetRequest,
   getAnalysisSummary,
   getAnalyzeColumns,
+  getAnalysisObjectiveUsed,
   runAutoAnalyze,
   DEFAULT_ANALYZE_QUESTION,
 } from './autoAnalyze'
@@ -104,6 +105,19 @@ describe('getAnalysisSummary', () => {
   test('is empty when the agent wrote no text', () => {
     expect(getAnalysisSummary([{ type: 'table', data: {} }])).toBe('')
     expect(getAnalysisSummary(undefined)).toBe('')
+  })
+})
+
+describe('getAnalysisObjectiveUsed', () => {
+  test('is the objective asked, trimmed', () => {
+    expect(getAnalysisObjectiveUsed('  Find anomalies  ')).toBe('Find anomalies')
+  })
+
+  test('is undefined for the default question or nothing, so no objective line shows', () => {
+    expect(getAnalysisObjectiveUsed(DEFAULT_ANALYZE_QUESTION)).toBeUndefined()
+    expect(getAnalysisObjectiveUsed(` ${DEFAULT_ANALYZE_QUESTION} `)).toBeUndefined()
+    expect(getAnalysisObjectiveUsed('')).toBeUndefined()
+    expect(getAnalysisObjectiveUsed(undefined)).toBeUndefined()
   })
 })
 

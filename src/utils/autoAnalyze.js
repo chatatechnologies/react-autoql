@@ -8,6 +8,13 @@ import { analyzeDataset } from '../components/AgentMessenger/sessionService'
 // the old summary endpoint gave.
 export const DEFAULT_ANALYZE_QUESTION = 'Analyze this data and summarize the key insights.'
 
+// The analysis objective to show above a summary: none when the default question was sent,
+// since that's just the general analysis and not something the user asked for.
+export const getAnalysisObjectiveUsed = (objective) => {
+  const trimmed = typeof objective === 'string' ? objective.trim() : ''
+  return trimmed && trimmed !== DEFAULT_ANALYZE_QUESTION ? trimmed : undefined
+}
+
 // The column fields the API reads. Anything else is ignored by the server, and custom
 // columns can carry functions and other things that don't belong in a request.
 const COLUMN_FIELDS = ['type', 'precision', 'dow_style', 'is_sensitive', 'is_name_sensitive']

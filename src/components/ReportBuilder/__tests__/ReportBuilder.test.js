@@ -1902,19 +1902,21 @@ describe('analysis blocks (enableAnalysis)', () => {
     await waitFor(() => expect(analysisIn(lastReport()).text).toBe('Growth was uneven.'))
     expect(analyzeDataset.mock.calls[0][0].question).toBe('growth')
     expect(analysisIn(lastReport()).focusUsed).toBe('growth')
-    expect(screen.getByText('✦ Auto Analyze · from “aum by account” · focus: growth')).toBeTruthy()
+    expect(screen.getByText('✦ Auto Analyze · from “aum by account” · objective: growth')).toBeTruthy()
   })
 
-  it('wraps a long focus in a box that grows, keeping it one line of text', () => {
+  it('takes a detailed analysis objective of several paragraphs, in a box that grows', () => {
     const { lastReport } = setup(reportOf(resultBlock(), analysisBlock()), { enableAnalysis: true })
     selectBlock('Analysis')
-    const focus = within(panel()).getByTestId('report-builder-analysis-focus')
-    expect(focus.tagName).toBe('TEXTAREA')
+    const objective = within(panel()).getByTestId('report-builder-analysis-focus')
+    expect(objective.tagName).toBe('TEXTAREA')
+    expect(objective.getAttribute('placeholder')).toBe(DEFAULT_ANALYZE_QUESTION)
 
-    // A pasted line break becomes a space, and Enter adds none.
-    fireEvent.change(focus, { target: { value: 'Focus on any larger\nthan expected moves' } })
-    expect(analysisIn(lastReport()).focus).toBe('Focus on any larger than expected moves')
-    expect(fireEvent.keyDown(focus, { key: 'Enter' })).toBe(false)
+    // Line breaks are kept, and Enter adds one.
+    const detailed = 'Compare each region against last quarter.\n\nThen flag any account whose growth is unusual.'
+    fireEvent.change(objective, { target: { value: detailed } })
+    expect(analysisIn(lastReport()).focus).toBe(detailed)
+    expect(fireEvent.keyDown(objective, { key: 'Enter' })).toBe(true)
   })
 
   it('says why Auto Analyze didn’t write, and changes nothing', async () => {

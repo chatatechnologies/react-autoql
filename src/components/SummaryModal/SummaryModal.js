@@ -14,7 +14,7 @@ import { CustomScrollbars } from '../CustomScrollbars'
 import { ErrorBoundary } from '../../containers/ErrorHOC'
 import { MagicWandBillingGateNotice } from '../MagicWandBillingGate'
 import { getMagicWandBillingErrorState } from '../../hooks/billing'
-import { runAutoAnalyze } from '../../utils/autoAnalyze'
+import { runAutoAnalyze, getAnalysisObjectiveUsed } from '../../utils/autoAnalyze'
 
 import { authenticationType, autoQLConfigType } from '../../props/types'
 
@@ -171,7 +171,7 @@ export default class SummaryModal extends React.Component {
       if (summary) {
         this.safeSetState({
           summary,
-          focusPromptUsed: promptToUse.trim() || '',
+          focusPromptUsed: getAnalysisObjectiveUsed(promptToUse) || '',
           queryId: this.props.summarizeWithoutQueryID ? null : queryResponse.data.data.query_id,
         })
       } else {
@@ -251,7 +251,7 @@ export default class SummaryModal extends React.Component {
 
     if (this.state.summary) {
       // Get the focus prompt that was used (stored before clearing)
-      const focusPromptUsed = this.state.focusPromptUsed || ''
+      const focusPromptUsed = getAnalysisObjectiveUsed(this.state.focusPromptUsed) || ''
 
       return (
         <CustomScrollbars className='summary-modal-scroll-container' suppressScrollX>
