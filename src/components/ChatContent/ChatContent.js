@@ -91,6 +91,8 @@ export default class ChatContent extends React.Component {
       isDrilldownRunning: false,
       isInputDisabled: false,
       isGeneratingSummary: false,
+      // The latest status line Auto Analyze streamed while it runs, shown by the dots.
+      summaryStatusText: null,
       isAtBottom: true,
       // Filter lock (see ownsFilterLock). lockedFilters/hasFilters are populated
       // by onFilterChange once FilterLockPopover fetches on mount.
@@ -1745,9 +1747,17 @@ export default class ChatContent extends React.Component {
     )
   }
 
+  // Each run starts and ends with no status line, so one run's last line never shows on the next.
   setGeneratingSummary = (isGenerating) => {
     if (this._isMounted) {
-      this.setState({ isGeneratingSummary: isGenerating })
+      this.setState({ isGeneratingSummary: isGenerating, summaryStatusText: null })
+    }
+  }
+
+  setSummaryStatus = (status) => {
+    const text = typeof status?.text === 'string' ? status.text.trim() : ''
+    if (this._isMounted && this.state.isGeneratingSummary && text) {
+      this.setState({ summaryStatusText: text })
     }
   }
 
@@ -1959,6 +1969,7 @@ export default class ChatContent extends React.Component {
                       isChataThinking={this.isChataThinking()}
                       onSuggestionClick={this.animateInputTextAndSubmit}
                       setGeneratingSummary={this.setGeneratingSummary}
+                      setSummaryStatus={this.setSummaryStatus}
                       customToolbarOptions={this.props.customToolbarOptions}
                       valueActionCallbacks={this.props.valueActionCallbacks}
                       content={message.content}
@@ -2025,6 +2036,18 @@ export default class ChatContent extends React.Component {
                       <Icon type='react-autoql-logo' />
                     </div>
                     <LoadingDots />
+                    {/* Auto Analyze's status lines, as the data agent shows them. Keyed so each
+                        new line fades in rather than swapping silently. */}
+                    {this.state.isGeneratingSummary && !!this.state.summaryStatusText && (
+                      <span
+                        key={this.state.summaryStatusText}
+                        className='chat-content-thinking-text'
+                        aria-live='polite'
+                        data-test='chat-content-thinking-text'
+                      >
+                        {this.state.summaryStatusText}
+                      </span>
+                    )}
                   </div>
                 )}
               </div>

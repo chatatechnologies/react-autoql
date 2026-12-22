@@ -75,6 +75,9 @@ export const getAnalysisSummary = (responseItems = []) =>
 /**
  * Resolves { summary, sessionId }; summary is '' when the agent wrote no text.
  *
+ * onStatus gets each status line the agent streams while it works ({ text, phase }),
+ * the same lines the data agent shows ("Fetching data…").
+ *
  * Rejects with the error response's body spread out ({ message, data: { code, outcome } }
  * when the server sends one), the shape the old summary endpoint rejected with, so
  * getMagicWandBillingErrorState and each caller's `error.message` keep working.
@@ -88,6 +91,7 @@ export const runAutoAnalyze = async ({
   queryId,
   authentication,
   signal,
+  onStatus,
   analyze = analyzeDataset,
 }) => {
   const { question, datasets } = buildAnalyzeDatasetRequest({
@@ -100,7 +104,7 @@ export const runAutoAnalyze = async ({
   })
 
   try {
-    const result = await analyze({ question, datasets, authentication, signal })
+    const result = await analyze({ question, datasets, authentication, signal, onStatus })
     return { summary: getAnalysisSummary(result?.responseItems), sessionId: result?.sessionId ?? null }
   } catch (error) {
     const body = error?.responseData && typeof error.responseData === 'object' ? error.responseData : {}

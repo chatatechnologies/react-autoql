@@ -212,6 +212,33 @@ describe('billing gate (enableBillingGate)', () => {
   })
 
   describe('handleGenerateSummary ("Auto Analyze")', () => {
+    test('streams each status line to setSummaryStatus', async () => {
+      analyzeDataset.mockImplementation(async ({ onStatus }) => {
+        onStatus({ text: 'Reading the dataset…', phase: 'planning' })
+        return { sessionId: 's_1', responseItems: [{ type: 'text', data: { text: 'Great insights' } }] }
+      })
+      const setSummaryStatus = jest.fn()
+      const wrapper = setup({ setSummaryStatus, addMessageToDM: jest.fn() })
+
+      await wrapper.instance().handleGenerateSummary()
+
+      expect(setSummaryStatus).toHaveBeenCalledWith({ text: 'Reading the dataset…', phase: 'planning' })
+    })
+
+    test('streams status lines while focusing a summary too', async () => {
+      analyzeDataset.mockImplementation(async ({ onStatus }) => {
+        onStatus({ text: 'Focusing on the West region…', phase: 'answering' })
+        return { sessionId: 's_1', responseItems: [{ type: 'text', data: { text: 'Focused' } }] }
+      })
+      const setSummaryStatus = jest.fn()
+      const wrapper = setup({ setSummaryStatus, addMessageToDM: jest.fn() })
+      wrapper.setState({ focusPrompt: 'West region' })
+
+      await wrapper.instance().handleFocusSummary()
+
+      expect(setSummaryStatus).toHaveBeenCalledWith({ text: 'Focusing on the West region…', phase: 'answering' })
+    })
+
     test('proactively blocks and notifies via addMessageToDM when quotaStatus is at_or_over_quota', async () => {
       const addMessageToDM = jest.fn()
       const wrapper = setup({ enableBillingGate: true, quotaStatus: 'at_or_over_quota', addMessageToDM })

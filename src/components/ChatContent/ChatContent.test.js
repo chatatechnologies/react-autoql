@@ -946,3 +946,39 @@ describe('deleting a message removes its query from the session context', () => 
     expect(onReady).toHaveBeenCalled()
   })
 })
+
+describe('Auto Analyze status lines', () => {
+  const getStatus = (wrapper) => wrapper.find('[data-test="chat-content-thinking-text"]')
+
+  test('shows the latest status line beside the dots while Auto Analyze runs', () => {
+    const wrapper = setup()
+    const instance = wrapper.instance()
+
+    instance.setGeneratingSummary(true)
+    wrapper.update()
+    expect(wrapper.find('.chat-content-thinking-indicator').exists()).toBe(true)
+    expect(getStatus(wrapper).exists()).toBe(false)
+
+    instance.setSummaryStatus({ text: 'Reading the dataset…', phase: 'planning' })
+    wrapper.update()
+    expect(getStatus(wrapper).text()).toBe('Reading the dataset…')
+
+    instance.setSummaryStatus({ text: 'Writing the summary…', phase: 'answering' })
+    wrapper.update()
+    expect(getStatus(wrapper).text()).toBe('Writing the summary…')
+  })
+
+  test('clears the line when the run ends, and ignores lines after it', () => {
+    const wrapper = setup()
+    const instance = wrapper.instance()
+
+    instance.setGeneratingSummary(true)
+    instance.setSummaryStatus({ text: 'Reading the dataset…' })
+    instance.setGeneratingSummary(false)
+    instance.setSummaryStatus({ text: 'Late line' })
+    instance.setGeneratingSummary(true)
+    wrapper.update()
+
+    expect(getStatus(wrapper).exists()).toBe(false)
+  })
+})

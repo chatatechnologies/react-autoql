@@ -32,6 +32,8 @@
     p {
       margin-top: 16px;
       color: var(--react-autoql-text-color-secondary);
+      text-align: center;
+      animation: summary-modal-loading-text-in 0.3s ease;
     }
   }
 
@@ -172,5 +174,21 @@
   .summary-modal-footer-with-feedback {
     padding: 16px 24px;
     border-top: 1px solid var(--react-autoql-border-color);
+  }
+}
+
+@keyframes summary-modal-loading-text-in {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .summary-modal-loading-text {
+    animation: none !important;
   }
 }

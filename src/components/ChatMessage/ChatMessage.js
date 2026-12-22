@@ -174,6 +174,7 @@ export class ChatMessage extends React.Component {
     onMessageResize: PropTypes.func,
     drilldownFilters: PropTypes.arrayOf(PropTypes.shape({})),
     setGeneratingSummary: PropTypes.func,
+    setSummaryStatus: PropTypes.func,
     enableMagicWand: PropTypes.bool,
     showMagicWandQuoteButton: PropTypes.bool,
     enableBillingGate: PropTypes.bool,
@@ -763,6 +764,7 @@ export class ChatMessage extends React.Component {
         interpretation: this.props.response.data.data.interpretation,
         queryId: this.props.response.data.data.query_id,
         authentication: this.props.authentication,
+        onStatus: this.props.setSummaryStatus,
       })
 
       if (summary) {
@@ -970,6 +972,7 @@ export class ChatMessage extends React.Component {
         interpretation: responseData.interpretation,
         queryId: responseData.query_id,
         authentication: this.props.authentication,
+        onStatus: this.props.setSummaryStatus,
       })
 
       if (focusedSummary) {

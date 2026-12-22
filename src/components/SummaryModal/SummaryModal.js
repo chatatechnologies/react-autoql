@@ -34,6 +34,8 @@ export default class SummaryModal extends React.Component {
       focusError: null,
       billingGateState: null,
       queryId: null,
+      // The latest status line the agent streamed while this analysis runs.
+      statusText: null,
     }
   }
 
@@ -89,6 +91,7 @@ export default class SummaryModal extends React.Component {
         focusPromptUsed: focusPrompt,
         focusError: null,
         billingGateState: null,
+        statusText: null,
         queryId: this.props.summarizeWithoutQueryID ? null : this.props.queryResponse?.data?.data?.query_id || null,
       })
 
@@ -132,7 +135,22 @@ export default class SummaryModal extends React.Component {
       return
     }
 
-    this.setState({ isGenerating: true, focusError: null, billingGateState: null, focusPromptUsed: promptToUse })
+    this.setState({
+      isGenerating: true,
+      focusError: null,
+      billingGateState: null,
+      focusPromptUsed: promptToUse,
+      statusText: null,
+    })
+
+    // Status lines from an earlier run (e.g. before the modal was closed and reopened) are dropped.
+    const runId = (this.analyzeRunId = (this.analyzeRunId || 0) + 1)
+    const onStatus = (status) => {
+      const text = typeof status?.text === 'string' ? status.text.trim() : ''
+      if (runId === this.analyzeRunId && text) {
+        this.safeSetState({ statusText: text })
+      }
+    }
 
     try {
       // Get filtered data from QueryOutput's tableData (already filtered)
@@ -147,6 +165,7 @@ export default class SummaryModal extends React.Component {
         // Rows from somewhere other than a live query (e.g. a data alert notification) have no query of their own
         queryId: this.props.summarizeWithoutQueryID ? undefined : queryResponse.data.data.query_id,
         authentication: this.props.authentication,
+        onStatus,
       })
 
       if (summary) {
@@ -176,7 +195,7 @@ export default class SummaryModal extends React.Component {
         this.props.onErrorCallback?.(errorMessage)
       }
     } finally {
-      this.safeSetState({ isGenerating: false })
+      this.safeSetState({ isGenerating: false, statusText: null })
     }
   }
 
@@ -216,7 +235,16 @@ export default class SummaryModal extends React.Component {
       return (
         <div className='summary-modal-loading'>
           <LoadingDots />
-          <p>Analyzing data...</p>
+          {/* The agent's status lines ("Fetching data…") as they come, as the data agent shows them.
+              Keyed so each new line fades in. */}
+          <p
+            key={this.state.statusText || 'default'}
+            className='summary-modal-loading-text'
+            aria-live='polite'
+            data-test='summary-modal-loading-text'
+          >
+            {this.state.statusText || 'Analyzing data...'}
+          </p>
         </div>
       )
     }

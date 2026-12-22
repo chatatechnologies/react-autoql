@@ -230,3 +230,58 @@ describe('summarizeWithoutQueryID', () => {
     expect(instance.state.billingGateState).toBe('over_quota')
   })
 })
+
+describe('status lines while analyzing', () => {
+  beforeEach(() => {
+    analyzeDataset.mockReset()
+  })
+
+  const getLoadingText = (wrapper) => wrapper.find('[data-test="summary-modal-loading-text"]').text()
+
+  test('shows each status line the agent streams, then the summary', async () => {
+    let report
+    let finish
+    analyzeDataset.mockImplementation(({ onStatus }) => {
+      report = onStatus
+      return new Promise((resolve) => (finish = resolve))
+    })
+    const wrapper = setup()
+    const run = wrapper.instance().handleGenerateSummary()
+
+    wrapper.update()
+    expect(getLoadingText(wrapper)).toBe('Analyzing data...')
+
+    report({ text: 'Reading the dataset…', phase: 'planning' })
+    wrapper.update()
+    expect(getLoadingText(wrapper)).toBe('Reading the dataset…')
+
+    report({ text: 'Writing the summary…', phase: 'answering' })
+    wrapper.update()
+    expect(getLoadingText(wrapper)).toBe('Writing the summary…')
+
+    finish(answered('Great insights'))
+    await run
+    wrapper.update()
+    expect(wrapper.find('[data-test="summary-modal-loading-text"]').exists()).toBe(false)
+    expect(wrapper.instance().state.statusText).toBeNull()
+  })
+
+  test("drops an earlier run's status lines", async () => {
+    const reports = []
+    analyzeDataset.mockImplementation(({ onStatus }) => {
+      reports.push(onStatus)
+      return new Promise(() => {})
+    })
+    const wrapper = setup()
+    wrapper.instance().handleGenerateSummary()
+    wrapper.instance().handleGenerateSummary()
+
+    reports[0]({ text: 'Old run line' })
+    wrapper.update()
+    expect(getLoadingText(wrapper)).toBe('Analyzing data...')
+
+    reports[1]({ text: 'New run line' })
+    wrapper.update()
+    expect(getLoadingText(wrapper)).toBe('New run line')
+  })
+})

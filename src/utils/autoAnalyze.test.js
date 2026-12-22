@@ -125,6 +125,22 @@ describe('runAutoAnalyze', () => {
     )
   })
 
+  test('passes each streamed status line to onStatus', async () => {
+    const onStatus = jest.fn()
+    const analyze = jest.fn(async ({ onStatus: report }) => {
+      report({ text: 'Reading the dataset…', phase: 'planning' })
+      report({ text: 'Writing the summary…', phase: 'answering' })
+      return { sessionId: 's_1', responseItems: [{ type: 'text', data: { text: 'Up 10%.' } }] }
+    })
+
+    await runAutoAnalyze({ ...base, analyze, onStatus })
+
+    expect(onStatus.mock.calls).toStrictEqual([
+      [{ text: 'Reading the dataset…', phase: 'planning' }],
+      [{ text: 'Writing the summary…', phase: 'answering' }],
+    ])
+  })
+
   test('rejects with the response body, so billing errors are still recognised', async () => {
     const body = {
       message: 'Usage ceiling reached',
