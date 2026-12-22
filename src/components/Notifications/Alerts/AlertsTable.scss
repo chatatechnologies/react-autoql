@@ -1,0 +1,439 @@
+// Alerts table. Tokens and values follow STYLES.md: surface = secondary background, hairline
+// border and the panel shadow, radius 12; rows use the menu-row hover; type from the type table.
+
+.react-autoql-alerts-table {
+  // Secondary text: primary text at 68%, readable in light and dark themes
+  --react-autoql-alerts-text-muted: var(--react-autoql-text-color-secondary, #6b6b6b);
+  --react-autoql-alerts-text-muted: color-mix(
+    in srgb,
+    var(--react-autoql-text-color-primary, #343434) 68%,
+    transparent
+  );
+  --react-autoql-alerts-cell-padding: 0.875rem 1rem;
+  --react-autoql-alerts-wash: rgba(128, 134, 142, 0.16);
+  --react-autoql-alerts-accent-ring: rgba(
+    var(--react-autoql-accent-color-R, 38),
+    var(--react-autoql-accent-color-G, 167),
+    var(--react-autoql-accent-color-B, 223),
+    0.1
+  );
+
+  width: 100%;
+  font-family: var(--react-autoql-font-family);
+  font-size: 0.875rem;
+  color: var(--react-autoql-text-color-primary, #343434);
+
+  &:not(.is-narrow) {
+    background-color: var(--react-autoql-background-color-secondary, #fff);
+    border: 1px solid var(--react-autoql-border-color, rgba(0, 0, 0, 0.1));
+    border-radius: 12px;
+    box-shadow: 0 1px 2px var(--react-autoql-box-shadow-color, rgba(16, 24, 40, 0.04)),
+      0 8px 20px -8px var(--react-autoql-box-shadow-color, rgba(16, 24, 40, 0.08));
+    overflow: hidden;
+  }
+
+  button {
+    font-family: inherit;
+  }
+}
+
+.react-autoql-alerts-table-scroll {
+  overflow-x: auto;
+}
+
+.react-autoql-alerts-table-grid {
+  min-width: 860px;
+}
+
+.react-autoql-alerts-header,
+.react-autoql-alerts-row {
+  display: grid;
+  grid-template-columns: var(--react-autoql-alerts-columns);
+  align-items: center;
+
+  > div {
+    padding: var(--react-autoql-alerts-cell-padding);
+    min-width: 0;
+  }
+}
+
+.react-autoql-alerts-header {
+  background-color: rgba(128, 134, 142, 0.08);
+  border-bottom: 1px solid var(--react-autoql-border-color, rgba(0, 0, 0, 0.1));
+
+  > div {
+    padding-top: 0.625rem;
+    padding-bottom: 0.625rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    color: var(--react-autoql-alerts-text-muted);
+  }
+}
+
+.react-autoql-alerts-row {
+  border-bottom: 1px solid var(--react-autoql-border-color, rgba(0, 0, 0, 0.1));
+  transition: background-color 0.2s ease;
+
+  &:last-child {
+    border-bottom: none;
+  }
+
+  &.is-clickable {
+    cursor: pointer;
+  }
+
+  &:not(.is-skeleton):hover {
+    background-color: var(--react-autoql-hover-color, rgba(128, 134, 142, 0.08));
+  }
+}
+
+// A paused alert recedes; its title stays readable so it can still be found
+.react-autoql-alerts-row.is-off,
+.react-autoql-alerts-card.is-off {
+  .react-autoql-alerts-muted,
+  .react-autoql-alerts-state,
+  .react-autoql-alerts-message,
+  dd {
+    opacity: 0.7;
+  }
+}
+
+.react-autoql-alerts-title-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.react-autoql-alerts-title {
+  font-size: 0.875rem;
+  font-weight: 600;
+  letter-spacing: -0.008em;
+  color: var(--react-autoql-text-color-primary, #343434);
+  overflow-wrap: anywhere;
+}
+
+button.react-autoql-alerts-title {
+  padding: 0;
+  border: none;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+  border-radius: 4px;
+  transition: color 0.2s ease;
+
+  &:hover {
+    color: var(--react-autoql-accent-color, #26a7df);
+  }
+
+  &:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px var(--react-autoql-accent-color, #26a7df);
+  }
+}
+
+.react-autoql-alerts-message {
+  font-size: 0.8125rem;
+  color: var(--react-autoql-alerts-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.react-autoql-alerts-muted {
+  color: var(--react-autoql-alerts-text-muted);
+}
+
+.react-autoql-alerts-nowrap {
+  white-space: nowrap;
+}
+
+// State: icon + label, coloured only for states that need attention
+.react-autoql-alerts-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+
+  .react-autoql-alerts-state-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: default;
+  }
+
+  .react-autoql-icon {
+    display: flex;
+    line-height: 1;
+    font-size: 0.9375rem;
+  }
+
+  &.is-error {
+    color: var(--react-autoql-danger-color, #ca0b00);
+  }
+  &.is-triggered {
+    color: var(--react-autoql-warning-color, #ffcc00);
+  }
+  &.is-live {
+    color: var(--react-autoql-success-color, #2ecc40);
+  }
+  &.is-scheduled .react-autoql-icon,
+  &.is-ready .react-autoql-icon {
+    color: var(--react-autoql-alerts-text-muted);
+  }
+  // Keep the label legible; the icon carries the colour
+  &.is-triggered .react-autoql-alerts-state-label > span,
+  &.is-live .react-autoql-alerts-state-label > span {
+    color: var(--react-autoql-text-color-primary, #343434);
+  }
+}
+
+// Icon-only discs: restart, actions trigger
+.react-autoql-alerts-restart-btn,
+.react-autoql-alert-actions-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--react-autoql-alerts-text-muted);
+  cursor: pointer;
+  transition: background-color 0.2s ease, color 0.2s ease;
+
+  &:hover:not(:disabled),
+  &.is-open {
+    background-color: var(--react-autoql-alerts-wash);
+    color: var(--react-autoql-text-color-primary, #343434);
+  }
+
+  &:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px var(--react-autoql-accent-color, #26a7df);
+  }
+
+  &:disabled {
+    cursor: default;
+  }
+}
+
+.react-autoql-alerts-restart-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  font-size: 0.875rem;
+}
+
+.react-autoql-alert-actions-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  font-size: 1.125rem;
+}
+
+.react-autoql-alerts-actions-cell {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.react-autoql-alerts-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+
+  .react-autoql-switch-container {
+    margin: 0;
+  }
+}
+
+.react-autoql-alerts-toggle-label {
+  font-size: 0.8125rem;
+  color: var(--react-autoql-alerts-text-muted);
+}
+
+// Narrow layout: stacked cards
+.react-autoql-alerts-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.react-autoql-alerts-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 0.875rem 1rem;
+  background-color: var(--react-autoql-background-color-secondary, #fff);
+  border: 1px solid var(--react-autoql-border-color, rgba(0, 0, 0, 0.1));
+  border-radius: 8px;
+  box-shadow: 0 1px 1px var(--react-autoql-box-shadow-color, rgba(16, 24, 40, 0.04)),
+    0 2px 6px -3px var(--react-autoql-box-shadow-color, rgba(16, 24, 40, 0.07));
+
+  &.is-clickable {
+    cursor: pointer;
+  }
+
+  &.is-skeleton {
+    gap: 10px;
+  }
+}
+
+.react-autoql-alerts-card-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.react-autoql-alerts-card-meta {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 10px 16px;
+  margin: 0;
+
+  dt {
+    margin-bottom: 2px;
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    color: var(--react-autoql-alerts-text-muted);
+  }
+
+  dd {
+    margin: 0;
+  }
+}
+
+.react-autoql-alerts-card-footer {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 10px;
+  border-top: 1px solid var(--react-autoql-border-color, rgba(0, 0, 0, 0.1));
+}
+
+.react-autoql-alerts-empty {
+  padding: 3rem 1rem;
+  text-align: center;
+  color: var(--react-autoql-alerts-text-muted);
+}
+
+// Skeletons
+.react-autoql-alerts-skeleton {
+  display: block;
+  height: 12px;
+  width: 80%;
+  border-radius: 6px;
+  background-color: rgba(128, 134, 142, 0.16);
+  animation: react-autoql-alerts-pulse 1.4s ease-in-out infinite;
+
+  &.is-medium {
+    width: 60%;
+  }
+  &.is-short {
+    width: 40%;
+  }
+}
+
+@keyframes react-autoql-alerts-pulse {
+  50% {
+    opacity: 0.5;
+  }
+}
+
+// Actions menu (portalled, so it inherits nothing: restate font and colours)
+.react-autoql-alert-actions-popover {
+  z-index: 10000;
+}
+
+.react-autoql-alert-actions-menu {
+  display: flex;
+  flex-direction: column;
+  min-width: 220px;
+  padding: 4px;
+  font-family: var(--react-autoql-font-family);
+  font-size: 0.875rem;
+  letter-spacing: 0.04em;
+  color: var(--react-autoql-text-color-primary, #343434);
+  background-color: var(--react-autoql-background-color-secondary, #fff);
+}
+
+.react-autoql-alert-actions-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.2s ease, color 0.2s ease;
+
+  .react-autoql-icon {
+    display: flex;
+    line-height: 1;
+    font-size: 1rem;
+    color: var(--react-autoql-alerts-text-muted);
+  }
+
+  &:hover,
+  &:focus-visible {
+    outline: none;
+    background-color: var(--react-autoql-hover-color, rgba(128, 134, 142, 0.12));
+  }
+
+  &.is-danger,
+  &.is-danger .react-autoql-icon {
+    color: var(--react-autoql-danger-color, #ca0b00);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .react-autoql-alerts-table *,
+  .react-autoql-alert-actions-menu * {
+    transition: none !important;
+  }
+  .react-autoql-alerts-skeleton {
+    animation: none;
+  }
+}
+
+.react-autoql-alert-actions-anchor {
+  display: inline-flex;
+}
+
+// Group heading (e.g. a project): a shaded band so it reads as a section, not another row
+.react-autoql-alerts-group > div,
+.react-autoql-alerts-table.is-narrow .react-autoql-alerts-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.react-autoql-alerts-group {
+  background-color: rgba(128, 134, 142, 0.1);
+  border-bottom: 1px solid var(--react-autoql-border-color, rgba(0, 0, 0, 0.1));
+
+  > div {
+    padding: 0.625rem 1rem;
+  }
+}
+
+.react-autoql-alerts-table.is-narrow .react-autoql-alerts-group {
+  margin-top: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border: none;
+  border-radius: 6px;
+}
+
+.react-autoql-alerts-group-label {
+  font-size: 0.875rem;
+  font-weight: 600;
+  letter-spacing: -0.008em;
+  color: var(--react-autoql-text-color-primary, #343434);
+}

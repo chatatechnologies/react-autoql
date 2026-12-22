@@ -1,0 +1,196 @@
+// MyAlerts / BrowseAlerts page chrome: toolbar, label chips, label details. Values from STYLES.md.
+
+.react-autoql-alerts {
+  // Secondary text: primary text at 68%, readable in light and dark themes
+  --react-autoql-alerts-text-muted: var(--react-autoql-text-color-secondary, #6b6b6b);
+  --react-autoql-alerts-text-muted: color-mix(
+    in srgb,
+    var(--react-autoql-text-color-primary, #343434) 68%,
+    transparent
+  );
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  width: 100%;
+  font-family: var(--react-autoql-font-family);
+  color: var(--react-autoql-text-color-primary, #343434);
+}
+
+.react-autoql-alerts-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+
+  .react-autoql-alerts-search {
+    flex: 0 1 300px;
+    min-width: 200px;
+  }
+
+  .react-autoql-alerts-filter {
+    flex: 0 0 auto;
+  }
+
+  // Input and Select pad their own wrappers (2px 5px) for forms; in a toolbar that padding
+  // stacks with the gap, so the toolbar's 8px gap is the only space between controls
+  .react-autoql-input-and-label-container,
+  .react-autoql-select-and-label {
+    padding: 0;
+    margin: 0;
+  }
+
+  // Input and Select nest their rules three classes deep (container › input-container › input),
+  // so these overrides repeat that chain under the toolbar to win over them.
+  .react-autoql-input-and-label-container .react-autoql-input-container {
+    .react-autoql-input {
+      border-radius: 19px;
+      border-color: var(--react-autoql-border-color, rgba(0, 0, 0, 0.1));
+      padding-right: 14px;
+
+      &:focus {
+        border-color: var(--react-autoql-accent-color);
+      }
+
+      &::placeholder {
+        font-style: normal;
+      }
+    }
+
+    // Inset to sit inside the pill's curve
+    .react-autoql-input-icon {
+      left: 14px;
+    }
+  }
+
+  .react-autoql-select-and-label .react-autoql-select.outlined {
+    border-radius: 19px;
+    border-color: var(--react-autoql-border-color, rgba(0, 0, 0, 0.1));
+    padding: 0 14px;
+
+    // Quiet at rest, legible on hover: a wash instead of the accent border
+    &:hover {
+      color: var(--react-autoql-text-color-primary, #343434);
+      border-color: var(--react-autoql-border-color, rgba(0, 0, 0, 0.1));
+      background-color: rgba(128, 134, 142, 0.12);
+    }
+  }
+}
+
+.react-autoql-alerts-labels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+// A label names a selectable group, so it is a true pill (height / 2)
+.react-autoql-alerts-label-chip {
+  height: 30px;
+  padding: 0 14px;
+  border: 1px solid var(--react-autoql-border-color, rgba(0, 0, 0, 0.1));
+  border-radius: 15px;
+  background: transparent;
+  color: var(--react-autoql-alerts-text-muted);
+  font-family: inherit;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  letter-spacing: -0.008em;
+  cursor: pointer;
+  transition: background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease;
+
+  &:hover:not(.is-selected) {
+    background-color: rgba(128, 134, 142, 0.12);
+    color: var(--react-autoql-text-color-primary, #343434);
+  }
+
+  &.is-selected {
+    border-color: transparent;
+    background-color: rgba(
+      var(--react-autoql-accent-color-R, 38),
+      var(--react-autoql-accent-color-G, 167),
+      var(--react-autoql-accent-color-B, 223),
+      0.14
+    );
+    color: var(--react-autoql-accent-color, #26a7df);
+    font-weight: 600;
+  }
+
+  &:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px var(--react-autoql-accent-color, #26a7df);
+  }
+}
+
+.react-autoql-alerts-label-details {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  font-size: 0.875rem;
+  color: var(--react-autoql-alerts-text-muted);
+
+  p {
+    margin: 0;
+    max-width: 72ch;
+    overflow-wrap: anywhere;
+  }
+
+  a {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--react-autoql-accent-color, #26a7df);
+    text-decoration: none;
+
+    &:hover {
+      text-decoration: underline;
+    }
+  }
+
+  .react-autoql-icon {
+    display: flex;
+    line-height: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .react-autoql-alerts-label-chip {
+    transition: none;
+  }
+}
+
+// Refresh sits at the far end of the toolbar: an icon-only disc, chrome style (STYLES.md)
+.react-autoql-alerts-refresh-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  width: 32px;
+  height: 32px;
+  margin-left: auto;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--react-autoql-alerts-text-muted);
+  font-size: 1rem;
+  cursor: pointer;
+  transition: background-color 0.2s ease, color 0.2s ease;
+
+  &:hover:not(:disabled) {
+    background-color: rgba(128, 134, 142, 0.16);
+    color: var(--react-autoql-text-color-primary, #343434);
+  }
+
+  &:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px var(--react-autoql-accent-color, #26a7df);
+  }
+
+  &:disabled {
+    cursor: default;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
+  }
+}
