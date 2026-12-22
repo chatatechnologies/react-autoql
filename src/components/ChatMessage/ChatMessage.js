@@ -1,5 +1,6 @@
 import React from 'react'
 import PropTypes from 'prop-types'
+import { v4 as uuid } from 'uuid'
 import { isMobile } from 'react-device-detect'
 import {
   deepEqual,
@@ -753,8 +754,10 @@ export class ChatMessage extends React.Component {
 
     // Set loading state for this specific message
     this.setState({ isGeneratingSummary: true, focusError: null, billingGateState: null })
-    // Also set loading state in parent ChatContent to show loading dots at bottom
-    this.props.setGeneratingSummary?.(true)
+    // Also set loading state in parent ChatContent to show loading dots at bottom. The run's id
+    // keeps its loading state and status lines its own when another message's run overlaps it.
+    const runId = uuid()
+    this.props.setGeneratingSummary?.(true, runId)
 
     try {
       // Get filtered data from QueryOutput's tableData (already filtered)
@@ -773,7 +776,7 @@ export class ChatMessage extends React.Component {
         interpretation: this.props.response.data.data.interpretation,
         queryId: this.props.response.data.data.query_id,
         authentication: this.props.authentication,
-        onStatus: this.props.setSummaryStatus,
+        onStatus: (status) => this.props.setSummaryStatus?.(status, runId),
       })
 
       if (items.length) {
@@ -848,8 +851,8 @@ export class ChatMessage extends React.Component {
     } finally {
       // Clear loading state for this specific message
       this.setState({ isGeneratingSummary: false })
-      // Clear loading state in parent
-      this.props.setGeneratingSummary?.(false)
+      // Clear this run's loading state in parent
+      this.props.setGeneratingSummary?.(false, runId)
     }
   }
 
@@ -975,7 +978,8 @@ export class ChatMessage extends React.Component {
 
     // Set loading state and clear any previous errors
     this.setState({ isFocusingSummary: true, focusError: null, billingGateState: null })
-    this.props.setGeneratingSummary?.(true)
+    const runId = uuid()
+    this.props.setGeneratingSummary?.(true, runId)
 
     try {
       const { items: focusedItems } = await runAutoAnalyze({
@@ -986,7 +990,7 @@ export class ChatMessage extends React.Component {
         interpretation: responseData.interpretation,
         queryId: responseData.query_id,
         authentication: this.props.authentication,
-        onStatus: this.props.setSummaryStatus,
+        onStatus: (status) => this.props.setSummaryStatus?.(status, runId),
       })
 
       if (focusedItems.length) {
@@ -1030,7 +1034,7 @@ export class ChatMessage extends React.Component {
     } finally {
       // Clear loading state
       this.setState({ isFocusingSummary: false })
-      this.props.setGeneratingSummary?.(false)
+      this.props.setGeneratingSummary?.(false, runId)
     }
   }
 
@@ -1177,6 +1181,11 @@ export class ChatMessage extends React.Component {
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' && !e.shiftKey) {
                       e.preventDefault()
+                      // Enter does what the Auto Analyze button does, so not while it's disabled
+                      // (e.g. while another answer is being analyzed).
+                      if (isDisabled) {
+                        return
+                      }
                       this.handleGenerateSummary()
                       closePopover()
                     } else {

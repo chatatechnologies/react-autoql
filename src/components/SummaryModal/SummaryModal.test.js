@@ -326,3 +326,56 @@ describe('tables in the analysis', () => {
     expect(wrapper.find('SummaryContent').prop('items')).toBe(wrapper.instance().state.summaryItems)
   })
 })
+
+describe('closing the modal', () => {
+  beforeEach(() => {
+    jest.useFakeTimers()
+    analyzeDataset.mockReset()
+  })
+  afterEach(() => jest.useRealTimers())
+
+  test('within 100 ms of opening, sends no analysis', () => {
+    const wrapper = setup({ isOpen: false })
+    wrapper.setProps({ isOpen: true })
+    wrapper.setProps({ isOpen: false })
+
+    jest.advanceTimersByTime(200)
+
+    expect(analyzeDataset).not.toHaveBeenCalled()
+  })
+
+  test('stops an analysis under way, and its answer is not shown when the modal opens again', async () => {
+    let finishFirst
+    let firstSignal
+    analyzeDataset.mockImplementationOnce(({ signal }) => {
+      firstSignal = signal
+      return new Promise((resolve) => (finishFirst = resolve))
+    })
+    const wrapper = setup({ isOpen: false })
+    wrapper.setProps({ isOpen: true })
+    jest.advanceTimersByTime(100)
+    expect(analyzeDataset).toHaveBeenCalledTimes(1)
+
+    wrapper.setProps({ isOpen: false })
+    expect(firstSignal.aborted).toBe(true)
+    expect(wrapper.instance().state.isGenerating).toBe(false)
+
+    // Reopened: a new run starts, then the first run's answer arrives late.
+    let finishSecond
+    analyzeDataset.mockImplementationOnce(() => new Promise((resolve) => (finishSecond = resolve)))
+    wrapper.setProps({ isOpen: true })
+    jest.advanceTimersByTime(100)
+    expect(analyzeDataset).toHaveBeenCalledTimes(2)
+
+    finishFirst(answered('Old answer'))
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(wrapper.instance().state.summary).toBeNull()
+    expect(wrapper.instance().state.isGenerating).toBe(true)
+
+    finishSecond(answered('New answer'))
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(wrapper.instance().state.summary).toBe('New answer')
+  })
+})

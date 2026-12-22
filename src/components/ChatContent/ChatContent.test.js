@@ -968,6 +968,31 @@ describe('Auto Analyze status lines', () => {
     expect(getStatus(wrapper).text()).toBe('Writing the summary…')
   })
 
+  test("overlapping runs keep their own loading state and status lines", () => {
+    const wrapper = setup()
+    const instance = wrapper.instance()
+
+    instance.setGeneratingSummary(true, 'first')
+    instance.setGeneratingSummary(true, 'second')
+    instance.setSummaryStatus({ text: 'Second run line' }, 'second')
+
+    // The first run ending leaves the second one's dots and line alone.
+    instance.setGeneratingSummary(false, 'first')
+    wrapper.update()
+    expect(instance.state.isGeneratingSummary).toBe(true)
+    expect(getStatus(wrapper).text()).toBe('Second run line')
+
+    // A line from the run that ended isn't shown.
+    instance.setSummaryStatus({ text: 'First run late line' }, 'first')
+    wrapper.update()
+    expect(getStatus(wrapper).text()).toBe('Second run line')
+
+    instance.setGeneratingSummary(false, 'second')
+    wrapper.update()
+    expect(instance.state.isGeneratingSummary).toBe(false)
+    expect(getStatus(wrapper).exists()).toBe(false)
+  })
+
   test('clears the line when the run ends, and ignores lines after it', () => {
     const wrapper = setup()
     const instance = wrapper.instance()

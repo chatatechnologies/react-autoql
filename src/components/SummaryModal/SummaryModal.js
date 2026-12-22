@@ -106,12 +106,24 @@ export default class SummaryModal extends React.Component {
       this.generateSummaryTimeout = setTimeout(() => {
         this.handleGenerateSummary(focusPrompt)
       }, 100)
+    } else if (!this.props.isOpen && prevProps.isOpen) {
+      // Closed: an analysis that hasn't been sent yet isn't, and one under way is stopped
+      // and its answer ignored, so it can't land in the modal the next time it opens.
+      this.cancelAnalysis()
+      this.setState({ isGenerating: false, statusText: null })
     }
   }
 
   componentWillUnmount = () => {
     this._isMounted = false
+    this.cancelAnalysis()
+  }
+
+  cancelAnalysis = () => {
     clearTimeout(this.generateSummaryTimeout)
+    this.analyzeRunId = (this.analyzeRunId || 0) + 1
+    this.analyzeController?.abort()
+    this.analyzeController = null
   }
 
   safeSetState = (state) => {
@@ -148,11 +160,16 @@ export default class SummaryModal extends React.Component {
       statusText: null,
     })
 
-    // Status lines from an earlier run (e.g. before the modal was closed and reopened) are dropped.
+    // Only the latest run's status lines and answer are shown: an earlier one (e.g. from
+    // before the modal was closed and reopened) is stopped and anything it sends dropped.
+    this.analyzeController?.abort()
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
+    this.analyzeController = controller
     const runId = (this.analyzeRunId = (this.analyzeRunId || 0) + 1)
+    const isCurrentRun = () => runId === this.analyzeRunId
     const onStatus = (status) => {
       const text = typeof status?.text === 'string' ? status.text.trim() : ''
-      if (runId === this.analyzeRunId && text) {
+      if (isCurrentRun() && text) {
         this.safeSetState({ statusText: text })
       }
     }
@@ -170,8 +187,13 @@ export default class SummaryModal extends React.Component {
         // Rows from somewhere other than a live query (e.g. a data alert notification) have no query of their own
         queryId: this.props.summarizeWithoutQueryID ? undefined : queryResponse.data.data.query_id,
         authentication: this.props.authentication,
+        signal: controller?.signal,
         onStatus,
       })
+
+      if (!isCurrentRun()) {
+        return
+      }
 
       if (items.length) {
         this.safeSetState({
@@ -187,6 +209,10 @@ export default class SummaryModal extends React.Component {
         this.props.onErrorCallback?.(displayMessage)
       }
     } catch (error) {
+      if (!isCurrentRun() || error?.isCancelled) {
+        return
+      }
+
       const gateState = this.props.enableBillingGate ? getMagicWandBillingErrorState(error) : null
       if (gateState) {
         this.safeSetState({ billingGateState: gateState })
@@ -201,7 +227,11 @@ export default class SummaryModal extends React.Component {
         this.props.onErrorCallback?.(errorMessage)
       }
     } finally {
-      this.safeSetState({ isGenerating: false, statusText: null })
+      // A newer run owns the loading state now.
+      if (isCurrentRun()) {
+        this.analyzeController = null
+        this.safeSetState({ isGenerating: false, statusText: null })
+      }
     }
   }
 

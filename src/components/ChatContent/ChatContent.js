@@ -91,8 +91,8 @@ export default class ChatContent extends React.Component {
       isDrilldownRunning: false,
       isInputDisabled: false,
       isGeneratingSummary: false,
-      // The latest status line Auto Analyze streamed while it runs, shown by the dots.
-      summaryStatusText: null,
+      // The latest status line an Auto Analyze run streamed ({ text, runId }), shown by the dots.
+      summaryStatus: null,
       isAtBottom: true,
       // Filter lock (see ownsFilterLock). lockedFilters/hasFilters are populated
       // by onFilterChange once FilterLockPopover fetches on mount.
@@ -1775,17 +1775,30 @@ export default class ChatContent extends React.Component {
     )
   }
 
-  // Each run starts and ends with no status line, so one run's last line never shows on the next.
-  setGeneratingSummary = (isGenerating) => {
+  // Auto Analyze runs from different answers can overlap, so each is tracked by its id: it's
+  // generating while any run is, and a run's status line goes when that run ends, not another.
+  activeSummaryRuns = new Set()
+
+  setGeneratingSummary = (isGenerating, runId = 'default') => {
+    if (isGenerating) {
+      this.activeSummaryRuns.add(runId)
+    } else {
+      this.activeSummaryRuns.delete(runId)
+    }
+
     if (this._isMounted) {
-      this.setState({ isGeneratingSummary: isGenerating, summaryStatusText: null })
+      this.setState((state) => ({
+        isGeneratingSummary: this.activeSummaryRuns.size > 0,
+        summaryStatus: state.summaryStatus?.runId === runId ? null : state.summaryStatus,
+      }))
     }
   }
 
-  setSummaryStatus = (status) => {
+  // Lines from a run that has ended are dropped.
+  setSummaryStatus = (status, runId = 'default') => {
     const text = typeof status?.text === 'string' ? status.text.trim() : ''
-    if (this._isMounted && this.state.isGeneratingSummary && text) {
-      this.setState({ summaryStatusText: text })
+    if (this._isMounted && this.activeSummaryRuns.has(runId) && text) {
+      this.setState({ summaryStatus: { text, runId } })
     }
   }
 
@@ -2069,14 +2082,14 @@ export default class ChatContent extends React.Component {
                     <LoadingDots />
                     {/* Auto Analyze's status lines, as the data agent shows them. Keyed so each
                         new line fades in rather than swapping silently. */}
-                    {this.state.isGeneratingSummary && !!this.state.summaryStatusText && (
+                    {this.state.isGeneratingSummary && !!this.state.summaryStatus?.text && (
                       <span
-                        key={this.state.summaryStatusText}
+                        key={this.state.summaryStatus.text}
                         className='chat-content-thinking-text'
                         aria-live='polite'
                         data-test='chat-content-thinking-text'
                       >
-                        {this.state.summaryStatusText}
+                        {this.state.summaryStatus.text}
                       </span>
                     )}
                   </div>

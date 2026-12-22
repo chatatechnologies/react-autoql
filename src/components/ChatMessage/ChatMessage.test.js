@@ -264,6 +264,41 @@ describe('billing gate (enableBillingGate)', () => {
       expect(addMessageToDM.mock.calls[0][0].summaryItems).toHaveLength(1)
     })
 
+    test('gives the run an id of its own for its loading state and status lines', async () => {
+      analyzeDataset.mockImplementation(async ({ onStatus }) => {
+        onStatus({ text: 'Reading the dataset…' })
+        return { sessionId: 's_1', responseItems: [{ type: 'text', data: { text: 'Great insights' } }] }
+      })
+      const setGeneratingSummary = jest.fn()
+      const setSummaryStatus = jest.fn()
+      const wrapper = setup({ setGeneratingSummary, setSummaryStatus, addMessageToDM: jest.fn() })
+
+      await wrapper.instance().handleGenerateSummary()
+
+      const runId = setGeneratingSummary.mock.calls[0][1]
+      expect(typeof runId).toBe('string')
+      expect(setGeneratingSummary.mock.calls).toStrictEqual([
+        [true, runId],
+        [false, runId],
+      ])
+      expect(setSummaryStatus).toHaveBeenCalledWith({ text: 'Reading the dataset…' }, runId)
+    })
+
+    test("Enter in the popover doesn't start a run while the button is disabled", () => {
+      const wrapper = setup({ enableMagicWand: true, isResponse: true, isChataThinking: true })
+      const instance = wrapper.instance()
+      const run = jest.spyOn(instance, 'handleGenerateSummary').mockImplementation(() => {})
+      const closePopover = jest.fn()
+
+      const footer = shallow(<div>{instance.renderSummaryFooter()}</div>)
+      const button = footer.find('[splitButton]').first()
+      const popover = button.prop('splitButton').popoverContent({ closePopover })
+      popover.props.onKeyDown({ key: 'Enter', shiftKey: false, preventDefault: () => {} })
+
+      expect(run).not.toHaveBeenCalled()
+      expect(closePopover).not.toHaveBeenCalled()
+    })
+
     test('streams each status line to setSummaryStatus', async () => {
       analyzeDataset.mockImplementation(async ({ onStatus }) => {
         onStatus({ text: 'Reading the dataset…', phase: 'planning' })
@@ -274,7 +309,7 @@ describe('billing gate (enableBillingGate)', () => {
 
       await wrapper.instance().handleGenerateSummary()
 
-      expect(setSummaryStatus).toHaveBeenCalledWith({ text: 'Reading the dataset…', phase: 'planning' })
+      expect(setSummaryStatus).toHaveBeenCalledWith({ text: 'Reading the dataset…', phase: 'planning' }, expect.any(String))
     })
 
     test('streams status lines while focusing a summary too', async () => {
@@ -288,7 +323,7 @@ describe('billing gate (enableBillingGate)', () => {
 
       await wrapper.instance().handleFocusSummary()
 
-      expect(setSummaryStatus).toHaveBeenCalledWith({ text: 'Focusing on the West region…', phase: 'answering' })
+      expect(setSummaryStatus).toHaveBeenCalledWith({ text: 'Focusing on the West region…', phase: 'answering' }, expect.any(String))
     })
 
     test('proactively blocks and notifies via addMessageToDM when quotaStatus is at_or_over_quota', async () => {
