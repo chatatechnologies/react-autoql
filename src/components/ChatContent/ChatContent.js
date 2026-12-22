@@ -2010,6 +2010,7 @@ export default class ChatContent extends React.Component {
                       drilldownFilters={message.drilldownFilters}
                       summaryResponseData={message.summaryResponseData}
                       focusPromptUsed={message.focusPromptUsed}
+                      summaryItems={message.summaryItems}
                       onErrorCallback={this.props.onErrorCallback}
                       enableCyclicalDates={this.props.enableCyclicalDates}
                       onSuccessAlert={this.props.onSuccessAlert}

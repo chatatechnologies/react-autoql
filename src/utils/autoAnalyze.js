@@ -70,9 +70,41 @@ export const buildAnalyzeDatasetRequest = ({ focusPrompt, rows, columns, text, i
   }
 }
 
-// The summary is the agent's text items as one Markdown document. Table items are
-// left out: the summary renders Markdown without table support, and the old summary
-// never had tables.
+const isTextItem = (item) => item?.type === 'text' && typeof item?.data?.text === 'string' && !!item.data.text.trim()
+const isTableItem = (item) =>
+  item?.type === 'table' && Array.isArray(item?.data?.columns) && Array.isArray(item?.data?.rows)
+
+// What the analysis shows, in the order the agent wrote it: its text (Markdown) and its
+// tables ({ columns, rows }, the data agent's table format, drawn the way the data agent
+// draws them). Anything else the agent sends isn't part of the analysis.
+export const getAnalysisItems = (responseItems = []) =>
+  (Array.isArray(responseItems) ? responseItems : [])
+    .filter((item) => isTextItem(item) || isTableItem(item))
+    .map((item, index) => ({
+      id: item.id ?? `analysis-item-${index}`,
+      type: item.type,
+      data: item.type === 'text' ? { text: item.data.text.trim() } : { columns: item.data.columns, rows: item.data.rows },
+    }))
+
+const toMarkdownCell = (value) =>
+  (value === null || value === undefined ? '' : `${value}`).replace(/\|/g, '\\|').replace(/\r?\n/g, ' ')
+
+const getTableMarkdown = ({ columns = [], rows = [] }) => {
+  const header = columns.map((column, index) => toMarkdownCell(column?.display_name ?? column?.name ?? `Column ${index + 1}`))
+  return [
+    `| ${header.join(' | ')} |`,
+    `| ${header.map(() => '---').join(' | ')} |`,
+    ...rows.map((row) => `| ${columns.map((_, index) => toMarkdownCell(row?.[index])).join(' | ')} |`),
+  ].join('\n')
+}
+
+// The whole analysis as one Markdown document, its tables as GitHub tables: what a Data
+// Messenger message keeps as its content, so it says everything the analysis did.
+export const getAnalysisMarkdown = (items = []) =>
+  items.map((item) => (item.type === 'table' ? getTableMarkdown(item.data) : item.data?.text)).filter(Boolean).join('\n\n')
+
+// The analysis's text alone, as one Markdown document: what Report Builder writes on
+// the page, whose editor has no tables.
 export const getAnalysisSummary = (responseItems = []) =>
   responseItems
     .filter((item) => item?.type === 'text' && typeof item?.data?.text === 'string' && item.data.text.trim())
@@ -80,7 +112,8 @@ export const getAnalysisSummary = (responseItems = []) =>
     .join('\n\n')
 
 /**
- * Resolves { summary, sessionId }; summary is '' when the agent wrote no text.
+ * Resolves { summary, items, sessionId }: summary is the text alone ('' when the agent
+ * wrote none), items the text and tables to show (empty when it sent neither).
  *
  * onStatus gets each status line the agent streams while it works ({ text, phase }),
  * the same lines the data agent shows ("Fetching data…").
@@ -112,7 +145,11 @@ export const runAutoAnalyze = async ({
 
   try {
     const result = await analyze({ question, datasets, authentication, signal, onStatus })
-    return { summary: getAnalysisSummary(result?.responseItems), sessionId: result?.sessionId ?? null }
+    return {
+      summary: getAnalysisSummary(result?.responseItems),
+      items: getAnalysisItems(result?.responseItems),
+      sessionId: result?.sessionId ?? null,
+    }
   } catch (error) {
     const body = error?.responseData && typeof error.responseData === 'object' ? error.responseData : {}
     throw {

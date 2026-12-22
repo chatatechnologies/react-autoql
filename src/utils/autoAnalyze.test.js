@@ -3,6 +3,8 @@ import {
   getAnalysisSummary,
   getAnalyzeColumns,
   getAnalysisObjectiveUsed,
+  getAnalysisItems,
+  getAnalysisMarkdown,
   runAutoAnalyze,
   DEFAULT_ANALYZE_QUESTION,
 } from './autoAnalyze'
@@ -108,6 +110,55 @@ describe('getAnalysisSummary', () => {
   })
 })
 
+describe('getAnalysisItems', () => {
+  const table = {
+    columns: [{ display_name: 'Region', type: 'STRING' }, { display_name: 'Sales', type: 'DOLLAR_AMT' }],
+    rows: [['West', 120], ['East', 80]],
+  }
+
+  test('keeps the text and the tables, in the order the agent sent them', () => {
+    const items = getAnalysisItems([
+      { id: 'a', type: 'text', data: { text: ' Sales rose. ' } },
+      { id: 'b', type: 'table', data: table },
+      { id: 'c', type: 'status', data: { text: 'Fetching data' } },
+      { id: 'd', type: 'text', data: { text: 'West led.' } },
+    ])
+
+    expect(items).toStrictEqual([
+      { id: 'a', type: 'text', data: { text: 'Sales rose.' } },
+      { id: 'b', type: 'table', data: table },
+      { id: 'd', type: 'text', data: { text: 'West led.' } },
+    ])
+  })
+
+  test('leaves out empty text and tables without columns or rows', () => {
+    expect(
+      getAnalysisItems([
+        { type: 'text', data: { text: '  ' } },
+        { type: 'table', data: { columns: [] } },
+        { type: 'table', data: { rows: [] } },
+      ]),
+    ).toStrictEqual([])
+    expect(getAnalysisItems(undefined)).toStrictEqual([])
+  })
+})
+
+describe('getAnalysisMarkdown', () => {
+  test('writes the text and the tables as one Markdown document', () => {
+    const markdown = getAnalysisMarkdown([
+      { type: 'text', data: { text: 'Sales rose.' } },
+      {
+        type: 'table',
+        data: { columns: [{ display_name: 'Region' }, { display_name: 'Note' }], rows: [['West', 'a|b'], ['East', null]] },
+      },
+    ])
+
+    expect(markdown).toBe(
+      ['Sales rose.', '', '| Region | Note |', '| --- | --- |', '| West | a\\|b |', '| East |  |'].join('\n'),
+    )
+  })
+})
+
 describe('getAnalysisObjectiveUsed', () => {
   test('is the objective asked, trimmed', () => {
     expect(getAnalysisObjectiveUsed('  Find anomalies  ')).toBe('Find anomalies')
@@ -132,11 +183,29 @@ describe('runAutoAnalyze', () => {
 
     await expect(runAutoAnalyze({ ...base, focusPrompt: 'trend', analyze })).resolves.toStrictEqual({
       summary: 'Up 10%.',
+      items: [{ id: 'analysis-item-0', type: 'text', data: { text: 'Up 10%.' } }],
       sessionId: 's_1',
     })
     expect(analyze).toHaveBeenCalledWith(
       expect.objectContaining({ question: 'trend', authentication: base.authentication }),
     )
+  })
+
+  test('returns the tables too, while the summary stays the text alone', async () => {
+    const table = { columns: [{ display_name: 'Region' }], rows: [['West']] }
+    const analyze = jest.fn().mockResolvedValue({
+      sessionId: 's_1',
+      responseItems: [
+        { id: 't1', type: 'text', data: { text: 'By region:' } },
+        { id: 't2', type: 'table', data: table },
+      ],
+    })
+
+    const result = await runAutoAnalyze({ ...base, analyze })
+
+    expect(result.summary).toBe('By region:')
+    expect(result.items.map((item) => item.type)).toStrictEqual(['text', 'table'])
+    expect(result.items[1].data).toStrictEqual(table)
   })
 
   test('passes each streamed status line to onStatus', async () => {

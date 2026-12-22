@@ -304,3 +304,25 @@ describe('analysis objective above the summary', () => {
     expect(wrapper.instance().state.focusPromptUsed).toBe('Find anomalies')
   })
 })
+
+describe('tables in the analysis', () => {
+  beforeEach(() => analyzeDataset.mockReset())
+
+  test('keeps the text and tables to show', async () => {
+    const table = { columns: [{ display_name: 'Region' }], rows: [['West']] }
+    analyzeDataset.mockResolvedValue({
+      sessionId: 's_1',
+      responseItems: [
+        { id: 'a', type: 'text', data: { text: 'By region:' } },
+        { id: 'b', type: 'table', data: table },
+      ],
+    })
+    const wrapper = setup()
+
+    await wrapper.instance().handleGenerateSummary()
+    wrapper.update()
+
+    expect(wrapper.instance().state.summaryItems.map((item) => item.type)).toStrictEqual(['text', 'table'])
+    expect(wrapper.find('SummaryContent').prop('items')).toBe(wrapper.instance().state.summaryItems)
+  })
+})

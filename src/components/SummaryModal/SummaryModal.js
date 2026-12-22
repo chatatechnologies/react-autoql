@@ -1,7 +1,7 @@
 import React from 'react'
 import { v4 as uuid } from 'uuid'
 import PropTypes from 'prop-types'
-import { getAuthentication, authenticationDefault, autoQLConfigDefault } from 'autoql-fe-utils'
+import { getAuthentication, authenticationDefault, autoQLConfigDefault, dataFormattingDefault } from 'autoql-fe-utils'
 
 import { Modal } from '../Modal'
 import { LoadingDots } from '../LoadingDots'
@@ -14,9 +14,9 @@ import { CustomScrollbars } from '../CustomScrollbars'
 import { ErrorBoundary } from '../../containers/ErrorHOC'
 import { MagicWandBillingGateNotice } from '../MagicWandBillingGate'
 import { getMagicWandBillingErrorState } from '../../hooks/billing'
-import { runAutoAnalyze, getAnalysisObjectiveUsed } from '../../utils/autoAnalyze'
+import { runAutoAnalyze, getAnalysisObjectiveUsed, getAnalysisMarkdown } from '../../utils/autoAnalyze'
 
-import { authenticationType, autoQLConfigType } from '../../props/types'
+import { authenticationType, autoQLConfigType, dataFormattingType } from '../../props/types'
 
 import './SummaryModal.scss'
 
@@ -29,6 +29,8 @@ export default class SummaryModal extends React.Component {
 
     this.state = {
       summary: null,
+      // The analysis's text and tables, as the agent sent them (what's shown)
+      summaryItems: null,
       isGenerating: false,
       focusPromptUsed: '',
       focusError: null,
@@ -42,6 +44,7 @@ export default class SummaryModal extends React.Component {
   static propTypes = {
     authentication: authenticationType,
     autoQLConfig: autoQLConfigType,
+    dataFormatting: dataFormattingType,
     isOpen: PropTypes.bool,
     onClose: PropTypes.func,
     responseRef: PropTypes.object, // QueryOutput ref
@@ -62,6 +65,7 @@ export default class SummaryModal extends React.Component {
   static defaultProps = {
     authentication: authenticationDefault,
     autoQLConfig: autoQLConfigDefault,
+    dataFormatting: dataFormattingDefault,
     isOpen: false,
     onClose: () => {},
     responseRef: null,
@@ -87,6 +91,7 @@ export default class SummaryModal extends React.Component {
       const focusPrompt = this.props.initialFocusPrompt || ''
       this.setState({
         summary: null,
+        summaryItems: null,
         isGenerating: false,
         focusPromptUsed: focusPrompt,
         focusError: null,
@@ -156,7 +161,7 @@ export default class SummaryModal extends React.Component {
       // Get filtered data from QueryOutput's tableData (already filtered)
       const filteredRows = this.props.responseRef?.tableData || queryResponse.data.data.rows
 
-      const { summary } = await runAutoAnalyze({
+      const { items } = await runAutoAnalyze({
         focusPrompt: promptToUse,
         rows: filteredRows,
         columns: queryResponse.data.data.columns,
@@ -168,9 +173,10 @@ export default class SummaryModal extends React.Component {
         onStatus,
       })
 
-      if (summary) {
+      if (items.length) {
         this.safeSetState({
-          summary,
+          summary: getAnalysisMarkdown(items),
+          summaryItems: items,
           focusPromptUsed: getAnalysisObjectiveUsed(promptToUse) || '',
           queryId: this.props.summarizeWithoutQueryID ? null : queryResponse.data.data.query_id,
         })
@@ -271,6 +277,8 @@ export default class SummaryModal extends React.Component {
             <div ref={this.markdownContentRef}>
               <SummaryContent
                 content={this.state.summary}
+                items={this.state.summaryItems}
+                dataFormatting={this.props.dataFormatting}
                 focusPromptUsed={focusPromptUsed}
                 className='summary-modal-summary-content'
                 titleClassName='summary-modal-title'

@@ -20,7 +20,7 @@ import {
   getMagicWandBillingErrorState,
   MAGIC_WAND_BILLING_GATE_MESSAGES,
 } from '../../hooks/billing'
-import { runAutoAnalyze, getAnalysisObjectiveUsed } from '../../utils/autoAnalyze'
+import { runAutoAnalyze, getAnalysisObjectiveUsed, getAnalysisMarkdown } from '../../utils/autoAnalyze'
 import { isDatalessResponse } from '../../js/responseUtils'
 import { arePropsEqualByIdentity } from '../../js/propsEqual'
 
@@ -83,6 +83,7 @@ export class ChatMessage extends React.Component {
     // Set in constructor so content renders before animation to know message bubble size
     const isSummaryMessage = (this.props.type === 'markdown' || this.props.type === 'md') && this.props.content
     const originalSummary = isSummaryMessage ? this.props.content : null
+    const originalSummaryItems = isSummaryMessage ? this.props.summaryItems : undefined
     const summaryResponseData = isSummaryMessage ? this.props.summaryResponseData || null : null
 
     // Check if this message has already been animated
@@ -109,6 +110,7 @@ export class ChatMessage extends React.Component {
       isGeneratingSummary: false,
       focusPrompt: '',
       originalSummary,
+      originalSummaryItems,
       isFocusingSummary: false,
       summaryResponseData, // Store response data for focusing summaries
       focusError: null, // Error message for focus summary
@@ -181,6 +183,8 @@ export class ChatMessage extends React.Component {
     drilldownFilters: PropTypes.arrayOf(PropTypes.shape({})),
     setGeneratingSummary: PropTypes.func,
     setSummaryStatus: PropTypes.func,
+    // An Auto Analyze message's text and tables, as the agent sent them (autoAnalyze getAnalysisItems)
+    summaryItems: PropTypes.array,
     enableMagicWand: PropTypes.bool,
     showMagicWandQuoteButton: PropTypes.bool,
     enableBillingGate: PropTypes.bool,
@@ -373,6 +377,7 @@ export class ChatMessage extends React.Component {
       if (!this.state.originalSummary || prevProps.content !== this.props.content) {
         this.setState({
           originalSummary: this.props.content,
+          originalSummaryItems: this.props.summaryItems,
           summaryResponseData: this.props.summaryResponseData || this.state.summaryResponseData,
         })
       }
@@ -760,7 +765,7 @@ export class ChatMessage extends React.Component {
       const currentColumns =
         this.responseRef?.queryResponse?.data?.data?.columns || this.props.response.data.data.columns
 
-      const { summary } = await runAutoAnalyze({
+      const { items } = await runAutoAnalyze({
         focusPrompt: this.state.focusPrompt,
         rows: filteredRows,
         columns: currentColumns,
@@ -771,11 +776,14 @@ export class ChatMessage extends React.Component {
         onStatus: this.props.setSummaryStatus,
       })
 
-      if (summary) {
+      if (items.length) {
         const focusPromptUsed = getAnalysisObjectiveUsed(this.state.focusPrompt)
+        // The whole analysis as Markdown (tables included), kept as the message's content.
+        const summary = getAnalysisMarkdown(items)
         // Store original summary and response data in state for this component
         this.setState({
           originalSummary: summary,
+          originalSummaryItems: items,
           focusPrompt: '', // Clear the focus prompt input
           summaryResponseData: {
             rows: filteredRows,
@@ -788,6 +796,8 @@ export class ChatMessage extends React.Component {
         // Add summary as a new message bubble, including response data for focusing
         this.props.addMessageToDM?.({
           content: summary,
+          // The text and tables as the agent sent them, which is what's shown
+          summaryItems: items,
           type: 'markdown',
           isResponse: true,
           focusPromptUsed: focusPromptUsed,
@@ -968,7 +978,7 @@ export class ChatMessage extends React.Component {
     this.props.setGeneratingSummary?.(true)
 
     try {
-      const { summary: focusedSummary } = await runAutoAnalyze({
+      const { items: focusedItems } = await runAutoAnalyze({
         focusPrompt,
         rows: responseData.rows,
         columns: responseData.columns,
@@ -979,10 +989,11 @@ export class ChatMessage extends React.Component {
         onStatus: this.props.setSummaryStatus,
       })
 
-      if (focusedSummary) {
+      if (focusedItems.length) {
         // Create a new message with focused summary
         this.props.addMessageToDM?.({
-          content: focusedSummary,
+          content: getAnalysisMarkdown(focusedItems),
+          summaryItems: focusedItems,
           type: 'markdown',
           isResponse: true,
           focusPromptUsed: getAnalysisObjectiveUsed(focusPrompt), // The objective asked, unless it was the default
@@ -1028,6 +1039,7 @@ export class ChatMessage extends React.Component {
       // Update message with original summary
       this.props.addMessageToDM?.({
         content: this.state.originalSummary,
+        summaryItems: this.state.originalSummaryItems,
         type: 'markdown',
         isResponse: true,
       })
@@ -1207,6 +1219,8 @@ export class ChatMessage extends React.Component {
             <div ref={this.markdownContentRef}>
               <SummaryContent
                 content={this.props.content}
+                items={this.props.summaryItems}
+                dataFormatting={this.props.dataFormatting}
                 focusPromptUsed={this.props.focusPromptUsed}
                 className='chat-message-summary-content'
                 titleClassName='chat-message-summary-title'

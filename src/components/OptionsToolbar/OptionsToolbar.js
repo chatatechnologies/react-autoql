@@ -1215,6 +1215,7 @@ export class OptionsToolbar extends React.Component {
       <SummaryModal
         authentication={this.props.authentication}
         autoQLConfig={this.props.autoQLConfig}
+        dataFormatting={this.props.dataFormatting}
         isOpen={this.state.isSummaryModalVisible}
         onClose={this.closeSummaryModal}
         responseRef={this.props.responseRef}

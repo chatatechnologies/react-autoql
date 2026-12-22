@@ -229,6 +229,41 @@ describe('billing gate (enableBillingGate)', () => {
       expect(addMessageToDM).toHaveBeenCalledWith(expect.objectContaining({ focusPromptUsed: expected }))
     })
 
+    test('keeps the tables the agent sends, shown as tables and written into the content', async () => {
+      const table = { columns: [{ display_name: 'Region', type: 'STRING' }], rows: [['West'], ['East']] }
+      analyzeDataset.mockResolvedValue({
+        sessionId: 's_1',
+        responseItems: [
+          { id: 't1', type: 'text', data: { text: 'By region:' } },
+          { id: 't2', type: 'table', data: table },
+        ],
+      })
+      const addMessageToDM = jest.fn()
+      const wrapper = setup({ addMessageToDM })
+
+      await wrapper.instance().handleGenerateSummary()
+
+      const message = addMessageToDM.mock.calls[0][0]
+      expect(message.type).toBe('markdown')
+      expect(message.summaryItems.map((item) => item.type)).toStrictEqual(['text', 'table'])
+      expect(message.summaryItems[1].data).toStrictEqual(table)
+      expect(message.content).toBe('By region:\n\n| Region |\n| --- |\n| West |\n| East |')
+    })
+
+    test('shows an analysis that is only a table', async () => {
+      analyzeDataset.mockResolvedValue({
+        sessionId: 's_1',
+        responseItems: [{ id: 't', type: 'table', data: { columns: [{ display_name: 'Region' }], rows: [['West']] } }],
+      })
+      const addMessageToDM = jest.fn()
+      const wrapper = setup({ addMessageToDM })
+
+      await wrapper.instance().handleGenerateSummary()
+
+      expect(addMessageToDM.mock.calls[0][0].type).toBe('markdown')
+      expect(addMessageToDM.mock.calls[0][0].summaryItems).toHaveLength(1)
+    })
+
     test('streams each status line to setSummaryStatus', async () => {
       analyzeDataset.mockImplementation(async ({ onStatus }) => {
         onStatus({ text: 'Reading the dataset…', phase: 'planning' })
