@@ -115,7 +115,7 @@ export default function FocusPromptPopoverContent({
           Analysis objective
         </label>
         <div className='focus-prompt-popover-description'>
-          Tell Auto Analyze what kind of analysis you want. Shift+Enter adds a new line.
+          Tell Auto Analyze what kind of analysis you want.
         </div>
       </div>
       <div className='focus-prompt-popover-input-wrapper'>
