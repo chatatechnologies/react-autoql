@@ -1,7 +1,7 @@
 import React, { useEffect, useRef } from 'react'
+import { v4 as uuid } from 'uuid'
 import PropTypes from 'prop-types'
 import { Button } from '../Button'
-import { Input } from '../Input'
 import { MagicWandBillingGateNotice } from '../MagicWandBillingGate'
 import { DEFAULT_ANALYZE_QUESTION } from '../../utils/autoAnalyze'
 
@@ -37,20 +37,51 @@ export default function FocusPromptPopoverContent({
   showQuoteButton,
 }) {
   const containerRef = useRef(null)
+  const textareaRef = useRef(null)
   const hasSelectedRef = useRef(false)
+  const inputIdRef = useRef(null)
+  if (!inputIdRef.current) {
+    inputIdRef.current = `analysis-objective-${uuid()}`
+  }
+  const inputId = inputIdRef.current
 
-  // The objective can be a detailed question, several paragraphs long. The box grows with
-  // it up to its CSS max-height, then scrolls.
-  useEffect(() => {
-    const textarea = containerRef.current?.querySelector('textarea')
+  // The objective can be a detailed question, several paragraphs long. The box grows with it
+  // up to its CSS max-height, and only then scrolls: no scrollbar while everything fits.
+  const resize = () => {
+    const textarea = textareaRef.current
     if (!textarea) {
       return
     }
     textarea.style.height = 'auto'
-    if (textarea.scrollHeight) {
-      textarea.style.height = `${textarea.scrollHeight + (textarea.offsetHeight - textarea.clientHeight)}px`
+    if (!textarea.scrollHeight) {
+      return
     }
-  }, [focusPrompt])
+    const borders = textarea.offsetHeight - textarea.clientHeight
+    const fullHeight = textarea.scrollHeight + borders
+    const maxHeight = parseFloat(window.getComputedStyle(textarea).maxHeight) || Infinity
+    textarea.style.height = `${Math.min(fullHeight, maxHeight)}px`
+    textarea.style.overflowY = fullHeight > maxHeight ? 'auto' : 'hidden'
+  }
+
+  useEffect(resize, [focusPrompt])
+
+  // Its height follows its width too: the popover can settle at a different width after it first renders.
+  useEffect(() => {
+    const textarea = textareaRef.current
+    if (!textarea || typeof ResizeObserver === 'undefined') {
+      return
+    }
+    let lastWidth
+    const observer = new ResizeObserver((entries) => {
+      const width = entries[0]?.contentRect?.width
+      if (width !== lastWidth) {
+        lastWidth = width
+        resize()
+      }
+    })
+    observer.observe(textarea)
+    return () => observer.disconnect()
+  }, [])
 
   // The analysis objective is the question the analysis is asked. It opens filled with
   // the default one (what's sent when it's left empty), focused and selected, so typing
@@ -68,7 +99,7 @@ export default function FocusPromptPopoverContent({
     hasSelectedRef.current = true
     // After the popover has placed itself, so focusing doesn't scroll anything.
     const timeout = setTimeout(() => {
-      const input = containerRef.current?.querySelector('textarea')
+      const input = textareaRef.current
       if (input && !input.disabled) {
         input.focus({ preventScroll: true })
         input.select()
@@ -80,22 +111,24 @@ export default function FocusPromptPopoverContent({
   return (
     <div ref={containerRef} className={contentClassName || 'focus-prompt-popover-content'}>
       <div className='focus-prompt-popover-header'>
-        <label className='focus-prompt-popover-label'>Analysis objective</label>
+        <label className='focus-prompt-popover-label' htmlFor={inputId}>
+          Analysis objective
+        </label>
         <div className='focus-prompt-popover-description'>
           Tell Auto Analyze what kind of analysis you want. Shift+Enter adds a new line.
         </div>
       </div>
       <div className='focus-prompt-popover-input-wrapper'>
-        <Input
-          area
+        <textarea
+          ref={textareaRef}
+          id={inputId}
+          className='focus-prompt-popover-textarea'
           rows={1}
           value={focusPrompt}
           onChange={onFocusPromptChange}
           onKeyDown={onKeyDown}
           placeholder={DEFAULT_ANALYZE_QUESTION}
           disabled={inputDisabled}
-          style={{ width: '100%' }}
-          inputStyle={{ width: '100%' }}
           data-test='analysis-objective-input'
         />
       </div>
