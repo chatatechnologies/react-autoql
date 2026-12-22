@@ -98,9 +98,11 @@ class NotificationIcon extends React.Component {
     })
       .then((response) => {
         const newCount = response?.data?.data?.unacknowledged
-        if (newCount && newCount !== this.state.count) {
+        // 0 is a real count (everything was seen), so it must clear the badge too; only a rise
+        // past zero is a new notification
+        if (typeof newCount === 'number' && newCount !== this.state.count) {
           this.setState({ count: newCount })
-          if (this.HAS_FETCHED_COUNT) {
+          if (this.HAS_FETCHED_COUNT && newCount > 0) {
             this.props.onNewNotification(newCount)
           }
         }
