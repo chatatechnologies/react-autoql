@@ -53,6 +53,22 @@
   color: var(--react-autoql-text-color-primary);
   background: var(--react-autoql-background-color-secondary);
   transition: border-color 0.3s ease;
+  // A themed scrollbar once it's tall enough to scroll, or dark mode shows the browser's white one.
+  scrollbar-width: thin;
+  scrollbar-color: var(--react-autoql-scrollbar-thumb-color, rgba(0, 0, 0, 0.3)) transparent;
+
+  &::-webkit-scrollbar {
+    width: 8px;
+  }
+
+  &::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  &::-webkit-scrollbar-thumb {
+    background-color: var(--react-autoql-scrollbar-thumb-color, rgba(0, 0, 0, 0.3));
+    border-radius: 4px;
+  }
 
   &::placeholder {
     color: var(--react-autoql-text-color-placeholder, var(--react-autoql-text-color-secondary));
