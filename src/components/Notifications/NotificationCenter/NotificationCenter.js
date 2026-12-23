@@ -40,7 +40,6 @@ import NotificationDetail from './NotificationDetail'
 import GroupedList from './GroupedList'
 import GroupDetail from './GroupDetail'
 import { formatLoadedSpan, groupNotifications, toUnix } from './groupStats'
-import { mockSpreadTriggerDates } from './mockTriggerDates' // TEMPORARY
 import { appendUnique, findDataAlert, isNotificationError, isNotificationUnread } from './notificationHelpers'
 
 import './NotificationCenter.scss'
@@ -104,8 +103,6 @@ export class NotificationCenter extends React.Component {
     // 'single' or 'grouped'
     defaultViewMode: PropTypes.oneOf(['single', 'grouped']),
     onViewModeChange: PropTypes.func,
-    // TEMPORARY: fake spread-out trigger dates to preview grouped stats. Remove with mockTriggerDates.js
-    mockSpreadTriggerDates: PropTypes.bool,
   }
 
   static defaultProps = {
@@ -146,7 +143,6 @@ export class NotificationCenter extends React.Component {
     enableGroupedView: true,
     defaultViewMode: 'single',
     onViewModeChange: () => {},
-    mockSpreadTriggerDates: false,
   }
 
   constructor(props) {
@@ -263,12 +259,6 @@ export class NotificationCenter extends React.Component {
       selectedProjectId: this.props.selectedProjectId ?? 'all',
       notificationTitle: encodeURIComponent(this.state.search.trim()),
     })
-      // TEMPORARY: see mockSpreadTriggerDates
-      .then((data) =>
-        this.props.mockSpreadTriggerDates && data?.items
-          ? { ...data, items: mockSpreadTriggerDates(data.items) }
-          : data,
-      )
 
   // ---- Loading ----
 
