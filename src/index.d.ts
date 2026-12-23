@@ -223,7 +223,7 @@ export interface CombineSpec {
   rename?: Record<string, Record<string, string>>
   /** The column naming each row's source. 'Source' by default. */
   sourceColumn?: string
-  /** 'source' by default. */
+  /** Left out, each answer opens on the view that suits it: one number that adds up on its total, the rest by source. */
   view?: CombineView
 }
 
@@ -329,12 +329,17 @@ export interface DashboardProps {
   offline?: boolean
   projectSelectList?: Array<{ projectId: string | number; displayName: string }>
   getAuthenticationForProject?: (projectId: string | number) => Authentication | undefined
+  /**
+   * Called when a project needs a fresh token: a tile's was turned away, or (with enableCombinedTiles) a data source
+   * ticked for a tile has none yet, whether or not a tile is on it. getAuthenticationForProject then gives the new one.
+   */
   onTileAuthExpired?: (projectId: string | number) => void
   showProjectIndicator?: boolean
   isProjectDashboard?: boolean
   /**
-   * Whether a tile with a `combine` spec asks each data source the spec lists and combines their answers. Off by
-   * default: such a tile asks only its own project, as a tile without a spec does, and keeps its spec.
+   * Whether a tile with a `combine` spec asks each data source the spec lists and combines their answers, and whether
+   * a tile's project button (edit mode) lets the user tick several sources to make one. Off by default: such a tile
+   * asks only its own project, as a tile without a spec does, and keeps its spec.
    */
   enableCombinedTiles?: boolean
   /** Text for the Options menu's delete item and its confirmation. Fields left out keep the default text. */

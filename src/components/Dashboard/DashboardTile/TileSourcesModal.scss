@@ -1,0 +1,161 @@
+// A thin bar in the theme's color on a clear track, so it isn't the browser's light one in dark mode
+@mixin themed-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: var(--react-autoql-scrollbar-thumb-color, rgba(0, 0, 0, 0.3)) transparent;
+
+  &::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  &::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  &::-webkit-scrollbar-thumb {
+    background-color: var(--react-autoql-scrollbar-thumb-color, rgba(0, 0, 0, 0.3));
+    border-radius: 4px;
+  }
+}
+
+// The data sources window of a dashboard tile (TileSourcesModal.js)
+.react-autoql-tile-sources-modal {
+  .react-autoql-modal-header-subtitle {
+    margin-left: 20px;
+    text-align: left;
+    color: var(--react-autoql-text-color-placeholder, rgba(0, 0, 0, 0.55));
+
+    @media (max-width: 768px) {
+      margin-left: 12px;
+    }
+  }
+
+  // Many sources: the window scrolls
+  .react-autoql-modal-body {
+    @include themed-scrollbar;
+  }
+
+  // Nested, to win over the size and margins that .react-autoql-modal-body gives its h3 and p
+  .react-autoql-tile-line-up-heading {
+    margin: 1rem 0 0.25rem;
+    font-size: 0.9375rem;
+    font-weight: 600;
+  }
+
+  .react-autoql-tile-sources-note {
+    margin: 0.625rem 0 0;
+    padding: 0.125rem 0 0.125rem 0.5rem;
+    border-left: 2px solid var(--react-autoql-border-color, rgba(0, 0, 0, 0.1));
+    font-size: 0.875rem;
+    line-height: 1.4;
+
+    &.warning {
+      border-left-color: var(--react-autoql-warning-color, #ffa700);
+    }
+  }
+
+  // The shared checkbox has no outline of its own
+  .react-autoql-checkbox__input:focus-visible {
+    outline: 2px solid var(--react-autoql-accent-color, #26a7df);
+    outline-offset: 2px;
+  }
+}
+
+// Held near the top, not centered: the answers add to the window as they come in, and its rows would move from under the
+// pointer
+.react-autoql-modal.react-autoql-tile-sources-modal {
+  align-self: flex-start;
+  margin-top: 12vh;
+  max-height: calc(88vh - 30px);
+}
+
+.react-autoql-tile-source {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  padding: 0.5625rem 0;
+  border-bottom: 1px solid var(--react-autoql-border-color, rgba(0, 0, 0, 0.1));
+  cursor: pointer;
+}
+
+.react-autoql-tile-source-checkbox,
+.react-autoql-tile-source-name {
+  flex-shrink: 0;
+}
+
+.react-autoql-tile-source-name {
+  max-width: 60%;
+  overflow-wrap: anywhere;
+}
+
+.react-autoql-tile-source-status {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.875rem;
+  text-align: right;
+  overflow-wrap: anywhere;
+  color: var(--react-autoql-text-color-placeholder, rgba(0, 0, 0, 0.55));
+
+  &.failed {
+    color: var(--react-autoql-danger-color, #ca0b00);
+  }
+}
+
+// Many sources, or a phone: the table scrolls sideways in the window
+.react-autoql-tile-line-up-container {
+  overflow-x: auto;
+  @include themed-scrollbar;
+}
+
+.react-autoql-tile-line-up {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+
+  th,
+  td {
+    min-width: 6rem;
+    padding: 0.5rem 0.625rem 0.5rem 0;
+    border-bottom: 1px solid var(--react-autoql-border-color, rgba(0, 0, 0, 0.1));
+    text-align: left;
+    vertical-align: top;
+    overflow-wrap: anywhere;
+  }
+
+  th {
+    font-weight: 400;
+  }
+
+  thead th {
+    color: var(--react-autoql-text-color-placeholder, rgba(0, 0, 0, 0.55));
+  }
+}
+
+.react-autoql-tile-line-up-type {
+  display: block;
+  color: var(--react-autoql-text-color-placeholder, rgba(0, 0, 0, 0.55));
+}
+
+.react-autoql-tile-line-up-add {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.react-autoql-tile-sources-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.react-autoql-tile-sources-hint {
+  flex: 1;
+  min-width: 10rem;
+  padding-left: 0.625rem;
+  font-size: 0.875rem;
+  text-align: left;
+  color: var(--react-autoql-text-color-placeholder, rgba(0, 0, 0, 0.55));
+}

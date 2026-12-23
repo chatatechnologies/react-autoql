@@ -207,7 +207,8 @@ describe('combineAnswers', () => {
     expect(combined.missing).toEqual([
       expect.objectContaining({
         label: 'Vault',
-        reason: "its answer doesn't line up: its answer has 2 group-bys, 1 number, against 1 group-by, 1 number",
+        reason: "its answer doesn't line up: it has 2 group-bys and 1 number, against 1 group-by and 1 number",
+        mismatch: 'it has 2 group-bys and 1 number, against 1 group-by and 1 number',
       }),
     ])
     expect(combined.partial).toBe('Vault is missing')
@@ -435,6 +436,10 @@ describe('buildCombinedResponse', () => {
 
     // The spec's author says they add up (both a market value, typed differently by each source)
     expect(getTotalWithheldReason(combineBoth({ spec: specWith('sum'), vault: vaultUnits }))).toBeUndefined()
+    // or that they don't, whatever their types
+    expect(getTotalWithheldReason(combineBoth({ spec: specWith('avg'), vault: vaultUnits }))).toBe(
+      "Value doesn't add up across sources (an average, ratio or percentage)",
+    )
   })
 
   it('stacks lists without a total', () => {

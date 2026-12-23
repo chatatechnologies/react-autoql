@@ -25,6 +25,7 @@ import { withTheme } from '../../theme'
 import { authenticationType, autoQLConfigType, dataFormattingType, valueActionCallbacksType } from '../../props/types'
 import { buildDashboardSource } from './dashboardSource'
 import { getResetTile, getTileScopedAuthentication, getTileScopedAutoQLConfig } from './tileQueryConfig'
+import { isSameCombine } from './combineEditor'
 import { getCombinedDrilldownSource } from './combineTile'
 import { isSm, subscribeToScreenSize } from '../../js/breakpoints'
 
@@ -165,7 +166,8 @@ class DashboardWithoutTheme extends React.Component {
     ),
     // Resolves an authentication object scoped to a given projectId (multi-project dashboards). See DashboardTile for details.
     getAuthenticationForProject: PropTypes.func,
-    // Called with a tile's projectId when a query gets a real 401, so the host can force a fresh token exchange
+    // Called with a tile's projectId when a query gets a real 401, so the host can force a fresh token exchange. Also
+    // called for a data source ticked for a tile (enableCombinedTiles) that has no token yet: no tile may be on it.
     onTileAuthExpired: PropTypes.func,
     // Whether to surface the project picker (edit-mode button + modal) for multi-project dashboards
     showProjectIndicator: PropTypes.bool,
@@ -173,7 +175,8 @@ class DashboardWithoutTheme extends React.Component {
     isProjectDashboard: PropTypes.bool,
     // Whether a tile with a `combine` spec asks its question on each data source (project) the spec lists and combines
     // the answers: a total, a split by source, or the sources side by side (Dashboard/combineTile.js). Each source other
-    // than the tile's own is asked with its token from getAuthenticationForProject. Off (the default), such a tile asks
+    // than the tile's own is asked with its token from getAuthenticationForProject. In edit mode, the tile's project
+    // button lets the user tick those sources (DashboardTile/TileSourcesModal.js). Off (the default), such a tile asks
     // only its own source, as a tile without a spec does, and keeps its spec.
     enableCombinedTiles: PropTypes.bool,
     // Text for the Options menu's delete item and its confirmation, for a host whose word for removing this dashboard
@@ -810,6 +813,14 @@ class DashboardWithoutTheme extends React.Component {
 
   stripRuntimeFields = (tiles) => tiles?.map(({ queryResponse, ...rest }) => rest)
 
+  // Whether a tile was given other data sources for the question it had, by its data sources window
+  hasOtherSources = (tiles, before) =>
+    !!this.props.enableCombinedTiles &&
+    tiles.some((tile) => {
+      const tileBefore = before.find(({ i }) => i === tile.i)
+      return !!tileBefore?.query && !isSameCombine(tile.combine, tileBefore.combine)
+    })
+
   addTileStateToLog = (tiles) => {
     if (!this.props.isEditing || !tiles) {
       return
@@ -845,8 +856,9 @@ class DashboardWithoutTheme extends React.Component {
       }
     }
 
-    // Collapse "add tile + initial edit" into a single undo step.
-    if (isJustAddedTile) {
+    // Collapse "add tile + initial edit" into a single undo step. Other sources for a new tile that has its question
+    // are a step of their own: undo takes them off, not the tile.
+    if (isJustAddedTile && !this.hasOtherSources(tiles, current)) {
       if (this.currentLogIndex > 0) {
         this.tileLog = this.tileLog.slice(this.currentLogIndex)
       }
@@ -866,6 +878,23 @@ class DashboardWithoutTheme extends React.Component {
     // Cap history to prevent memory leaks from large queryResponse objects.
     if (this.tileLog.length > 20) {
       this.tileLog.length = 20
+    }
+  }
+
+  // Puts a change that is no undo step of its own into the current step, and into each step before it that has the tile
+  // as it was: the user may have changed something else since the step it follows from.
+  addToLastSteps = (params, id) => {
+    const findTile = (tiles) => tiles?.find((tile) => tile.i === id)
+    const before = findTile(this.tileLog[this.currentLogIndex])
+    if (!this.props.isEditing || !before) {
+      return
+    }
+
+    const fields = ['projectId', 'combine', ...Object.keys(params)]
+    const isAsItWas = (tile) => !!tile && fields.every((field) => _isEqual(tile[field], before[field]))
+    for (let i = this.currentLogIndex; isAsItWas(findTile(this.tileLog[i])); i += 1) {
+      const tiles = this.tileLog[i].map((tile) => (tile.i === id ? { ...tile, ...params } : tile))
+      this.tileLog[i] = this.cloneTilesForLog(tiles)
     }
   }
 
@@ -1186,7 +1215,9 @@ class DashboardWithoutTheme extends React.Component {
     })
   }
 
-  setParamsForTile = (params, id, callbackArray) => {
+  // isSameStep: the change follows from the last one (the answer to a tile's new data sources, say), so it's no undo
+  // step of its own
+  setParamsForTile = (params, id, callbackArray, { isSameStep = false } = {}) => {
     try {
       // Guard against stale debouncedSetParamsForTile callbacks from a reset that was subsequently undone.
       if (this.isDiscardingResetChanges && id === this.discardResetTileId) {
@@ -1218,7 +1249,10 @@ class DashboardWithoutTheme extends React.Component {
         tiles[tileIndex].skipQueryValidation = false
       }
 
-      this.debouncedOnChange(tiles, true, callbackArray)
+      if (isSameStep) {
+        this.addToLastSteps(params, id)
+      }
+      this.debouncedOnChange(tiles, !isSameStep, callbackArray)
     } catch (error) {
       console.error(error)
     }
