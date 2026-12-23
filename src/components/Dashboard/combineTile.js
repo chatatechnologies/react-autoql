@@ -16,7 +16,8 @@ import { isCombinedResponse } from '../../js/responseUtils'
 //     ],
 //     rename: { 'Asset class': { Equities: 'Equity' } },     optional value renames, per combined column
 //     sourceColumn: 'Source',                                optional name of the column naming each row's source
-//     view: 'source',                                        'total', 'source' (the default) or 'table'
+//     view: 'source',                                        'total', 'source' or 'table'; without one, each answer
+//                                                            opens on the view that suits it (getOpeningView)
 //   }
 //
 // Everything here is pure. DashboardTile runs the queries and draws what this returns.
@@ -25,13 +26,18 @@ export const COMBINE_VIEW_TOTAL = 'total'
 export const COMBINE_VIEW_SOURCE = 'source'
 export const COMBINE_VIEW_TABLE = 'table'
 export const COMBINE_VIEWS = [COMBINE_VIEW_TOTAL, COMBINE_VIEW_SOURCE, COMBINE_VIEW_TABLE]
+export const COMBINE_VIEW_LABELS = {
+  [COMBINE_VIEW_TOTAL]: 'Total',
+  [COMBINE_VIEW_SOURCE]: 'By source',
+  [COMBINE_VIEW_TABLE]: 'Table',
+}
 
 const DEFAULT_SOURCE_COLUMN = 'Source'
 const SUCCESS_REFERENCE_ID = '1.1.210'
-const ROLE_GROUP = 'group'
-const ROLE_MEASURE = 'measure'
+export const ROLE_GROUP = 'group'
+export const ROLE_MEASURE = 'measure'
 // A column that is neither: a list's text or dates, which stack but never add up
-const ROLE_DETAIL = 'detail'
+export const ROLE_DETAIL = 'detail'
 const ROLES = [ROLE_GROUP, ROLE_MEASURE, ROLE_DETAIL]
 const NON_ADDITIVE_TYPES = new Set(['PERCENT', 'RATIO'])
 // An average, median, minimum or maximum of an amount is typed like a sum of it; its SQL or its label says which
@@ -39,9 +45,14 @@ const NON_ADDITIVE_NAME = /\b(avg|average|mean|median|min|minimum|max|maximum|st
 
 const isNil = (value) => value === null || value === undefined
 
+// ['a', 'b', 'c'] as 'a, b and c'
+export const joinWords = (words) =>
+  words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}` : words[0] ?? ''
+
 export const projectIdsEqual = (a, b) => !isNil(a) && !isNil(b) && `${a}` === `${b}`
 
-const projectKey = (projectId) => `${projectId}`
+// A project id as a key: ids come as strings or numbers
+export const projectKey = (projectId) => `${projectId}`
 
 const normalize = (value) =>
   String(value ?? '')
@@ -115,12 +126,13 @@ const isIncomplete = (response) => {
   return Number(data?.count_rows) > (data?.rows?.length ?? 0)
 }
 
-// Why a source has no answer, as a short phrase for the tile's note
-const getFailureReason = (response) => {
+// Why a source has no answer, as a short phrase for the tile's note. `unknown` is what it says when the source gave no
+// reason.
+export const getFailureReason = (response, unknown = "it didn't answer") => {
   const message = response?.data?.message || response?.message
   const referenceId = response?.data?.reference_id
   if (!message && !referenceId) {
-    return "it didn't answer"
+    return unknown
   }
   const text = String(message || 'it returned an error').split(':')[0]
   return referenceId ? `${text} (${referenceId})` : text
@@ -147,9 +159,9 @@ const getColumnKind = (column) => {
 const getVisibleColumns = (columns = []) =>
   columns.map((column, index) => ({ column, index })).filter(({ column }) => !!column && column.is_visible !== false)
 
-const columnNames = (column) => [column?.name, column?.display_name, column?.alt_name].filter(Boolean)
+export const columnNames = (column) => [column?.name, column?.display_name, column?.alt_name].filter(Boolean)
 
-const findColumnIndex = (columns = [], name) =>
+export const findColumnIndex = (columns = [], name) =>
   columns.findIndex((column) => columnNames(column).some((columnName) => normalize(columnName) === normalize(name)))
 
 const getWords = (column) =>
@@ -197,18 +209,22 @@ const pairByRole = (referenceItems, otherItems) => {
   })
 }
 
-const isAdditive = ({ role, type, total, columns }) => {
+// Whether every source's column is an amount or a count, not a percentage, a ratio or an average
+const areAddable = (columns) =>
+  !columns.some(
+    (column) => NON_ADDITIVE_TYPES.has(column.type) || columnNames(column).some((name) => NON_ADDITIVE_NAME.test(name)),
+  )
+
+const isAdditive = ({ role, total, columns }) => {
   if (role !== ROLE_MEASURE) {
     return false
   }
-  if (total) {
-    return total === 'sum' || total === 'count'
-  }
-  if (NON_ADDITIVE_TYPES.has(type)) {
-    return false
-  }
-  return !columns.some((column) => columnNames(column).some((name) => NON_ADDITIVE_NAME.test(name)))
+  return total ? total === 'sum' || total === 'count' : areAddable(columns)
 }
+
+// Whether only a number's types keep it from adding up (a dollar amount in one source, a count in another), so the
+// spec's `total` can say that it does
+export const canBeAddedUp = (pair) => !!pair.typesDiffer && areAddable(pair.columns)
 
 const describeRoles = (items) =>
   ROLES.map((role) => {
@@ -218,16 +234,14 @@ const describeRoles = (items) =>
     }
     const noun = { [ROLE_GROUP]: 'group-by', [ROLE_MEASURE]: 'number', [ROLE_DETAIL]: 'list column' }[role]
     return `${count} ${noun}${count === 1 ? '' : 's'}`
-  })
-    .filter(Boolean)
-    .join(', ')
+  }).filter(Boolean)
 
 // Measures whose types differ (a dollar amount against a count) don't add up either, unless the spec's `total` says so
 const markTypesThatDiffer = (pairs) => {
   pairs.forEach((pair) => {
-    if (pair.role === ROLE_MEASURE && !pair.totalGiven && new Set(pair.columns.map((column) => column.type)).size > 1) {
-      pair.additive = false
+    if (pair.role === ROLE_MEASURE && new Set(pair.columns.map((column) => column.type)).size > 1) {
       pair.typesDiffer = true
+      pair.additive = pair.additive && !!pair.totalGiven
     }
   })
   return pairs
@@ -268,7 +282,7 @@ const lineUpColumns = ({ spec, answers }) => {
         base,
         indexes,
         columns,
-        additive: isAdditive({ role, type: base?.type, total: specColumn.total, columns }),
+        additive: isAdditive({ role, total: specColumn.total, columns }),
         // The spec says outright whether the number adds up, whatever each source types it as
         totalGiven: !!specColumn.total,
       }
@@ -286,9 +300,9 @@ const lineUpColumns = ({ spec, answers }) => {
         otherItems.filter(({ column }) => getColumnRole(column) === role).length,
     )
     if (!sameShape) {
-      unmatched[projectKey(answer.projectId)] = `its answer has ${
-        describeRoles(otherItems) || 'no columns'
-      }, against ${describeRoles(referenceItems)}`
+      unmatched[projectKey(answer.projectId)] = `it has ${
+        joinWords(describeRoles(otherItems)) || 'no columns'
+      }, against ${joinWords(describeRoles(referenceItems))}`
       return
     }
     const partners = []
@@ -329,7 +343,7 @@ const lineUpColumns = ({ spec, answers }) => {
       base: item.column,
       indexes,
       columns,
-      additive: isAdditive({ role, type: item.column.type, columns }),
+      additive: isAdditive({ role, columns }),
     }
   })
 
@@ -368,7 +382,8 @@ const toNumber = (value) => {
 // Lines up and stacks the sources' answers. `outcomes` holds, in the spec's order, each source's
 // { projectId, label, response }. Returns everything the views are drawn from:
 // - answered: the sources whose rows are in, the tile's own first;
-// - missing: [{ projectId, label, reason }] for each source left out (it failed, or its answer doesn't line up);
+// - missing: [{ projectId, label, reason }] for each source left out: it failed, or its answer doesn't line up (then
+//   `mismatch` says why on its own);
 // - pairs: the lined-up columns; rows: [{ values, source, projectId }];
 // - partial: why there is no combined figure (a source is missing or an answer is cut short), or undefined.
 // Returns null when no source answered.
@@ -401,7 +416,7 @@ export const combineAnswers = ({ spec, outcomes, ownProjectId }) => {
         projectId: answer.projectId,
         label: answer.label,
         reason: `its answer doesn't line up: ${unmatched[projectKey(answer.projectId)]}`,
-        answeredButUnmatched: true,
+        mismatch: unmatched[projectKey(answer.projectId)],
       })
     })
 
@@ -508,7 +523,7 @@ export const getTotalWithheldReason = (combined) => {
   }
   const notAdditive = measures.filter((pair) => !pair.additive)
   if (notAdditive.length) {
-    const typesDiffer = notAdditive.find((pair) => pair.typesDiffer)
+    const typesDiffer = notAdditive.find((pair) => pair.typesDiffer && !pair.totalGiven)
     if (typesDiffer) {
       return `${typesDiffer.as} has a different type in each source, so it doesn't add up`
     }

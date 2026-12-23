@@ -54,9 +54,8 @@ import {
   getTileResetClears,
 } from '../tileQueryConfig'
 import {
-  COMBINE_VIEW_SOURCE,
-  COMBINE_VIEW_TABLE,
-  COMBINE_VIEW_TOTAL,
+  COMBINE_VIEWS,
+  COMBINE_VIEW_LABELS,
   buildCombinedResponse,
   combineAnswers,
   getCombineSpec,
@@ -66,22 +65,22 @@ import {
   isCombinedResponse,
   isDataAnswer,
   projectIdsEqual as sameProjectId,
+  projectKey,
   stackDrilldownAnswers,
 } from '../combineTile'
+import { getClearingNote, getCombineForNewQuestion, getOpeningView, isSameCombine } from '../combineEditor'
+import TileSourcesModal from './TileSourcesModal'
 
 import './DashboardTile.scss'
 
 let autoCompleteArray = []
 
-const COMBINE_VIEW_BUTTONS = [
-  { view: COMBINE_VIEW_TOTAL, label: 'Total' },
-  { view: COMBINE_VIEW_SOURCE, label: 'By source' },
-  { view: COMBINE_VIEW_TABLE, label: 'Table' },
-]
-
 // How long a tile waits for a project's token from the host (multi-project dashboards)
 const PROJECT_AUTH_MAX_WAIT_MS = 15000
 const PROJECT_AUTH_POLL_INTERVAL_MS = 100
+
+// How long after its answer a tile's chart goes on setting itself up (its data config, its display type)
+const SOURCES_STEP_SETTLE_MS = 1000
 
 // What a rejected request settles with: the error response a query function rejects with
 const getSettledResponse = (result) =>
@@ -89,6 +88,11 @@ const getSettledResponse = (result) =>
 
 // What a combined answer says about itself (combineTile.js buildCombinedResponse)
 const getCombinedInfo = (response) => response?.data?.data?.combined
+
+// What a source of a combined tile settles with when its token never came
+const getMissingTokenResponse = (source) => ({
+  data: { message: `There was no token for ${source.label}`, reference_id: '1.1.401' },
+})
 
 export class DashboardTile extends React.Component {
   constructor(props) {
@@ -143,6 +147,13 @@ export class DashboardTile extends React.Component {
     // The query the tile's view settings (filters, sorts, columns...) were made for. tile.query can't tell us: the
     // input writes the typed text into it before the run.
     this.viewQuery = tile.query
+
+    // The combine spec of the last run: a spec that run put on the tile is no change of sources (hasOtherSources)
+    this.ranCombine = tile.combine
+
+    // From when the tile is given other sources until its chart has settled (onOtherSources): when that ends, and the
+    // answer the sources replace
+    this.sourcesStep = undefined
 
     this.state = {
       tileIdx: tile.i,
@@ -251,7 +262,8 @@ export class DashboardTile extends React.Component {
     ),
     // Resolves an authentication object scoped to a given projectId (multi-project dashboards)
     getAuthenticationForProject: PropTypes.func,
-    // Called with a tile's projectId when a query gets a real 401, so the host can force a fresh token exchange
+    // Called with a tile's projectId when a query gets a real 401, so the host can force a fresh token exchange. Also
+    // called for a source ticked in the data sources window that has no token yet: no tile may be on it.
     onTileAuthExpired: PropTypes.func,
     // Whether to surface the project picker (edit-mode button + modal) for multi-project dashboards
     showProjectIndicator: PropTypes.bool,
@@ -260,8 +272,9 @@ export class DashboardTile extends React.Component {
     // Notifies the dashboard whenever this tile starts/stops executing its top query
     onExecutionStatusChange: PropTypes.func,
     tooltipID: PropTypes.string,
-    // Whether a tile with a combine spec asks each of its sources and combines their answers (combineTile.js). Off, it
-    // asks only its own source, as a tile without one does, and keeps the spec.
+    // Whether a tile with a combine spec asks each of its sources and combines their answers (combineTile.js), and the
+    // edit mode's project picker takes several sources (TileSourcesModal.js). Off, a tile asks only its own source, as a
+    // tile without a spec does, and keeps the spec.
     enableCombinedTiles: PropTypes.bool,
   }
 
@@ -381,7 +394,9 @@ export class DashboardTile extends React.Component {
       this.responseRef.changeDisplayType(this.props.tile.displayType)
     }
     // Re-run the query if the tile was reassigned to a different project
-    if (
+    if (this.hasOtherSources(prevProps.tile)) {
+      this.onOtherSources(prevProps.tile)
+    } else if (
       !this.projectIdsEqual(this.props.tile?.projectId, prevProps.tile?.projectId) &&
       this.isQueryValid(this.props.tile?.query)
     ) {
@@ -475,6 +490,14 @@ export class DashboardTile extends React.Component {
     this.axiosSource?.cancel(REQUEST_CANCELLED_ERROR)
   }
 
+  // What follows from other sources (onOtherSources) is part of their undo step. A new title or question comes from the
+  // user.
+  setParamsNow = (params, callbackArray = []) => {
+    const isFromUser = 'title' in params || ('query' in params && params.query !== this.viewQuery)
+    const isSameStep = !isFromUser && Date.now() < this.sourcesStep?.endsAt
+    this.props.setParamsForTile(params, this.props.tile.i, callbackArray, ...(isSameStep ? [{ isSameStep }] : []))
+  }
+
   debouncedSetParamsForTile = (params, callback) => {
     if (!this._isMounted) {
       clearTimeout(this.setParamsForTileTimeout)
@@ -493,7 +516,7 @@ export class DashboardTile extends React.Component {
     clearTimeout(this.setParamsForTileTimeout)
     const flush = () => {
       if (!this._isMounted) return
-      this.props.setParamsForTile(this.paramsToSet, this.props.tile.i, _cloneDeep(this.callbackArray))
+      this.setParamsNow(this.paramsToSet, _cloneDeep(this.callbackArray))
       this.paramsToSet = {}
       this.callbackArray = []
     }
@@ -650,6 +673,9 @@ export class DashboardTile extends React.Component {
 
   setTopExecuted = () => {
     if (this._isMounted) {
+      if (this.sourcesStep) {
+        this.sourcesStep = { endsAt: Date.now() + SOURCES_STEP_SETTLE_MS }
+      }
       // Applied here (once the refetch settles) since componentDidUpdate's isTopExecuting-gated branch never fires for it.
       const shouldForceRemount = this._forceRemountOnNextResponse
       this._forceRemountOnNextResponse = false
@@ -909,8 +935,26 @@ export class DashboardTile extends React.Component {
   // ----- Combined tiles (combineTile.js) -----
 
   // The tile's combine spec while combined tiles are on (enableCombinedTiles), else null: the tile is a plain one
-  getCombineSpec = (props = this.props) =>
-    props.enableCombinedTiles ? getCombineSpec(props.tile, { projectSelectList: props.projectSelectList }) : null
+  getCombineSpec = (combine = this.props.tile?.combine) =>
+    this.props.enableCombinedTiles
+      ? getCombineSpec({ combine }, { projectSelectList: this.props.projectSelectList })
+      : null
+
+  // Whether the tile was given other sources, or other pairs of their columns: by the data sources window, or by the host
+  // (undo, redo). Another view isn't one, nor is a spec the tile's own run put on it (processTileTop).
+  hasOtherSources = (prevTile) => {
+    const { enableCombinedTiles, tile } = this.props
+    if (!enableCombinedTiles) {
+      return false
+    }
+    const isApplied =
+      !!this.appliedSources &&
+      isSameCombine(tile?.combine, this.appliedSources.combine) &&
+      this.projectIdsEqual(tile?.projectId, this.appliedSources.projectId)
+    return (
+      isApplied || (!isSameCombine(tile?.combine, prevTile?.combine) && !isSameCombine(tile?.combine, this.ranCombine))
+    )
+  }
 
   // Whether the tile shows a combined answer now, and so its table, columns and query id are made in the browser
   isShowingCombinedAnswer = () => !!this.getCombineSpec() && isCombinedResponse(this.props.tile?.queryResponse)
@@ -935,9 +979,7 @@ export class DashboardTile extends React.Component {
   runWithSourceAuthentication = (source, run, { staleToken } = {}) =>
     this.waitForProjectAuthentication(source.projectId, staleToken).then((authentication) => {
       if (!authentication) {
-        return Promise.reject({
-          data: { message: `There was no token for ${source.label}`, reference_id: '1.1.401' },
-        })
+        return Promise.reject(getMissingTokenResponse(source))
       }
       return run(authentication).catch((error) => {
         const canRetry = staleToken === undefined && typeof this.props.onTileAuthExpired === 'function'
@@ -967,18 +1009,25 @@ export class DashboardTile extends React.Component {
     )
 
   // Runs the tile's question on every source of its combine spec at once, then lines up and stacks the answers.
+  // `answers` holds those the data sources window asked for already, as promises by project key.
   // Resolves with the combined answer, or with the own source's answer when it asks the user to choose (query
   // validation, suggestions); rejects like a single query when no source answered.
-  processCombinedQuery = ({ spec, requestData, queryFunction, isCachedRefresh }) => {
+  processCombinedQuery = ({ combine, requestData, queryFunction, isCachedRefresh, answers }) => {
+    const spec = this.getCombineSpec(combine)
     // Answers combined before belong to the answer this run replaces: clicks wait for this run's (ensureCombinedAnswers)
+    const replaced = this.combined
     this.combined = undefined
     const runId = (this.combinedRunId = (this.combinedRunId ?? 0) + 1)
     const ownProjectId = this.getCombineOwnProjectId(spec)
-    const runs = spec.sources.map((source) =>
-      sameProjectId(source.projectId, ownProjectId)
+    const runs = spec.sources.map((source) => {
+      const answer = answers?.[projectKey(source.projectId)]
+      if (answer) {
+        return answer
+      }
+      return sameProjectId(source.projectId, ownProjectId)
         ? this.runOwnQuery(requestData, queryFunction)
-        : this.runOtherCombinedSource(source, requestData),
-    )
+        : this.runOtherCombinedSource(source, requestData)
+    })
 
     const run = Promise.allSettled(runs).then((results) => {
       const outcomes = results.map((result, i) => ({ ...spec.sources[i], response: getSettledResponse(result) }))
@@ -998,17 +1047,29 @@ export class DashboardTile extends React.Component {
         return Promise.reject(own?.response ?? outcomes[0]?.response)
       }
 
-      // Each source's whole answer stays here, with its own query id, for other views and drilldowns by source. A run
-      // a newer one has replaced leaves them to the newer one.
+      // Each source's whole answer stays here, with its own query id, for other views and drilldowns by source, and
+      // with what they answer, for the data sources window. A run a newer one has replaced leaves them to the newer one.
       if (runId === this.combinedRunId) {
-        this.combined = combined
-        this.combinedOwnQueryId =
-          own && isDataAnswer(own.response)
-            ? getTileQueryIdAfterRun(own.response, { isCachedRefresh, savedQueryId: this.props.tile?.queryId })
-            : this.props.tile?.queryId
+        const answered = Object.fromEntries(
+          outcomes.map(({ projectId, response }) => [projectKey(projectId), response]),
+        )
+        this.combined = { ...combined, query: requestData.query, combine, answers: answered }
+        // An own answer the tile had already keeps the id it came with: a cached one's own can't be drilled
+        // (getTileQueryIdAfterRun)
+        const isSameOwnAnswer =
+          !!own &&
+          sameProjectId(replaced?.ownProjectId, ownProjectId) &&
+          replaced.answers[projectKey(ownProjectId)] === own.response
+        if (!isSameOwnAnswer) {
+          this.combinedOwnQueryId =
+            own && isDataAnswer(own.response)
+              ? getTileQueryIdAfterRun(own.response, { isCachedRefresh, savedQueryId: this.props.tile?.queryId })
+              : this.props.tile?.queryId
+        }
       }
 
-      return buildCombinedResponse({ combined, view: spec.view, query: requestData.query })
+      const view = COMBINE_VIEWS.includes(combine.view) ? combine.view : getOpeningView(combined)
+      return buildCombinedResponse({ combined, view, query: requestData.query })
     })
 
     this.combinedRun = run
@@ -1022,13 +1083,15 @@ export class DashboardTile extends React.Component {
   }
 
   // The sources' answers behind the combined answer the tile shows. A combined answer shown as it was saved (the
-  // dashboard didn't run its tiles) has none in this session: then the sources are asked again, as a run asks them,
-  // or the run already under way is waited for. Resolves with them, or with undefined when they can't be combined now.
+  // dashboard didn't run its tiles, or undo brought it back) has none here: then the sources are asked again, as a run
+  // asks them, or the run already under way is waited for. Resolves with them, or with undefined when they can't be
+  // combined now.
   ensureCombinedAnswers = () => {
-    if (this.combined) {
-      return Promise.resolve(this.combined)
+    const { combined } = this
+    if (combined?.query === this.viewQuery && isSameCombine(combined?.combine, this.props.tile?.combine)) {
+      return Promise.resolve(combined)
     }
-    const run = this.combinedRun ?? this.processQuery({ query: this.props.tile?.query, skipQueryValidation: true })
+    const run = this.combinedRun ?? this.processQuery({ query: this.viewQuery, skipQueryValidation: true })
     return run.then(
       () => this.combined,
       () => this.combined,
@@ -1045,7 +1108,7 @@ export class DashboardTile extends React.Component {
   // view, or a source dropped out). A plain answer after a combined one (combined tiles turned off) gets clean settings
   // too: the tile's were made for the combined columns. Nothing changes between two plain answers.
   getCombinedViewParams = (response) => {
-    const previous = this.props.tile?.queryResponse
+    const previous = this.props.tile?.queryResponse ?? this.sourcesStep?.replacedAnswer
     const isCombined = isCombinedResponse(response)
     if (!isCombined && !isCombinedResponse(previous)) {
       return {}
@@ -1093,7 +1156,7 @@ export class DashboardTile extends React.Component {
         keepChoice()
         return
       }
-      const queryResponse = buildCombinedResponse({ combined, view, query: this.props.tile.query })
+      const queryResponse = buildCombinedResponse({ combined, view, query: combined.query })
       // The view settings go only when the view's columns differ from those they were made for
       this.debouncedSetParamsForTile({ ...this.getCombinedViewParams(queryResponse), combine, queryResponse })
     })
@@ -1156,6 +1219,159 @@ export class DashboardTile extends React.Component {
       )
     })
 
+  // The combine spec a run of this question goes by. A new question drops the column pairs and renames, which were made
+  // for the old question's columns.
+  getCombineForQuery = (query) => {
+    const combine = this.props.tile?.combine
+    return this.props.enableCombinedTiles && query !== this.viewQuery ? getCombineForNewQuestion(combine) : combine
+  }
+
+  // ----- The data sources window (TileSourcesModal.js) -----
+
+  // What it opens with: the question a run would ask, the tile's sources and spec, and the answers it has to that
+  // question
+  getTileSources = () => {
+    const { tile } = this.props
+    const query = tile?.defaultSelectedSuggestion || this.state.query
+    const spec = this.getCombineSpec()
+    const ownProjectId = this.getCombineOwnProjectId(spec)
+    const ownLabel = this.findProjectInList(ownProjectId)?.displayName ?? this.getSelectedProjectName()
+    // None for a tile that names no project on a dashboard that names none either
+    const ownSources = ownProjectId === undefined ? [] : [{ projectId: ownProjectId, label: ownLabel }]
+
+    return {
+      query: this.isQueryValid(query) ? query : undefined,
+      sources: spec?.sources ?? ownSources,
+      combine: spec ? this.getCombineForQuery(query) : undefined,
+      ownProjectId,
+      answers: (this.combined?.query === query && this.combined?.answers) || {},
+      // A combined tile's settings were made for its sources' stacked columns, not for one source's
+      clearingNote: getClearingNote(tile, spec ? undefined : ownLabel),
+    }
+  }
+
+  // Asks the host for a source's token when it has none: no tile may be on that source yet
+  requestMissingToken = (projectId) => {
+    const { getAuthenticationForProject, onTileAuthExpired } = this.props
+    const isNamed = projectId !== undefined && projectId !== null
+    if (isNamed && getAuthenticationForProject && !getAuthenticationForProject(projectId)?.token) {
+      onTileAuthExpired?.(projectId)
+    }
+  }
+
+  // Asks a ticked source the question as a run of the combined tile asks it, except that the window has nowhere to
+  // choose from suggestions or validated values
+  askSource = (source, { query, axiosSource }) => {
+    const isOwn = sameProjectId(source.projectId, this.getCombineOwnProjectId(this.getCombineSpec()))
+    this.requestMissingToken(isOwn ? this.props.tile?.projectId : source.projectId)
+
+    const getRequestData = () =>
+      this.getRequestData({
+        query,
+        userSelection: query === this.viewQuery ? this.props.tile?.queryValidationSelections : undefined,
+        skipQueryValidation: true,
+        axiosSource,
+        isCombined: true,
+      })
+    if (!isOwn) {
+      return this.runOtherCombinedSource(source, getRequestData())
+    }
+    return this.waitForTileAuthentication().then((authReady) =>
+      authReady
+        ? this.runOwnQuery({ ...getRequestData(), allowSuggestions: false }, runQuery)
+        : Promise.reject(getMissingTokenResponse(source)),
+    )
+  }
+
+  // Puts the chosen sources on the tile, which then runs them with the answers the window has (onOtherSources). What was
+  // made for the columns the tile had goes, with the answer it had: its filters, sorts, added columns and other view
+  // settings.
+  applySources = ({ projectId, combine, query, answers, axiosSource }) => {
+    this.closeProjectModal()
+    const { tile, setParamsForTile } = this.props
+    if (!combine && !this.getCombineSpec()) {
+      this.onProjectSelectChange(projectId)
+      return
+    }
+
+    const clears = getTileResetClears(tile, this.savedTileConfig)
+    this.savedTileConfig = {}
+    this.appliedSources = { projectId, combine, query, answers, axiosSource, replacedAnswer: tile.queryResponse }
+    // The display type was picked for the combined columns; a plain tile picks its own
+    const displayType = combine ? {} : { displayType: undefined }
+    setParamsForTile({ ...clears, ...displayType, projectId, combine, queryResponse: null }, tile.i, [])
+  }
+
+  // Runs the sources the tile was given: those just applied with the answers the window has. Undo and redo bring the
+  // sources' answer back with them, so then the tile only stops what it was asking. What the tile gets from either, its
+  // answer and its chart's settings, belongs to the undo step that gave it the sources: undo would stop halfway, at an
+  // answer that isn't theirs, if they were steps of their own.
+  onOtherSources = (prevTile) => {
+    const { tile } = this.props
+    const applied = this.appliedSources
+    this.appliedSources = undefined
+    this.ranCombine = tile.combine
+
+    if (!applied) {
+      // The settings of the sources it had until now are no fallback for these
+      this.savedTileConfig = {}
+      this.saveOriginalTileConfig(tile)
+
+      const getAnswerId = ({ queryResponse } = {}) => queryResponse?.data?.data?.query_id
+      if (tile.queryResponse && getAnswerId(tile) !== getAnswerId(prevTile)) {
+        this.cancelAllQueries()
+        this.sourcesStep = { endsAt: Date.now() + SOURCES_STEP_SETTLE_MS }
+        if (this.state.isTopExecuting) {
+          this.setTopExecuted()
+        }
+        return
+      }
+    }
+
+    const run = applied ? { ...applied, isReset: true } : { query: tile.query }
+    if (this.isQueryValid(run.query)) {
+      this.processTile(run)?.catch?.(() => {}) // errors already surface via tile state
+      this.sourcesStep = { endsAt: Infinity, replacedAnswer: applied?.replacedAnswer }
+    }
+  }
+
+  // A combined tile sorts and filters in the browser and adds no columns, so none of its own sorts, filters or
+  // added columns goes with a request (the filters of one source's model mean nothing to another's). The
+  // dashboard's slicers do, to every source, as they go to every tile. Each source gets its whole answer.
+  getCombinedRequestParams = () => ({
+    newColumns: [],
+    displayOverrides: [],
+    filters: [...(this.props.dashboardSlicers ?? [])],
+    orders: [],
+    tableFilters: [],
+    pageSize: undefined,
+  })
+
+  // The request for a run on the tile's own project. isCombined: for a run of several sources (processCombinedQuery).
+  getRequestData = ({ query, userSelection, skipQueryValidation, isReset, axiosSource, isCombined }) => ({
+    ...getAuthentication(this.getTileAuthentication()),
+    ...this.getTileAutoQLConfig(),
+    enableQueryValidation: !this.props.isEditing
+      ? false
+      : getAutoQLConfig(this.props.autoQLConfig).enableQueryValidation,
+    skipQueryValidation: skipQueryValidation,
+    // Columns, overrides, filters (plus dashboard slicers, applied even during reset), orders,
+    // page size and source query, all from the tile's saved config.
+    ...getTileRequestParams({
+      tile: this.props.tile,
+      isReset,
+      dashboardSlicers: this.props.dashboardSlicers,
+      dataPageSize: this.props.dataPageSize,
+    }),
+    source: this.getDashboardSource(),
+    scope: 'dashboards',
+    userSelection,
+    cancelToken: axiosSource?.token,
+    query,
+    force: false,
+    ...(isCombined ? this.getCombinedRequestParams() : {}),
+  })
+
   processQuery = ({
     query,
     userSelection,
@@ -1164,30 +1380,20 @@ export class DashboardTile extends React.Component {
     isCachedRefresh,
     isReset = false,
     axiosSource = this.axiosSource,
+    combine = this.props.tile?.combine,
+    answers,
   }) => {
     if (this.isQueryValid(query)) {
-      const requestData = {
-        ...getAuthentication(this.getTileAuthentication()),
-        ...this.getTileAutoQLConfig(),
-        enableQueryValidation: !this.props.isEditing
-          ? false
-          : getAutoQLConfig(this.props.autoQLConfig).enableQueryValidation,
-        skipQueryValidation: skipQueryValidation,
-        // Columns, overrides, filters (plus dashboard slicers, applied even during reset), orders,
-        // page size and source query, all from the tile's saved config.
-        ...getTileRequestParams({
-          tile: this.props.tile,
-          isReset,
-          dashboardSlicers: this.props.dashboardSlicers,
-          dataPageSize: this.props.dataPageSize,
-        }),
-        source: this.getDashboardSource(),
-        scope: 'dashboards',
-        userSelection,
-        cancelToken: axiosSource?.token,
+      this.ranCombine = combine
+      const isCombined = !!this.getCombineSpec(combine)
+      const requestData = this.getRequestData({
         query,
-        force: false,
-      }
+        userSelection,
+        skipQueryValidation,
+        isReset,
+        axiosSource,
+        isCombined,
+      })
 
       // For Nikki: using GET (`runCachedDashboardQuery`) until backend supports POST. When ready, use `runCachedDashboardQueryPost` here instead.
       const queryFunction = isCachedRefresh ? runCachedDashboardQueryPost : runQuery
@@ -1198,23 +1404,13 @@ export class DashboardTile extends React.Component {
         requestData.queryIndex = 0
       }
 
-      const spec = this.getCombineSpec()
-      if (spec) {
-        // A combined tile sorts and filters in the browser and adds no columns, so none of its own sorts, filters or
-        // added columns goes with a request (the filters of one source's model mean nothing to another's). The
-        // dashboard's slicers do, to every source, as they go to every tile. Each source gets its whole answer.
-        Object.assign(requestData, {
-          newColumns: [],
-          displayOverrides: [],
-          filters: [...(this.props.dashboardSlicers ?? [])],
-          orders: [],
-          tableFilters: [],
-          pageSize: undefined,
-        })
-        return this.processCombinedQuery({ spec, requestData, queryFunction, isCachedRefresh }).then((response) => {
-          this.topRequestData = requestData
-          return response
-        })
+      if (isCombined) {
+        return this.processCombinedQuery({ combine, requestData, queryFunction, isCachedRefresh, answers }).then(
+          (response) => {
+            this.topRequestData = requestData
+            return response
+          },
+        )
       }
 
       // Answers combined before belong to no answer of this tile now
@@ -1293,6 +1489,8 @@ export class DashboardTile extends React.Component {
     isCachedRefresh,
     isReset = false,
     axiosSource,
+    combine = this.getCombineForQuery(query),
+    answers,
   }) => {
     this.setTopExecutingState(true, { queryResponse: null })
     const queryChanged = this.props.tile.query !== query
@@ -1311,6 +1509,7 @@ export class DashboardTile extends React.Component {
       skipQueryValidation: skipValidation,
       defaultSelectedSuggestion: undefined,
       queryValidationSelections,
+      ...(combine === this.props.tile.combine ? {} : { combine }),
     }
 
     if (clearsView) {
@@ -1345,6 +1544,8 @@ export class DashboardTile extends React.Component {
       isCachedRefresh,
       isReset: clearsView,
       axiosSource,
+      combine,
+      answers,
     })
       .then((response) => {
         return this.endTopQuery({ response, isReset: clearsView, queryChanged, isCachedRefresh })
@@ -1370,18 +1571,42 @@ export class DashboardTile extends React.Component {
     })
   }
 
-  processTile = ({ query, skipQueryValidation, source, isCachedRefresh, isReset = false } = {}) => {
-    this.axiosSource?.cancel(REQUEST_CANCELLED_ERROR)
+  // combine, answers and axiosSource: from the data sources window (applySources), with what cancels its answers still on
+  // their way.
+  processTile = ({
+    query,
+    skipQueryValidation,
+    source,
+    isCachedRefresh,
+    isReset = false,
+    combine,
+    answers,
     // Captured now, before the auth wait, so a request built after the wait uses its own token
     // instead of whatever this.axiosSource has since become.
-    const axiosSource = axios.CancelToken?.source()
+    axiosSource = axios.CancelToken?.source(),
+  } = {}) => {
+    this.axiosSource?.cancel(REQUEST_CANCELLED_ERROR)
     this.axiosSource = axiosSource
+    this.sourcesStep = undefined
 
     const q1 = query || this.props.tile.defaultSelectedSuggestion || this.state.query
 
-    return this.runWithTileAuthGuard(() =>
-      this.processTileTop({ query: q1, skipQueryValidation, source, isCachedRefresh, isReset, axiosSource }),
-    )
+    return this.runWithTileAuthGuard(() => {
+      // Undo may have stopped it while it waited for its token, with no other run to follow it (onOtherSources)
+      if (this.props.enableCombinedTiles && axiosSource?.token?.reason) {
+        return undefined
+      }
+      return this.processTileTop({
+        query: q1,
+        skipQueryValidation,
+        source,
+        isCachedRefresh,
+        isReset,
+        axiosSource,
+        combine,
+        answers,
+      })
+    })
       .then((queryResponse) => {
         // Read queryId from the response since this.props.tile.queryId is stale until the debounce lands - except
         // that a cached refresh keeps the saved id (getTileQueryIdAfterRun). Hosts store what this resolves with.
@@ -1564,7 +1789,7 @@ export class DashboardTile extends React.Component {
   // Persist data config immediately so axis selector save actions are not lost
   // when users quickly save the dashboard before debounce flushes.
   onDataConfigChange = (dataConfig) => {
-    this.props.setParamsForTile({ dataConfig }, this.props.tile.i, [])
+    this.setParamsNow({ dataConfig })
   }
   onDisplayTypeChange = (displayType) => this.debouncedSetParamsForTile({ displayType })
   onBucketSizeChange = (bucketSize) => this.debouncedSetParamsForTile({ bucketSize })
@@ -1671,8 +1896,9 @@ export class DashboardTile extends React.Component {
   }
 
   // Whether there's a project picker to show at all - hidden when the indicator is disabled or there's nothing to switch to.
+  // A combined tile always has something: it can go back to one source.
   shouldShowProjectPicker = () => {
-    return this.props.showProjectIndicator && this.props.projectSelectList?.length > 1
+    return this.props.showProjectIndicator && (this.props.projectSelectList?.length > 1 || !!this.getCombineSpec())
   }
 
   renderProjectBadge = () => {
@@ -1740,25 +1966,40 @@ export class DashboardTile extends React.Component {
     return !this.projectIdsEqual(tileProjectId, currentProjectId)
   }
 
+  // What the project button says: with combined tiles on, it takes several sources
+  getProjectButtonText = () => {
+    const projectName = this.getSelectedProjectName()
+    if (!this.props.enableCombinedTiles) {
+      return {
+        label: 'Change project',
+        tooltip: projectName ? `Change project (current: ${projectName})` : 'Change project',
+      }
+    }
+    const names = this.getCombineSpec()?.sources.map((source) => source.label) ?? [projectName].filter(Boolean)
+    return { label: 'Data sources', tooltip: ['Data sources', names.join(' + ')].filter(Boolean).join(': ') }
+  }
+
   // Opens a modal to change the tile's project; dot badge shows when it differs from the dashboard default.
   renderProjectButton = () => {
     if (!this.shouldShowProjectPicker()) {
       return null
     }
 
-    const projectName = this.getSelectedProjectName()
+    const { label, tooltip } = this.getProjectButtonText()
 
     return (
       <button
         type='button'
         className='dashboard-tile-project-button'
-        aria-label='Change project'
-        data-tooltip-content={projectName ? `Change project (current: ${projectName})` : 'Change project'}
+        aria-label={label}
+        data-tooltip-content={tooltip}
         data-tooltip-id={this.props.tooltipID}
         onClick={this.openProjectModal}
       >
         <Icon type='database' />
-        {this.hasNonDefaultProject() && <span className='dashboard-tile-project-button-indicator' />}
+        {(this.hasNonDefaultProject() || !!this.getCombineSpec()) && (
+          <span className='dashboard-tile-project-button-indicator' />
+        )}
       </button>
     )
   }
@@ -1766,6 +2007,19 @@ export class DashboardTile extends React.Component {
   renderProjectModal = () => {
     if (!this.shouldShowProjectPicker()) {
       return null
+    }
+
+    if (this.props.enableCombinedTiles) {
+      return (
+        <TileSourcesModal
+          isVisible={this.state.isProjectModalOpen}
+          projectSelectList={this.props.projectSelectList}
+          getTileSources={this.getTileSources}
+          askSource={this.askSource}
+          onApply={this.applySources}
+          onClose={this.closeProjectModal}
+        />
+      )
     }
 
     return (
@@ -2326,7 +2580,7 @@ export class DashboardTile extends React.Component {
           ))}
         </span>
         <div className='dashboard-tile-combine-views' role='group' aria-label='Combined view'>
-          {COMBINE_VIEW_BUTTONS.map(({ view, label }) => (
+          {COMBINE_VIEWS.map((view) => (
             <button
               key={view}
               type='button'
@@ -2334,7 +2588,7 @@ export class DashboardTile extends React.Component {
               aria-pressed={shownView === view}
               onClick={() => this.onCombineViewChange(view)}
             >
-              {label}
+              {COMBINE_VIEW_LABELS[view]}
             </button>
           ))}
         </div>

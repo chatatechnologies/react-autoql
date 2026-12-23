@@ -30,6 +30,8 @@ class Modal extends React.Component {
     footer: PropTypes.element,
     headerAction: PropTypes.element,
     confirmOnClose: PropTypes.bool,
+    // Whether the Escape key closes it, as its close button does
+    closeOnEscape: PropTypes.bool,
     shouldRender: PropTypes.bool,
     onOpened: PropTypes.func,
     onClosed: PropTypes.func,
@@ -57,6 +59,7 @@ class Modal extends React.Component {
     headerAction: undefined,
     confirmDisabled: false,
     confirmOnClose: false,
+    closeOnEscape: false,
     shouldRender: true,
     onClose: () => {},
     onConfirm: () => {},
@@ -149,6 +152,9 @@ class Modal extends React.Component {
         <ReactModal
           ref={(r) => (this.ref = r)}
           isOpen={this.props.isVisible}
+          onRequestClose={this.props.closeOnEscape ? () => this.onClose() : undefined}
+          // A click outside the window never closes it. With no onRequestClose, react-modal only takes the focus back.
+          shouldCloseOnOverlayClick={!this.props.closeOnEscape}
           onAfterClose={this.forgetOpenProps}
           className={`${isMobile ? 'react-autoql-modal-mobile' : 'react-autoql-modal'}${
             shown.contentClassName ? ` ${shown.contentClassName}` : ''

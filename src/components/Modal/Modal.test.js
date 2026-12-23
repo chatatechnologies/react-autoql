@@ -92,4 +92,18 @@ describe('closing', () => {
     expect(document.querySelector('.test-body-new')).not.toBeNull()
     expect(document.querySelector('.test-body')).toBeNull()
   })
+
+  test('closes with the Escape key only when the host asks for that', () => {
+    const onClose = jest.fn()
+    const pressEscape = () =>
+      wrapper.find('.ReactModal__Content').hostNodes().simulate('keydown', { key: 'Escape', keyCode: 27 })
+
+    wrapper = mount(<Modal isVisible onClose={onClose} />)
+    pressEscape()
+    expect(onClose).not.toHaveBeenCalled()
+
+    wrapper.setProps({ closeOnEscape: true })
+    pressEscape()
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
 })
