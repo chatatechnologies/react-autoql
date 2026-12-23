@@ -13,6 +13,8 @@ import {
   autoQLConfigDefault,
   dataFormattingDefault,
   getAutoQLConfig,
+  isChartType,
+  isTableType,
 } from 'autoql-fe-utils'
 
 import { Tooltip, ChartTooltip } from '../Tooltip'
@@ -60,6 +62,37 @@ export const isTileDirty = (tile, savedTile, baseline = {}) => {
   return savedTile.query ? tile.query !== savedTile.query && tile.queryId === baseline.queryId : false
 }
 
+// How long the chart of a new tile may still be setting itself up once its first answer is on screen
+const TILE_SETUP_MS = 1000
+
+// What running a tile's question sets on the tile, with the chart that draws the answer
+const RUN_FIELDS = new Set([
+  'queryResponse',
+  'queryId',
+  'skipQueryValidation',
+  'queryValidationSelections',
+  'defaultSelectedSuggestion',
+  'networkColumnConfig',
+  'aggConfig',
+  'dataConfig',
+  'displayType',
+])
+
+// Whether a change to a tile comes from running its question, not from the user
+const isFromRun = (params, tile) =>
+  Object.keys(params).every((field) => {
+    // The answer is drawn already, so another chart type is the user's pick
+    if (field === 'displayType' && (isChartType(tile.displayType) || isTableType(tile.displayType))) {
+      return params.displayType === tile.displayType
+    }
+    return RUN_FIELDS.has(field) || _isEqual(params[field], tile[field])
+  })
+
+// Whether a tile has an answer, not an error or a question back to the user (suggestions, words to confirm)
+const hasAnswer = (tile) => !!tile.queryResponse && !isTileFailed(tile) && !tile.queryResponse.data?.data?.replacements
+
+const findTile = (tiles, id) => tiles?.find((tile) => tile.i === id)
+
 class DashboardWithoutTheme extends React.Component {
   constructor(props) {
     super(props)
@@ -75,6 +108,7 @@ class DashboardWithoutTheme extends React.Component {
     this.userCallbackSubscriptions = []
     this.tileLog = [this.cloneTilesForLog(props.tiles)]
     this.currentLogIndex = 0
+    this.tileSetups = new Map()
     this.isResettingTile = false
     this.resettingTileId = null
     this.pendingResetTiles = null
@@ -405,6 +439,7 @@ class DashboardWithoutTheme extends React.Component {
       clearTimeout(this.callbackSubsciptionTimer)
       clearTimeout(this.windowResizeTimer)
       clearTimeout(this.discardResetChangesTimer)
+      this.tileSetups.forEach((timer) => clearTimeout(timer))
       this.callbackSubsciptions = []
       this.userCallbackSubscriptions = []
       this.tileLog = []
@@ -830,29 +865,13 @@ class DashboardWithoutTheme extends React.Component {
     }
 
     const current = this.tileLog[this.currentLogIndex]
-    const prevEntry = this.tileLog[this.currentLogIndex + 1]
-    const isJustAddedTile = current && prevEntry && current.length > prevEntry.length && tiles.length === current.length
 
     if (current) {
       const stripped = this.stripRuntimeFields(tiles)
       const strippedCurrent = this.stripRuntimeFields(current)
       if (_isEqual(stripped, strippedCurrent)) {
-        // Update snapshot with latest response data so undo restores tiles with query results.
-        if (isJustAddedTile) {
-          this.tileLog[this.currentLogIndex] = this.cloneTilesForLog(tiles)
-        }
         return
       }
-    }
-
-    // Collapse "add tile + initial edit" into a single undo step.
-    if (isJustAddedTile) {
-      if (this.currentLogIndex > 0) {
-        this.tileLog = this.tileLog.slice(this.currentLogIndex)
-      }
-      this.tileLog[0] = this.cloneTilesForLog(tiles)
-      this.currentLogIndex = 0
-      return
     }
 
     // If user made a new edit after undoing, discard the "future" branch.
@@ -860,6 +879,7 @@ class DashboardWithoutTheme extends React.Component {
       this.tileLog = this.tileLog.slice(this.currentLogIndex)
     }
 
+    this.startTileSetups(tiles, current)
     this.tileLog.unshift(this.cloneTilesForLog(tiles))
     this.currentLogIndex = 0
 
@@ -869,12 +889,70 @@ class DashboardWithoutTheme extends React.Component {
     }
   }
 
+  // A tile that was just put on the dashboard sets itself up: it waits for its first answer, and then its chart picks
+  // its type and columns. None of that is an undo step of its own (see addSetupToLog).
+  startTileSetups = (tiles, tilesBefore) => {
+    tiles.filter((tile) => !findTile(tilesBefore, tile.i)).forEach((tile) => this.startTileSetup(tile))
+  }
+
+  // tileSetups has the timer that ends a tile's setup, or null while the tile waits for its first answer. A timer, not
+  // a time: the chart's own timers still come before it in a background tab, or when drawing takes long.
+  startTileSetup = (tile) => {
+    clearTimeout(this.tileSetups.get(tile.i))
+    const endSetup = () => this.tileSetups.delete(tile.i)
+    this.tileSetups.set(tile.i, hasAnswer(tile) ? setTimeout(endSetup, TILE_SETUP_MS) : null)
+  }
+
+  // Whether the current undo step is the one that added the tile, and the tile has no answer yet. Until it has one, what
+  // the user does to it is part of adding it.
+  isBeingAdded = (tile) => {
+    const previousStep = this.tileLog[this.currentLogIndex + 1]
+    return !!previousStep && !findTile(previousStep, tile.i) && !hasAnswer(tile)
+  }
+
+  // Puts a change to a tile that's still setting itself up into the undo steps the tile is in. Returns false for a
+  // change that is a step of its own.
+  addSetupToLog = (tiles, params, tileBefore) => {
+    if (!this.props.isEditing || this.isResettingTile || !tileBefore || !this.tileSetups.has(tileBefore.i)) {
+      return false
+    }
+
+    if (!isFromRun(params, tileBefore)) {
+      if (!this.isBeingAdded(tileBefore)) {
+        return false
+      }
+      // As with any edit made after undoing, discard the "future" branch.
+      this.tileLog = this.tileLog.slice(this.currentLogIndex)
+      this.currentLogIndex = 0
+    }
+
+    // The steps from before and after the current one get the change where the tile is as it was: the user may have
+    // changed something else, or gone back, while the tile waited for its answer.
+    const current = this.cloneTilesForLog(tiles)
+    const tile = findTile(current, tileBefore.i)
+    const fields = Object.keys(params)
+    const change = Object.fromEntries(fields.map((field) => [field, tile[field]]))
+    const isAsItWas = (loggedTile) =>
+      loggedTile.i === tile.i && ['query', ...fields].every((field) => _isEqual(loggedTile[field], tileBefore[field]))
+    this.tileLog = this.tileLog.map((step, index) =>
+      index === this.currentLogIndex
+        ? current
+        : step?.map((loggedTile) => (isAsItWas(loggedTile) ? { ...loggedTile, ...change } : loggedTile)),
+    )
+
+    // A chart that takes long to draw may have more to set
+    if (this.tileSetups.get(tile.i)) {
+      this.startTileSetup(tile)
+    }
+    return true
+  }
+
   onMoveEnd = (layout, oldItem, newItem, placeholder, e, element) => {
     try {
       // Update previousTileState here instead of in updateTileLayout
       // Only update if layout actually changed
       const tiles = this.getMostRecentTiles()
-      if (this.getChangeDetection(tiles, layout, true)) {
+      if (this.getChangeDetection(tiles, layout, true) && !tiles.some(this.isBeingAdded)) {
         this.addTileStateToLog(tiles)
       }
 
@@ -908,6 +986,10 @@ class DashboardWithoutTheme extends React.Component {
       })
 
       if (layoutChanged) {
+        // The place the grid finds for a new tile is part of adding it
+        if (this.tileLog[this.currentLogIndex]?.some(({ y }) => y === Number.MAX_VALUE)) {
+          this.tileLog[this.currentLogIndex] = this.cloneTilesForLog(tiles)
+        }
         this.debouncedOnChange(tiles, false)
       }
     } catch (error) {
@@ -982,6 +1064,7 @@ class DashboardWithoutTheme extends React.Component {
     }
     const slicers =
       this.props.enableSlicers && Array.isArray(this.state.dashboardSlicers) ? this.state.dashboardSlicers : []
+    this.startTileSetups(tiles, this.getMostRecentTiles())
     this.onChangeTiles = _cloneDeep(tiles)
     this.props.onChange(this.onChangeTiles, slicers)
     this.onChangeTiles = null
@@ -1179,6 +1262,12 @@ class DashboardWithoutTheme extends React.Component {
   }
 
   onTileExecutionStatusChange = (tileKey, isExecuting) => {
+    // A new tile's answer is on screen now. Without one (its question failed), it still waits for its first.
+    const tile = findTile(this.getMostRecentTiles(), tileKey)
+    if (tile && !isExecuting && this.tileSetups.get(tileKey) === null) {
+      this.startTileSetup(tile)
+    }
+
     this.setState((prevState) => {
       const executingTileKeys = new Set(prevState.executingTileKeys)
       isExecuting ? executingTileKeys.add(tileKey) : executingTileKeys.delete(tileKey)
@@ -1218,7 +1307,8 @@ class DashboardWithoutTheme extends React.Component {
         tiles[tileIndex].skipQueryValidation = false
       }
 
-      this.debouncedOnChange(tiles, true, callbackArray)
+      const isSetup = this.addSetupToLog(tiles, params, originalTiles[tileIndex])
+      this.debouncedOnChange(tiles, !isSetup, callbackArray)
     } catch (error) {
       console.error(error)
     }
